@@ -66,32 +66,36 @@ game.init();
 step();
 const S = game.state, D = game._debug, LAY = CFG.LAYOUT;
 
-/* ================= 1. 版式：卡纸下探 + 托盘收窄 ================= */
-section('1. 版式：卡纸往托盘方向扩、托盘带子收窄');
+/* ================= 1. 版式（v0.66 白纸模式） ================= */
+section('1. 版式：一张纸装下盘面 + 摊放带');
+/* v0.66 把「卡纸 + 纸外托盘」合并成「一张纸」：
+ *   纸 734×1132（y 216~1348），上半是 734×734 的盘面（= 1000×1000 世界 1:1），
+ *   下半 958~1338 是摊放带，板件开场就摊在纸内。
+ * 进度条整条删除（自由拼没有「已拼 N/块」这把尺子，改由判定给结论）。 */
 const cardBottom = LAY.BOARD.y + LAY.BOARD.h;
 check('盘面用满屏宽（734 = 750 − 2×8）', LAY.BOARD.size === 734, 'size=' + LAY.BOARD.size);
-check('纸面比盘面高（卡纸底 1018 > 盘面底 910）',
-  LAY.BOARD.h > LAY.BOARD.size && cardBottom === 1018, `h=${LAY.BOARD.h} bottom=${cardBottom}`);
-check('进度条搬进卡纸页脚（在盘面底与卡纸底之间）',
-  LAY.PROGRESS.y > LAY.BOARD.y + LAY.BOARD.size && LAY.PROGRESS.y + LAY.PROGRESS.h < cardBottom,
-  `progress ${LAY.PROGRESS.y}~${LAY.PROGRESS.y + LAY.PROGRESS.h}`);
-check('托盘带子不再压卡纸（TRAY.top 1034 > 卡纸底 1018）', LAY.TRAY.top >= cardBottom, 'top=' + LAY.TRAY.top);
-check('托盘带子高度收窄到 314（v0.34 是 386）',
-  LAY.TRAY.bottom - LAY.TRAY.top === 314, 'h=' + (LAY.TRAY.bottom - LAY.TRAY.top));
-check('工具栏仍在底部锚定、不被托盘顶到', LAY.TOOLBAR.y > LAY.TRAY.bottom,
+check('纸比盘面高（装得下摊放带）',
+  LAY.BOARD.h > LAY.BOARD.size && cardBottom === 1348, `h=${LAY.BOARD.h} bottom=${cardBottom}`);
+check('纸底不越工具栏', cardBottom <= LAY.TOOLBAR.y - 8,
+  `cardBottom=${cardBottom} toolbar=${LAY.TOOLBAR.y}`);
+check('摊放带在纸内（不再有纸外托盘）',
+  LAY.TRAY.top >= LAY.BOARD.y && LAY.TRAY.bottom <= cardBottom,
+  `tray ${LAY.TRAY.top}~${LAY.TRAY.bottom} 纸 ${LAY.BOARD.y}~${cardBottom}`);
+check('摊放带高度 ≈ 380（够摊开七块又不挤成一坨）',
+  Math.abs((LAY.TRAY.bottom - LAY.TRAY.top) - 380) <= 40,
+  'h=' + (LAY.TRAY.bottom - LAY.TRAY.top));
+check('工具栏仍在底部锚定、不被摊放带顶到', LAY.TOOLBAR.y > LAY.TRAY.bottom,
   `toolbar ${LAY.TOOLBAR.y} > tray.bottom ${LAY.TRAY.bottom}`);
 check('工具栏底不越安全区', LAY.TOOLBAR.y + LAY.TOOLBAR.h <= CFG.DESIGN.h - CFG.SAFE.bottom,
   `bottom=${LAY.TOOLBAR.y + LAY.TOOLBAR.h}`);
 
-/* 板件簇必须落在带子里（canonical 数据 + 真实打包结果） */
+/* 板件簇必须落在摊放带里（canonical 数据 + 真实打包结果） */
 const b7 = D.buildSet('tangram7'), b4 = D.buildSet('tangram4');
 [b4, b7].forEach((b, i) => {
   const nm = i ? '七巧板' : '四巧板';
-  let top = 1e9, bot = -1e9;
-  b.SLOT_POS.forEach(s => { top = Math.min(top, s.y - b.fit.pile.pad); bot = Math.max(bot, s.y); });
-  check(`${nm}板件簇落在托盘带里（不压卡纸、不压工具栏）`,
-    b.fit.totalH <= 300 && b.fit.band <= 320,
-    `簇 ${Math.round(b.fit.totalW)}×${Math.round(b.fit.totalH)} band=${b.fit.band}`);
+  check(`${nm}板件簇落在摊放带里（不出纸、不压工具栏）`,
+    b.fit.totalH <= (LAY.TRAY.bottom - LAY.TRAY.top) && b.fit.totalW <= LAY.BOARD.size,
+    `簇 ${Math.round(b.fit.totalW)}×${Math.round(b.fit.totalH)} 带高=${LAY.TRAY.bottom - LAY.TRAY.top}`);
 });
 
 /* ================= 2. 工具栏：五枚糖果按钮 ================= */
@@ -104,13 +108,15 @@ S.selId = S.pieces[1].id;
 rec.texts.length = 0; rec.fills.length = 0; rec.stops.length = 0;
 step(16);
 const hits = D.hitList();
-const toolIds = ['rot_ccw', 'rot_cw', 'flip', 'hint', 'restart'];
+/* v0.71：第 5 格由刷新改成返回；四枚工具 + 返回 = 五格 */
+const toolIds = ['rot_ccw', 'rot_cw', 'flip', 'hint', 'back_levels'];
 check('五个工具热区齐全', toolIds.every(id => hits.some(h => h.id === id)),
   hits.map(h => h.id).filter(id => toolIds.indexOf(id) >= 0).join(','));
+check('刷新按钮已从工具栏移除', !hits.some(h => h.id === 'restart'));
 /* 糖果底色：渐变 + 厚边都走 fillRect / fill，检查这一帧确实画了五种柔和底色 */
-const candy = ['#EAF6FF', '#E9FBF3', '#F5EFFF', '#FFF9E4', '#FFF1EE'];
+const candy = ['#EAF6FF', '#E9FBF3', '#F5EFFF', '#FFF9E4', '#FFF3E6'];
 const missCandy = candy.filter(c => rec.stops.indexOf(c) < 0);
-check('五枚按钮各自用了糖果底色（蓝/绿/紫/黄/红）',
+check('五格各自用了糖果底色（蓝/绿/紫/黄/暖橙）',
   missCandy.length === 0, missCandy.join(',') || 'all');
 /* 灯泡：玻璃球的高光点是白色圆，横向居中偏左（hint 按钮中心 511） */
 check('查找道具图标是灯泡（黄色玻璃球 + 螺纹底座的两道横线）',

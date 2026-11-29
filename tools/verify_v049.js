@@ -115,7 +115,7 @@ function faces() {
 const f2 = n => Math.round(n * 100) / 100;
 
 /* ================= A. 配置 ================= */
-section('A. 配置：内容面配对字色（四种皮肤 + 深色特效）');
+section('A. 配置：内容面配对字色（三套浅色皮肤 + 深色调色板）');
 /* v0.50：本脚本验的是 v0.49 引入的能力，版本号只要求「≥ v0.49 且三端一致」，
  * 否则每升一版这条都要回来改一次（v0.48 那条也一起改成比对三端一致性了）。 */
 const numOf = v => parseFloat(String(v).replace(/^v/, '')) || 0;
@@ -127,20 +127,30 @@ check('版本 ≥ v0.49（三端一致）',
 const need = ['textOnSurface', 'textOnSurfaceHi', 'textOnChip', 'inkOnLight'];
 check('COLORS 里有四个配对字色 token',
   need.every(k => typeof CFG.COLORS[k] === 'string'), need.map(k => k + '=' + CFG.COLORS[k]).join(' '));
-check('dusk 皮肤覆盖了配对字色（浅字配深面）',
-  !!CFG.SKINS.dusk && need.every(k => typeof CFG.SKINS.dusk[k] === 'string'),
-  need.map(k => k + '=' + (CFG.SKINS.dusk[k] || '-')).join(' '));
-check('DARK_PAL 也覆盖（深色背景特效走同一套）',
-  !!CFG.DARK_PAL && need.every(k => typeof CFG.DARK_PAL[k] === 'string'));
+/* v0.67：夜间护眼（dusk）已下线，浅色皮肤本来就不需要单独覆盖配对字色
+ * （用 COLORS 的深墨基准即可）。这里改成断言「确实没有 dusk 了，而 DARK_PAL 那份
+ * 仍然留着」，将来加回深色模式时套装还是齐的。 */
+check('深色皮肤 dusk 已下线', !CFG.SKINS.dusk, Object.keys(CFG.SKINS).join(','));
+check('DARK_PAL 仍覆盖四个配对字色（将来深色模式靠它）',
+  !!CFG.DARK_PAL && need.every(k => typeof CFG.DARK_PAL[k] === 'string'),
+  need.map(k => k + '=' + (CFG.DARK_PAL[k] || '-')).join(' '));
 check('浅色皮肤的配对字色是深墨（不是白色）',
   need.slice(0, 3).every(k => D.relLum(rgb(CFG.COLORS[k])) < 0.25));
 
 /* ================= B. 数值对比度 ================= */
 section('B. 数值对比度：内容面上的字色 ≥ 4.5:1（正文）/ ≥ 3:1（次级）');
+/* v0.68：dusk 与四套背景特效（含原来的 stars / nebula）都已删除，
+ * 组合改成「三套浅色皮肤 × 仍然存在的五套粒子特效」——
+ * 这些特效不叠暗色调色板，配色与面孔必须原封不动，对比度照常达标。
+ * 注意 combos 里的 fx 必须真的存在于 BG_FX，否则 applyBgFx 会静默 no-op，
+ * 断言就成了假通过（这正是 v0.68 删除后老脚本最容易踩的坑）。 */
 const combos = [
-  ['warm', null], ['mint', null], ['night', null], ['dusk', null],
-  ['warm', 'stars'], ['warm', 'nebula'], ['dusk', 'firefly']
+  ['warm', null], ['mint', null], ['night', null],
+  ['warm', 'firefly'], ['warm', 'snow'], ['mint', 'bubbles'], ['night', 'petals']
 ];
+check('组合里的背景特效都仍然存在（不会有静默 no-op 的假通过）',
+  combos.every(c => !c[1] || !!CFG.BG_FX[c[1]]),
+  combos.map(c => c[0] + '+' + c[1]).join(' '));
 combos.forEach(([skin, fx]) => {
   D.applySkin(skin);
   if (fx) D.applyBgFx(fx);
@@ -188,7 +198,8 @@ function inkOf(s) {
   return t.length ? t[t.length - 1].color : null;
 }
 
-['dusk', 'warm'].forEach(skin => {
+/* v0.67：dusk 下线，这里改成把三套浅色皮肤都过一遍（原来只测 dusk / warm） */
+['warm', 'mint', 'night'].forEach(skin => {
   drawRank(skin);
   const F = faces();
   const C = C0();
@@ -227,16 +238,8 @@ function inkOf(s) {
       contrast(c, F.card)) >= 4.5),
     vInk.slice(0, 3).join(','));
 
-  /* 深色皮肤下不许再出现「近白字 + 浅行底」这种组合 */
-  if (skin === 'dusk') {
-    const lightRow = D.relLum(rgb(F.surface)) > 0.6;
-    const whiteInk = rec.texts.filter(t => D.relLum(rgb(t.color) || { r: 0, g: 0, b: 0 }) > 0.8);
-    check('dusk：行底已变深（不再有浅米色行底）', !lightRow, `surface=${F.surface}`);
-    check('dusk：浅色字只出现在深面上（无浅底白字）',
-      whiteInk.every(t => Math.max(contrast(t.color, F.surface), contrast(t.color, F.card),
-        contrast(t.color, F.surfaceHi)) >= 4.5),
-      whiteInk.map(t => t.s + '=' + t.color).slice(0, 6).join(' '));
-  }
+  /* v0.67：原来这里还有一段「dusk 下不许出现近白字 + 浅行底」的检查。
+   * 深色皮肤已下线，浅色皮肤本来就是深墨压浅面，这条没有对象了，删掉。 */
 });
 
 /* 设置页资料卡：昵称 / 状态 / 改昵称 */
@@ -246,7 +249,7 @@ function drawSettings(skin) {
   S.overlay = 'settings'; S.setT = 999;
   render();
 }
-['dusk', 'warm'].forEach(skin => {
+['warm', 'mint', 'night'].forEach(skin => {
   drawSettings(skin);
   const F = faces();
   const name = rec.texts.find(t => t.s === D.meNick());
@@ -261,7 +264,7 @@ function drawSettings(skin) {
 
 /* 邀请面板的进度数字画在「轨道」上：深色皮肤的轨道是**浅半透明**，
  * 旧代码固定用 COL.textSub（浅灰）→ 深色下 1.02:1，截图里几乎看不见。 */
-['dusk', 'warm'].forEach(skin => {
+['warm', 'mint', 'night'].forEach(skin => {
   D.applySkin(skin);
   S.overlay = 'invite'; S.inviteScroll = 0;
   render();

@@ -274,19 +274,30 @@ check('首屏是主界面、默认四巧板', S.page === 'home' && S.setKey === 
     minD = Math.min(minD, Math.hypot(b.SLOT_POS[i].x - b.SLOT_POS[j].x, b.SLOT_POS[i].y - b.SLOT_POS[j].y));
   }
   check('两两质心间距 ≥ 40（点质心必定选中自己）', minD >= 40, '最小间距 ' + minD.toFixed(1));
-  check('不压进度条 / 工具栏 / 底部安全区',
-    TRAY.top >= C.LAYOUT.PROGRESS.y + C.LAYOUT.PROGRESS.h + 8 &&
+  /* v0.66：进度条整条删掉了，托盘也不在外面 —— 摊放带挪进了纸内下半部。
+   * 改验「摊放带整段落在纸内、且不压工具栏/底部安全区」，这才是现在的硬约束。 */
+  const B = C.LAYOUT.BOARD;
+  check('摊放带落在纸内（不压工具栏 / 底部安全区）',
+    TRAY.top >= B.y && TRAY.bottom <= (B.bottom || B.y + (B.h || B.size)) &&
     TRAY.bottom <= C.LAYOUT.TOOLBAR.y - 8 && TRAY.bottom <= C.DESIGN.h - C.SAFE.bottom,
-    `tray ${TRAY.top}~${TRAY.bottom}  progress=${C.LAYOUT.PROGRESS.y} toolbar.y=${C.LAYOUT.TOOLBAR.y}`);
+    `tray ${TRAY.top}~${TRAY.bottom}  纸 ${B.y}~${B.bottom || B.y + (B.h || B.size)}  toolbar.y=${C.LAYOUT.TOOLBAR.y}`);
   check('7 块共用一个 uniform scale（trayTransform.s 恒为 1）',
     S7.dataset.pieceOrder.length === 7 && U === S7.dataset.unitScale);
 }
 
-// 点主界面「七巧板」入口
+// 点主界面「七巧板」入口（v0.71：只选中，不直接进列表）
 tap(375, game._debug.homeLayout().set7Y);   // v0.31：底部锚定后位置自适应，取运行时坐标
 step(16);
-check('点「七巧板」进入七巧板关卡列表', S.page === 'levels' && S.setKey === 'tangram7',
+check('点「七巧板」只选中、仍停在主页', S.page === 'home' && S.setKey === 'tangram7',
   'page=' + S.page + ' set=' + S.setKey + ' 关卡数=' + game._debug.LEVELS.length);
+tap(375, game._debug.homeLayout().startY);
+step(16);
+check('点「继续 / 开始」进入七巧板对局', S.page === 'play' && S.setKey === 'tangram7',
+  'page=' + S.page + ' set=' + S.setKey);
+game._debug.go('levels');
+step(16);
+check('从对局返回后看到七巧板关卡列表', S.page === 'levels' && S.setKey === 'tangram7',
+  'page=' + S.page + ' set=' + S.setKey);
 /* v0.30：关卡数随参考图扩展（60 → 85），断言改为「章数 = ceil(关数/每章上限)」，
  * 不再硬编码 6 章 ×10 关，这样以后再加章节也不用改验收脚本。 */
 /* v0.50：数据集改成自带 chapters 表（字母 26 关合成一章，用于「不分章 + 滚动」），
@@ -339,7 +350,13 @@ check('进入第 3 关', S.page === 'play' && S.levelIdx === 2 && S.pieces.lengt
   const y0 = C.LAYOUT.BOARD.y + dp.y * (C.LAYOUT.BOARD.size / 1000);
   drag([x0, y0], [x0 + 2, y0 + 1], 3);
   for (let i = 0; i < 10; i++) step(16);
-  check('触发成局（runJudge 用 7 块判定）', !!S.win && S.covTo >= 0.99, 'covTo=' + S.covTo.toFixed(4));
+  /* v0.66：白纸模式松手后走「静置 600ms 自动判定」，没有 covTo 了。
+   * 这里直接调用同步入口（无头环境等不了 Date.now 那 600ms）。 */
+  game._debug.autoJudge();
+  const fj = S.fres || {};
+  check('触发成局（白纸模式自动判定，7 块并集对称差 ≤4%）',
+    !!S.win && fj.diff <= C.FREE.passDiff,
+    'diff=' + (fj.diff == null ? '?' : (fj.diff * 100).toFixed(2) + '%') + ' code=' + fj.code);
   for (let i = 0; i < 80; i++) step(16);
   check('结算面板 + 星级', S.overlay === 'result' && S.result && S.result.stars >= 1);
   check('七巧板存档写入、四巧板存档未被污染',

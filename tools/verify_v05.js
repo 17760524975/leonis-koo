@@ -117,8 +117,9 @@ step(20);
 check('归零触发失败弹窗', S.overlay === 'fail', 'overlay=' + S.overlay);
 const coinBefore = S.save.coin, usedBefore = S.reviveUsed;
 D.doRevive(true);                            // 看广告复活
-check('广告复活：补 1/3 时间', S.timeLeft > 0 && Math.abs(S.timeLeft - limit / 3) < 1,
-  'left=' + S.timeLeft.toFixed(1));
+/* v0.69：复活改为固定补 2 分钟，与「时限 / 三颗心」脱钩 */
+check('广告复活：补 2 分钟', S.timeLeft > 0 && Math.abs(S.timeLeft - C.TIMER.reviveSec) < 1,
+  'left=' + S.timeLeft.toFixed(1) + 's / 配置 ' + C.TIMER.reviveSec + 's');
 /* v0.23：看广告复活不再给巧币（旧版 +90，比付费复活还划算，
  * 最优策略变成"故意失败看广告"，与"别失败"的设计意图相反） */
 check('广告复活：巧币不变', S.save.coin === coinBefore, coinBefore + '→' + S.save.coin);
@@ -191,6 +192,8 @@ const coinW = S.save.coin, streakW = S.save.streak || 0, bgmW = S.save.bgmIdx ||
   const x0 = C.LAYOUT.BOARD.x + dp.x * WS;
   const y0 = C.LAYOUT.BOARD.y + dp.y * WS;
   dragD([x0, y0], [x0 + 2, y0 + 1], 3);
+  /* v0.66：松手后走静置自动判定，无头环境直接驱动同步入口 */
+  game._debug.autoJudge();
   for (let i = 0; i < 12; i++) step(16);
 })();
 check('通关后有结算结果', !!S.result, S.result ? ('stars=' + S.result.stars) : 'null');

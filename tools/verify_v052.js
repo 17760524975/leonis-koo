@@ -71,6 +71,11 @@ const game = CORE(env);
 game.init();
 step(16);
 const S = game.state;
+/* v0.66：白纸模式提示改成「题目浮层」，state.hint → state.qhint。
+ * 这些验收验的是提示**规则**（发几次 / 扣什么 / 指哪块），与呈现无关，
+ * 用垫片把老的 S.hint 读写重定向过去，规则断言一条都不用改。 */
+const HINTCOMPAT = require('./lib/hint_compat.js');
+HINTCOMPAT.install(S);
 const D = game._debug;
 
 console.log('==== v0.52 提示系统验收 ====');
@@ -153,21 +158,25 @@ step(16);
 const h5 = D.pickHint();
 check('槽位空着 + 那块摆歪 → 提示它', h5 === 'S', 'hint=' + h5);
 
-/* ---------- 用例 6：提示的"消失条件"是槽位被填上，不是那块板落位 ---------- */
+/* ---------- 用例 6：白纸模式「提示指哪块」 ----------
+ * v0.66：没有槽位、没有托盘、也没有「槽被填上就自动收起」——
+ * 提示改成「题目浮层里高亮一块」。指哪一块的规则（v0.66 的 pickFreeHintPiece）：
+ *   ① 上次判定点名的「最该修的那块」 ② 还摊在下面没动的板 ③ 兜底给 solution 第一块。
+ * 这里验①：把某块明显挪歪 → 判一次 → 提示必须指向它。 */
 S.pieces.forEach(p => plant(p, slotOf(p.id)));
-plant(pT2, sT1); pT1.onBoard = false;
+pT1.onBoard = true;
+pT2.onBoard = true;
+pT2.x = sT2.x + 120; pT2.y = sT2.y + 60;   // 明显挪歪一块
 step(16);
-D.useHint();                      // 买一次提示：应指向 T2 的槽
-step(16);
-const hintId = S.hint && S.hint.id;
-check('买到的提示指向 T2 的槽', hintId === 'T2', 'hint=' + hintId);
-/* 提示的目标槽（T2 的槽）还是空的 → 提示必须还在 */
-step(16);
-check('目标槽还空着 → 提示保持显示', !!S.hint);
-/* 把 T1 那块从托盘放到 T2 的槽上（它也是大三角，几何完全吻合）*/
-plant(pT1, sT2);
-step(16);
-check('目标槽被填上 → 提示自动消失', !S.hint, S.hint ? 'hint=' + S.hint.id : '');
+D.autoJudge();
+const badId = S.fres && S.fres.worstPiece != null ? S.pieces[S.fres.worstPiece].id : null;
+check('判定点名了被挪歪的那块', badId === 'T2',
+  'worst=' + badId + ' code=' + (S.fres || {}).code);
+check('提示指向「最该修的那块」（不是按固定顺序给第一块）',
+  D.pickFreeHint() === 'T2', 'pick=' + D.pickFreeHint());
+D.useHint();
+check('买到的提示高亮的就是那一块',
+  !!(S.qhint && S.qhint.id === 'T2'), 'qhint=' + JSON.stringify(S.qhint));
 
 console.log('');
 if (fail) { console.log(`[FAIL] ${fail} 项未通过`); process.exit(1); }

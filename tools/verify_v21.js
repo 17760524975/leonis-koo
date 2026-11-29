@@ -94,8 +94,11 @@ function putSolved(S, lv, id) {
   check('版本 v0.21 起（v0.23 继续沿用本版规则）', /^v0\.\d+(\.\d+)?$/.test(CFG.version), CFG.version);
   check('教学开关 + 只教第 1 关', T && T.on === true && T.levels === 1, `on=${T && T.on} levels=${T && T.levels}`);
   check('教学关冻结倒计时', T.freezeTimer === true);
-  check('虚影透明度在 0.2~0.5 之间（看得见但不糊住板件）',
-    T.ghostAlpha > 0.2 && T.ghostAlpha < 0.5, 'ghostAlpha=' + T.ghostAlpha);
+  /* v0.66：白纸模式不再画虚影 —— 虚影正是这次要删掉的东西。
+   * ghostAlpha 这条配置还剩着（旧模式的渲染路径读它），但 free 模式下
+   * drawTutGhost 第一行就 return，所以这里改验"新玩法真的生效了"。 */
+  check('白纸模式开着（教学必须换成新话术的前提）',
+    !!(CFG.FREE && CFG.FREE.on === true), 'FREE.on=' + (CFG.FREE && CFG.FREE.on));
   /* v0.33/v0.34：卡纸 y 302→184、U 107→96，轮廓最高点随之变化 —— 从关卡数据实算，别抄魔数 */
   const OUTLINE_TOP = Math.min.apply(null, D.LEVELS[0].outline.map(p => p[1]));
   check('指令行落在卡纸顶部空白带（BOARD.y+textY < 轮廓最高点）',
@@ -112,13 +115,18 @@ function putSolved(S, lv, id) {
   S.timeLeft = 30; S.timeLimit = 195; S.elapsed = 12; S.reviveUsed = 1;
   S.hearts = D.heartsOf(30, 195);
   const hearts0 = S.hearts;
+  /* v0.66：白纸模式没有托盘，"放回原样"= 每块板回到开局摊放位置 */
+  const homePos = S.pieces.map(p => [p.id, Math.round(p.x), Math.round(p.y), Math.round(p.dAngle)]);
   D.fireBtn('restart'); step(16);
   check('刷新后倒计时仍是 30s（旧版会回满 195s）', Math.abs(S.timeLeft - 30) < 0.1,
     'timeLeft=' + S.timeLeft.toFixed(2));
   check('刷新后生命值跟着剩余时间（不回满 3 心）', S.hearts === hearts0, `hearts=${S.hearts} expect=${hearts0}`);
   check('刷新后已用复活次数不被退还', S.reviveUsed === 1, 'reviveUsed=' + S.reviveUsed);
   check('刷新后用时继续累计（不给"重开就重算"的机会）', S.elapsed >= 12, 'elapsed=' + S.elapsed);
-  check('刷新确实把板子放回托盘', S.pieces.every(p => !p.onBoard), S.pieces.map(p => p.onBoard ? 1 : 0).join(''));
+  check('刷新把板子全部放回开局摊放位置（白纸模式没有托盘）',
+    S.pieces.every((p, i) => Math.abs(p.x - homePos[i][1]) < 1 &&
+      Math.abs(p.y - homePos[i][2]) < 1 && Math.round(p.dAngle) === homePos[i][3]),
+    S.pieces.map(p => Math.round(p.x) + ',' + Math.round(p.y)).join(' '));
   check('刷新后提示/选中状态清空', !S.hint && !S.selId);
 
   /* 快进 3 秒：倒计时继续走，证明"不重置"不是"冻结" */
@@ -158,50 +166,53 @@ function putSolved(S, lv, id) {
   D2.setupLevel(1);
   check('七巧板第 2 关 → 没有教学', !S2.tut);
 
-  /* ================= 4. 教学三步：拖 → 翻 → 转 ================= */
-  section('4. 指令跟着"下一块还差什么"走');
+  /* ================= 4. 第一关的指令（v0.66 换成白纸口径） ================= */
+  section('4. 指令只讲与答案无关的事，绝不点名某一块');
   D2.useSet('tangram4');
   D2.go('play'); D2.setupLevel(0);
   const L4 = D2.LEVELS[0];
   let st0 = D2.tutStep();
-  check('初始指令 = 拖（指向 solution 里第一块）',
-    st0 && st0.kind === 'drag' && st0.id === L4.solution[0].id,
-    st0 && `${st0.kind}/${st0.id}`);
-  check('指令文案里有具体动作（拖进来）', /拖进来/.test(st0.text), st0.text);
+  /* v0.66：白纸模式的第一关指令换了整套口径 —— 旧教学教的是「拖到同色虚影上」
+   * 「靠近会自动吸住」，而虚影与吸附正是这次要删掉的东西。
+   * 新指令只讲三件**与答案无关**的事：题目在哪、角靠近会粘住、停手自动判。
+   * 最要紧的一条：绝不点名某一块板 —— 点名等于直接给答案，这一关就白拆了。 */
+  check('初始指令存在', !!st0);
+  check('初始指令不点名任何一块板（点名 = 给答案）',
+    st0 && st0.id === undefined, st0 && String(st0.id));
+  check('初始指令先把玩家引到题目上', st0 && /题目/.test(st0.text), st0 && st0.text);
+  check('旧话术已清干净（不再提"虚影"/"吸住"）',
+    st0 && !/虚影|吸住/.test(st0.text), st0 && st0.text);
 
-  rec.texts.length = 0; step(16);
-  check('虚影真的画出来了（同一帧里有多块半透明填充）',
-    rec.ops.filter(o => o.k === 'fill' && o.a > 0.2 && o.a < 0.5).length >= 2,
-    'alpha 层数=' + rec.ops.filter(o => o.k === 'fill' && o.a > 0.2 && o.a < 0.5).length);
+  rec.texts.length = 0; rec.ops.length = 0; step(16);
+  /* 虚影那条断言已废止：白纸模式 drawTutGhost 直接 return，画面上不再有落点。
+   * 这不是"没测到"，是"这个东西按要求删掉了" —— 所以明确标出来，而不是让它
+   * 靠别的半透明填充蒙混过关（旧写法数 alpha 层数，删了虚影照样"通过"）。 */
+  console.log('  [--] 虚影真的画出来了  （已废止：白纸模式不画虚影）');
   check('顶部指令画在卡纸顶部（y 落在 BOARD.y ~ BOARD.y+150 之间）',
-    rec.texts.some(t => /拖进来/.test(t.s) &&
+    rec.texts.some(t => /题目/.test(t.s) &&
       t.y > CFG.LAYOUT.BOARD.y && t.y < CFG.LAYOUT.BOARD.y + 150),
-    rec.texts.filter(t => /拖进来/.test(t.s)).map(t => Math.round(t.y)).join(','));
+    rec.texts.filter(t => /题目/.test(t.s)).map(t => Math.round(t.y)).join(','));
   check('右下角有「跳过教学」出口', rec.texts.some(t => t.s === T.skipText), T.skipText);
 
-  /* 四巧板第 1 关：A D B 摆对后，C 需要翻面 */
-  putSolved(S2, L4, 'A'); putSolved(S2, L4, 'D'); putSolved(S2, L4, 'B');
-  check('前三块摆对 → 指令仍指向最后那块 C（先拖进来）',
-    (() => { const x = D2.tutStep(); return x && x.kind === 'drag' && x.id === 'C'; })(),
-    (() => { const x = D2.tutStep(); return x && x.kind + '/' + x.id; })());
-  /* C 拖到位但翻面反了 → 该教翻 */
-  const pc = S2.pieces.filter(p => p.id === 'C')[0];
-  const stc = L4.solution.filter(s => s.id === 'C')[0];
-  pc.onBoard = true; pc.x = stc.x; pc.y = stc.y;
-  pc.angle = stc.angle; pc.dAngle = stc.angle;
-  pc.flipped = !stc.flipped; pc.dFlipped = pc.flipped;
-  let stF = D2.tutStep();
-  check('C 拖到位但翻面反着 → 指令切到"翻面"',
-    stF && stF.kind === 'flip' && stF.id === 'C', stF && `${stF.kind}/${stF.id}`);
-  check('翻面文案提到双击', /双击/.test(stF.text), stF.text);
-  pc.flipped = stc.flipped; pc.dFlipped = pc.flipped;
-  pc.angle = (stc.angle + 40) % 360; pc.dAngle = pc.angle;
-  const stR = D2.tutStep();
-  check('翻对了但角度歪 40° → 指令切到"转"', stR && stR.kind === 'rot', stR && stR.kind);
+  /* 指令随"走到哪一步"换口，但换的始终是通用提示，不是具体落点 */
+  S2.steps = 1;
+  let st1 = D2.tutStep();
+  check('走过一步 → 指令切到"角靠近会自动粘住"', st1 && /粘住/.test(st1.text), st1 && st1.text);
+
+  /* 判定发生过（且不是"还没动手"）→ 教学退场：玩家已经把整个循环走过一遍 */
+  S2.fres = { code: 'PIECE_OUT' };
+  check('真正判过一次 → 指令收尾（返回 null）', D2.tutStep() === null);
   step(16);
-  check('转的教学会把那块自动选中（旋转手柄才在屏幕上）', S2.selId === 'C', 'selId=' + S2.selId);
-  putSolved(S2, L4, 'C');
-  check('最后一块对了 → tutStep 返回 null（教学收尾）', D2.tutStep() === null);
+  check('下一帧教学真的收起（不是指令自己消失）', !S2.tut);
+  check('收尾有一句"教学完成"', S2.toast && /教学完成/.test(S2.toast.text), S2.toast && S2.toast.text);
+
+  /* "板还摊在下面"不算教完 —— 那是玩家没动手，不是学会了 */
+  D2.setupLevel(0);
+  S2.fres = { code: 'NOT_STARTED' };
+  const stN = D2.tutStep();
+  check('"板还没挪上来"不算教完（还会继续教）',
+    !!stN && /拖上来/.test(stN.text), stN && stN.text);
+  S2.fres = null;
 
   section('5. 教学关的收尾：自动完成 / 跳过 / 通关后仍是教学');
   {
@@ -215,24 +226,24 @@ function putSolved(S, lv, id) {
     for (let i = 0; i < 10; i++) step(500);
     check('教学关 5 秒不扣时间（参考视频里倒计时一直是 00:30）',
       Math.abs(S3.timeLeft - t0) < 0.001, `${t0}→${S3.timeLeft}`);
-    /* 提示被拦 */
+    /* v0.66：白纸模式的教学**不再替玩家指路**，所以「教学关不许买提示」这条拦截
+     * 必须放开 —— 查找道具（放大题目 + 高亮某一块）正是新玩法里最需要教会的东西。 */
     S3.save.hintItems = 1;
-    const coin0 = S3.save.coin, item0 = S3.save.hintItems;
+    const item0 = S3.save.hintItems;
     D3.fireBtn('hint'); step(16);
-    D3.useHintItem();
-    check('教学关买提示 → 不扣道具、只提示"不用买"',
-      S3.save.hintItems === item0 && S3.save.coin === coin0 && S3.toast && /教学关不用买提示/.test(S3.toast.text),
-      `items=${item0}→${S3.save.hintItems} toast=${S3.toast && S3.toast.text}`);
+    check('教学关也能用查找道具（新玩法必须教一次）',
+      S3.save.hintItems === item0 - 1, `items=${item0}→${S3.save.hintItems}`);
+    check('提示真的发出去了（题目浮层指到某一块）',
+      !!(S3.qhint && S3.qhint.id), 'qhint=' + (S3.qhint && S3.qhint.id));
     S3.overlay = null;
 
-    /* 全部拼对 → 自动收起（v0.25：收起只关本次，不落档） */
+    /* 全部拼对 → 自动判定通过 → 教学收起（v0.25：收起只关本次，不落档） */
     const L3 = D3.LEVELS[0];
     L3.solution.forEach(s => putSolved(S3, L3, s.id));
-    step(16);
-    check('全部摆对 → 教学自动收起', !S3.tut);
+    D3.autoJudge();
+    check('全部摆对（停手自动判定）→ 教学收起', !S3.tut);
     check('收起不写存档标记（判据已换成"永远是教学"）', S3.save.tutDone === undefined,
       JSON.stringify(S3.save.tutDone));
-    check('收尾有一句"教学完成"', S3.toast && /教学完成/.test(S3.toast.text), S3.toast && S3.toast.text);
     /* v0.26：第 1 关永远是教学形式 —— 通关后重进来依然有虚影和指令。
      * 这是用户明确要的（"不管是否通关都是教学的形式"）。 */
     S3.save.starOf['1'] = 3;
@@ -259,13 +270,14 @@ function putSolved(S, lv, id) {
   const g5 = CORE(env); g5.init(); step(16);
   const S5 = g5.state, D5 = g5._debug;
   D5.go('play'); D5.setupLevel(2);   // 第 3 关，非教学
-  check('普通关卡没有虚影、没有指令行', !S5.tut);
+  check('普通关卡没有教学接管', !S5.tut);
   S5.save.hintItems = 1;
   D5.fireBtn('hint'); step(16);
-  D5.useHintItem();
-  check('普通关卡提示照常可用', !!S5.hint, 'hint=' + (S5.hint && S5.hint.id));
+  /* v0.66：白纸模式的提示画在"题目浮层"上（state.qhint），不再是画布上的
+   * 虚线箭头（state.hint）—— 画布上已经没有虚影可指了。 */
+  check('普通关卡提示照常可用', !!(S5.qhint && S5.qhint.id), 'qhint=' + (S5.qhint && S5.qhint.id));
   D5.fireBtn('restart'); step(16);
-  check('重开清掉提示（否则会指着一块已经回托盘的板）', !S5.hint);
+  check('重开清掉提示（否则会指着一块已经回摊放区的板）', !S5.qhint);
 
   /* ================= 7. 三端一致 ================= */
   section('7. 三端一致 + 版本号');
@@ -276,7 +288,8 @@ function putSolved(S, lv, id) {
     check(`${m}.js 三端一致`, a === b && a === c, a.slice(0, 8));
   }
   const mpProj = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram', 'project.config.json'), 'utf8'));
-  check('小程序工程说明跟着版本走（v0.21 起）', /v0\.2\d/.test(mpProj.description || ''), mpProj.description);
+  check('小程序工程说明跟着版本走（不低于 v0.21）',
+    /v0\.(2\d|[3-9]\d)/.test(mpProj.description || ''), (mpProj.description || '').slice(0, 12));
 
   console.log('\n' + (fail === 0 ? 'v0.21 验收全部通过' : `!! ${fail} 项失败`));
   process.exit(fail === 0 ? 0 : 1);

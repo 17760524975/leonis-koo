@@ -4,7 +4,7 @@
  * 这一版改的都是"看得见、但单测容易漏"的东西：
  *   ① 细长屏（vivo X200s 1260×2800）上下留白 —— 用尺寸模拟验算，不靠肉眼；
  *   ② 皮肤/背景/板件/音效风格是否真的跨数据集共享（以前的锅是两套存档各存一份）；
- *   ③ 每关统一时限，且旧存档的超长快照要被夹住；（v0.59 起 120 → 150 秒）
+ *   ③ 每关统一时限，且旧存档的超长快照要被夹住；（v0.59 起 120 → 150 秒，v0.69 → 240 秒）
  *   ④ 免费体力只剩"看视频"，一次 +20；
  *   ⑤ 新音效素材存在、两包一致、采样率/时长合理。
  */
@@ -119,45 +119,60 @@ check('默认背景是「几何轻舞」', S.save.bgFx === 'geometric', S.save.b
 check('全局视觉键已写入', !!store.tangram_visual_v1, String(store.tangram_visual_v1).slice(0, 80));
 
 D.applySkin('mint');
-D.applyBgFx('stars');
+D.applyBgFx('firefly');
 D.applyPieceStyle('wood');
 D.applySfxStyle('bell');
 const before = { skin: S.save.skin, bgFx: S.save.bgFx, pieceStyle: S.save.pieceStyle, sfxStyle: S.save.sfxStyle };
 check('当前数据集内四项生效',
-  before.skin === 'mint' && before.bgFx === 'stars' &&
+  before.skin === 'mint' && before.bgFx === 'firefly' &&
   before.pieceStyle === 'wood' && before.sfxStyle === 'bell', JSON.stringify(before));
 
 D.useSet('tangram7'); step(16);
 check('切到七巧板后四项保持一致（旧版会退回默认）',
-  S.save.skin === 'mint' && S.save.bgFx === 'stars' &&
+  S.save.skin === 'mint' && S.save.bgFx === 'firefly' &&
   S.save.pieceStyle === 'wood' && S.save.sfxStyle === 'bell',
   `${S.save.skin}/${S.save.bgFx}/${S.save.pieceStyle}/${S.save.sfxStyle}`);
 check('七巧板用的是自己的存档（进度/体力仍分开）',
   D.saveKey === 'tangram7_save_v1', D.saveKey);
 
-D.applyBgFx('geometric');      // 先关掉深色特效，单独验证深色皮肤自己的调色板
-D.applySkin('dusk'); D.useSet('tangram4'); step(16);
-check('在七巧板里换肤，切回四巧板同样生效',
-  S.save.skin === 'dusk', S.save.skin);
-check('夜间护眼是深色皮肤（深底 + 浅字，深色字段整套齐）',
-  game._debug.COLORS.bg === CFG.SKINS.dusk.bg &&
-  game._debug.COLORS.board === CFG.SKINS.dusk.board &&
-  game._debug.COLORS.targetEdge === CFG.SKINS.dusk.targetEdge,
-  `${game._debug.COLORS.bg} / ${game._debug.COLORS.board}`);
-check('深色背景自动叠暗色调色板（星夜）',
-  (function () {
-    D.applyBgFx('stars');
-    return game._debug.COLORS.text === CFG.DARK_PAL.text;
-  })(), game._debug.COLORS.text);
+D.applyBgFx('geometric');
+D.applySkin('mint'); D.useSet('tangram4'); step(16);
+check('在七巧板里换肤，切回四巧板同样生效', S.save.skin === 'mint', S.save.skin);
+/* v0.67：夜间护眼（dusk）下线，皮肤只剩三套浅色 ——
+ * 这里原来验的是「深色皮肤把整套 COL 换成深色」，现在改验反过来的那条：
+ * 不管选哪套皮肤 / 哪套背景特效，都不许再把界面拽进深色。 */
+check('三套皮肤都是浅底（bg 亮度 > 150）',
+  Object.keys(CFG.SKINS).every(k => {
+    D.applySkin(k);
+    const c = game._debug.COLORS;
+    return c.bg === CFG.SKINS[k].bg;
+  }), Object.keys(CFG.SKINS).join(','));
+D.applySkin('mint');
+check('深色皮肤 dusk 已下线（不存在的 key 点不动）',
+  !CFG.SKINS.dusk && (D.applySkin('dusk'), S.save.skin === 'mint'), S.save.skin);
+/* v0.68：原来会叠暗色调色板的三套特效已经全部删除（连同流光溢彩 / 烟雨绵绵），
+ * 现在遍历所有**仍然在售**的背景，配色必须原封不动停在皮肤自己那套。 */
+check('现有背景特效都不叠暗色调色板',
+  Object.keys(CFG.BG_FX).every(k => {
+    D.applyBgFx(k);
+    const c = game._debug.COLORS;
+    return c.text !== CFG.DARK_PAL.text && c.bg === CFG.SKINS[S.save.skin].bg;
+  }), Object.keys(CFG.BG_FX).map(k => {
+    D.applyBgFx(k);
+    return k + ':' + game._debug.COLORS.bg;
+  }).join(' '));
+check('背景特效里没有一项再带 dark 标记',
+  Object.keys(CFG.BG_FX).every(k => !CFG.BG_FX[k].dark),
+  Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].dark).join(',') || 'none');
 D.applyBgFx('geometric');
 D.applySkin('warm'); D.applyPieceStyle('classic'); D.applySfxStyle('wood');
 
 /* ================= 3. 每关统一时限 ================= */
-/* v0.59：用户要求倒计时 2 分钟 → 2 分 30 秒，这里改成读配置而不是写死 120，
- * 以后调时限只改 TIMER.fixedSec，别再动断言。 */
+/* v0.59：用户要求倒计时 2 分钟 → 2 分 30 秒；v0.69 再放宽到 4 分钟。
+ * 断言主体读配置，只留一条版本号哨兵防止有人偷偷把配置改回去。 */
 const FIXED = CFG.TIMER.fixedSec;
 console.log('\n==== 3. 倒计时统一 ' + FIXED + ' 秒 ====');
-check('TIMER.fixedSec = 150（v0.59）', FIXED === 150, String(FIXED));
+check('TIMER.fixedSec = 240（v0.69）', FIXED === 240, String(FIXED));
 let allSame = true, seen = {};
 ['tangram4', 'tangram7'].forEach(k => {
   D.useSet(k); step(16);

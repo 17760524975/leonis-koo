@@ -143,8 +143,252 @@ overflow: total > 0 ? overNum / total : 0,
 overlapPairs: pairs
 };
 };
+var FFULL = SUB * SUB;
+function rasterUnion(polys, buf) {
+buf.fill(0);
+var SUBROWS = CELLS * SUB;
+for (var k = 0; k < polys.length; k++) {
+var poly = polys[k];
+if (!poly || poly.length < 3) continue;
+var n = poly.length;
+for (var j = 0; j < SUBROWS; j++) {
+var y = (j + 0.5) * SUBP;
+var xs = [];
+for (var i = 0; i < n; i++) {
+var p = poly[i], q = poly[(i + 1) % n];
+if ((p[1] <= y && q[1] > y) || (q[1] <= y && p[1] > y)) {
+xs.push(p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0]));
+}
+}
+if (xs.length < 2) continue;
+xs.sort(function (a, b) { return a - b; });
+var row = (j / SUB) | 0;
+for (var m = 0; m + 1 < xs.length; m += 2) {
+if (xs[m + 1] <= xs[m]) continue;
+var i0 = Math.ceil(xs[m] / SUBP - 0.5);
+var i1 = Math.ceil(xs[m + 1] / SUBP - 0.5) - 1;
+if (i0 < 0) i0 = 0;
+if (i1 > CELLS * SUB - 1) i1 = CELLS * SUB - 1;
+for (var s = i0; s <= i1; s++) {
+var idx = row * CELLS + ((s / SUB) | 0);
+if (buf[idx] < FFULL) buf[idx]++;
+}
+}
+}
+}
+return buf;
+}
+function sumBuf(buf) {
+var t = 0;
+for (var i = 0; i < buf.length; i++) t += buf[i];
+return t;
+}
+function faceCentroid(polys) {
+var A = 0, cx = 0, cy = 0;
+for (var i = 0; i < polys.length; i++) {
+var p = polys[i];
+if (!p || p.length < 3) continue;
+var a = G.area(p);
+if (a <= 0) continue;
+var c = G.centroid(p);
+A += a; cx += c[0] * a; cy += c[1] * a;
+}
+if (A <= 0) return [BOARD / 2, BOARD / 2];
+return [cx / A, cy / A];
+}
+function shiftPolys(polys, dx, dy) {
+var out = new Array(polys.length);
+for (var i = 0; i < polys.length; i++) {
+var p = polys[i], q = new Array(p.length);
+for (var j = 0; j < p.length; j++) q[j] = [p[j][0] + dx, p[j][1] + dy];
+out[i] = q;
+}
+return out;
+}
+function rotPolys(polys, deg) {
+var a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+var cx = BOARD / 2, cy = BOARD / 2;
+var out = new Array(polys.length);
+for (var i = 0; i < polys.length; i++) {
+var p = polys[i], q = new Array(p.length);
+for (var j = 0; j < p.length; j++) {
+var x = p[j][0] - cx, y = p[j][1] - cy;
+q[j] = [cx + x * ca - y * sa, cy + x * sa + y * ca];
+}
+out[i] = q;
+}
+return out;
+}
+function mirPolys(polys) {
+var cx = BOARD / 2;
+var out = new Array(polys.length);
+for (var i = 0; i < polys.length; i++) {
+var p = polys[i], q = new Array(p.length);
+for (var j = 0; j < p.length; j++) q[j] = [2 * cx - p[j][0], p[j][1]];
+out[i] = q;
+}
+return out;
+}
+function FreeJudge() {
+this.targ = new Uint8Array(CELLS * CELLS);
+this.cand = new Uint8Array(CELLS * CELLS);
+this.one = new Uint8Array(CELLS * CELLS);
+this.mask = new Uint8Array(CELLS * CELLS);
+this.targTotal = 0;
+this.targPolys = [];
+this.pass = 0.04;
+this.near = 0.07;
+this.last = null;
+}
+FreeJudge.prototype.setPieces = function (polys) {
+var good = [], i;
+for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+var c = faceCentroid(good);
+this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
+rasterUnion(this.targPolys, this.targ);
+this.targTotal = sumBuf(this.targ);
+this.last = null;
+};
+FreeJudge.prototype.judge = function (polys, opt) {
+opt = opt || {};
+var pass = opt.pass == null ? this.pass : opt.pass;
+var near = opt.near == null ? this.near : opt.near;
+var res = {
+ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
+code: null, pieceOutside: [], isolated: [], overlaps: [],
+n: polys.length, candPolys: null
+};
+var good = [], i, j;
+for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+if (!good.length) { res.code = 'EMPTY'; return res; }
+var allBelow = true, pile = [];
+for (i = 0; i < good.length; i++) {
+if (G.bbox([good[i]])[1] < 1000) allBelow = false;
+else pile.push(i);
+}
+res.allBelow = allBelow;
+res.stillPile = pile;
+var c = faceCentroid(good);
+var nrm = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
+res.candPolys = nrm;
+res.shift = [c[0] - BOARD / 2, c[1] - BOARD / 2];
+rasterUnion(nrm, this.cand);
+var d0 = this._diff();
+res.diff = d0.diff;
+res.extra = d0.extra;
+res.miss = d0.miss;
+res.ok = d0.diff <= pass;
+if (!res.ok && opt.tryRotate !== false) {
+var rots = [90, 180, 270];
+var hit = null, k2;
+for (k2 = 0; k2 < rots.length; k2++) {
+rasterUnion(rotPolys(nrm, rots[k2]), this.cand);
+if (this._diff().diff <= pass) { hit = { rot: rots[k2], mirror: false }; break; }
+}
+if (!hit) {
+var cands = [
+{ rot: 0, mirror: true }, { rot: 90, mirror: true },
+{ rot: 180, mirror: true }, { rot: 270, mirror: true }
+];
+for (k2 = 0; k2 < cands.length; k2++) {
+var pl = mirPolys(nrm);
+if (cands[k2].rot) pl = rotPolys(pl, cands[k2].rot);
+rasterUnion(pl, this.cand);
+if (this._diff().diff <= pass) { hit = { rot: cands[k2].rot, mirror: true }; break; }
+}
+}
+if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
+rasterUnion(nrm, this.cand);
+}
+this._diagnose(res, nrm, pass, near);
+this.last = res;
+return res;
+};
+FreeJudge.prototype._diff = function () {
+var c = this.cand, t = this.targ, tot = this.targTotal;
+var e = 0, m = 0;
+for (var i = 0; i < c.length; i++) {
+var a = c[i], b = t[i];
+if (a > b) e += a - b;
+else if (b > a) m += b - a;
+}
+if (!tot) return { diff: 1, extra: 1, miss: 1 };
+return { extra: e / tot, miss: m / tot, diff: Math.max(e, m) / tot };
+};
+FreeJudge.prototype.diffMask = function () {
+var c = this.cand, t = this.targ, m = this.mask;
+for (var i = 0; i < m.length; i++) {
+var a = c[i], b = t[i];
+if (a > 3 && a > b + 3) m[i] = 1;
+else if (b > 3 && b > a + 3) m[i] = 2;
+else m[i] = 0;
+}
+return m;
+};
+FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
+var i, j, n = polys.length, self = this;
+var areas = new Array(n);
+for (i = 0; i < n; i++) areas[i] = G.area(polys[i]);
+for (i = 0; i < n; i++) {
+for (j = i + 1; j < n; j++) {
+var ov = G.overlapArea(polys[i], polys[j]);
+var lim = Math.min(areas[i], areas[j]) * 0.004;
+if (ov > lim) res.overlaps.push([i, j, ov / Math.min(areas[i], areas[j])]);
+}
+}
+res.isolated = res.stillPile ? res.stillPile.slice() : [];
+for (i = 0; i < n; i++) {
+rasterUnion([polys[i]], this.one);
+var tot = 0, out = 0;
+for (j = 0; j < this.one.length; j++) {
+var v = this.one[j];
+if (!v) continue;
+tot += v;
+if (!this.targ[j]) out += v;
+}
+res.pieceOutside.push(tot ? out / tot : 0);
+}
+var tg = this.targPolys, tgArea = new Array(tg.length);
+for (j = 0; j < tg.length; j++) tgArea[j] = G.area(tg[j]);
+res.pieceBad = new Array(n);
+for (i = 0; i < n; i++) {
+var ai = areas[i], best = 0;
+for (j = 0; j < tg.length; j++) {
+var it = G.overlapArea(polys[i], tg[j]);
+if (it <= 0) continue;
+var iou = it / (ai + tgArea[j] - it);
+if (iou > best) best = iou;
+}
+res.pieceBad[i] = 1 - best;
+}
+var worst = 0, wi = -1;
+for (i = 0; i < res.pieceBad.length; i++) {
+if (res.pieceBad[i] > worst) { worst = res.pieceBad[i]; wi = i; }
+}
+if (res.ok) { res.code = 'OK'; return; }
+if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
+if (res.isolated.length) { res.code = 'SPREAD'; return; }
+if (res.overlaps.length) {
+var p0 = res.overlaps[0][0], p1 = res.overlaps[0][1];
+res.worstPiece = (res.pieceBad[p1] || 0) > (res.pieceBad[p0] || 0) ? p1 : p0;
+res.code = 'OVERLAP';
+return;
+}
+if (res.rot && res.mirror) { res.code = 'MIRRORED_ROT'; return; }
+if (res.rot) { res.code = 'ROTATED'; return; }
+if (res.mirror) { res.code = 'MIRRORED'; return; }
+if (wi >= 0 && worst > 0.12) res.worstPiece = wi;
+if ((wi >= 0 && res.pieceOutside[wi] > 0.35) || worst > 0.55) {
+res.code = 'PIECE_OUT'; return;
+}
+if (res.diff <= near) { res.code = 'NEAR'; return; }
+if (res.extra > res.miss * 1.6) { res.code = 'EXTRA'; return; }
+if (res.miss > res.extra * 1.6) { res.code = 'MISS'; return; }
+res.code = 'MISMATCH';
+};
 return {
 Judge: Judge,
+FreeJudge: FreeJudge,
 CELLS: CELLS, SUB: SUB, CELL: CELL,
 BOARD: BOARD
 };

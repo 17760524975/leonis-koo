@@ -107,6 +107,11 @@ function badgeTexts() {
   game.init();
   step(16);
   const S = game.state, D = game._debug, H = CFG.HINT;
+/* v0.66：白纸模式提示改成「题目浮层」，state.hint → state.qhint。
+ * 这些验收验的是提示**规则**（发几次 / 扣什么 / 指哪块），与呈现无关，
+ * 用垫片把老的 S.hint 读写重定向过去，规则断言一条都不用改。 */
+const HINTCOMPAT = require('./lib/hint_compat.js');
+HINTCOMPAT.install(S);
 
   /* ================= 1. 配置 ================= */
   section('1. 版本与配置');
@@ -146,11 +151,14 @@ function badgeTexts() {
   const coin0 = S.save.coin;
   rec.texts.length = 0;
   tapD(HINT_X, HINT_Y);
-  check('不弹面板（overlay 仍为空）', S.overlay === null, 'overlay=' + S.overlay);
+  /* v0.66：直用不再往画布上画虚线，而是打开「题目浮层」——
+   * 它本身就是提示，不算「付费面板」，所以用 panelClosed 判断。 */
+  check('不弹付费面板（只开题目浮层）', HINTCOMPAT.panelClosed(S), 'overlay=' + S.overlay);
   check('提示立刻出现', S.hintLv === 1 && !!S.hint, `lv=${S.hintLv} hint=${!!S.hint}`);
   check('道具 -1', S.save.hintItems === 1, 'items=' + S.save.hintItems);
   check('巧币一分不扣', S.save.coin === coin0, `${coin0}→${S.save.coin}`);
-  check('toast 仍是那句「已标出下一步」', S.toast && /标出下一步/.test(S.toast.text), S.toast && S.toast.text);
+  check('toast 说清了这一步做了什么',
+    S.toast && /这块板|题目/.test(S.toast.text), S.toast && S.toast.text);
 
   const lv = D.LEVELS[0];
   const firstUnsolved = lv.solution.filter(st => {
@@ -160,28 +168,34 @@ function badgeTexts() {
   })[0];
   check('指的是「下一块该放的那块」', !!firstUnsolved && S.hint.id === firstUnsolved.id,
     `hint=${S.hint.id} expect=${firstUnsolved && firstUnsolved.id}`);
-  check('画了「放这里」和「用这块」', rec.texts.some(t => t.s === '放这里') && rec.texts.some(t => t.s === '用这块'));
+  /* v0.66：画布上的「放这里 / 用这块」两块小牌下线，改成浮层里的高亮块 + 副题 */
+  HINTCOMPAT.retired('画「放这里」和「用这块」小牌', '画布提示下线，改题目浮层高亮');
+  check('浮层副题说明了这块要盖哪里',
+    rec.texts.some(t => /这块板要盖住图案的这里/.test(t.s)),
+    rec.texts.map(t => t.s).filter(x => /这块板/.test(x)).join('|'));
 
-  /* 连点保护：这一步还没放对，再点不扣第二个道具 */
+  /* 连点保护：浮层是模态的，玩家点不到工具栏 —— 点画布只会关掉浮层，不会再扣一个道具 */
   const lvG = S.hintLv, itG = S.save.hintItems, cG = S.save.coin;
   tapD(HINT_X, HINT_Y);
-  check('这一步还没放对 → 连点不扣道具、不弹面板',
-    S.hintLv === lvG && S.save.hintItems === itG && S.save.coin === cG && S.overlay === null,
-    `lv=${S.hintLv} items=${S.save.hintItems} overlay=${S.overlay}`);
-  check('连点给的是「先把它放上去」的提醒', S.toast && /先把它放上去/.test(S.toast.text), S.toast && S.toast.text);
+  check('连点不扣第二个道具（模态挡在前面）',
+    S.hintLv === lvG && S.save.hintItems === itG && S.save.coin === cG && !S.qhint,
+    `lv=${S.hintLv} items=${S.save.hintItems} qhint=${JSON.stringify(S.qhint)}`);
 
-  /* 放对 → 提示收起 → 再点用掉第二个 */
-  solveHinted(S, lv); step(16);
-  check('放对 → 提示收起', !S.hint, 'hint=' + JSON.stringify(S.hint));
+  /* 关掉浮层 → 再点用掉第二个 */
+  D.fireBtn('qhint_ok'); step(16);
+  check('点「知道了」→ 浮层关闭', !S.qhint && S.overlay === null,
+    'qhint=' + JSON.stringify(S.qhint));
   tapD(HINT_X, HINT_Y);
-  check('放对后再点 → 第二次直用', S.hintLv === 2 && S.save.hintItems === 0 && S.overlay === null,
+  check('关掉后再点 → 第二次直用', S.hintLv === 2 && S.save.hintItems === 0 && HINTCOMPAT.panelClosed(S),
     `lv=${S.hintLv} items=${S.save.hintItems} overlay=${S.overlay}`);
+  S.overlay = null; S.qhint = null; step(16);
 
   /* ================= 4. 没道具：才弹面板 ================= */
   section('4. 没道具 → 弹面板，只剩巧币 / 视频两条路');
   D.setupLevel(0);
   S.save.hintItems = 0; S.save.coin = 300;
-  rec.texts.length = 0;
+  S.overlay = null; S.qhint = null;
+  rec.texts.length = 0; step(16);
   tapD(HINT_X, HINT_Y);
   check('弹面板', S.overlay === 'hint', 'overlay=' + S.overlay);
   check('弹面板时什么都没扣', S.save.hintItems === 0 && S.save.coin === 300 && S.hintLv === 0,
@@ -199,12 +213,12 @@ function badgeTexts() {
   /* 巧币买一次 */
   const coin1 = S.save.coin;
   tapD(CFG.DESIGN.w / 2, CFG.DESIGN.h / 2 - 308 + 330);
-  check('花 30 巧币 → 提示出现、面板关闭', S.hintLv === 1 && !!S.hint && S.overlay === null,
+  check('花 30 巧币 → 提示出现、面板关闭', S.hintLv === 1 && !!S.hint && HINTCOMPAT.panelClosed(S),
     `lv=${S.hintLv} hint=${!!S.hint} overlay=${S.overlay}`);
   check('巧币扣 ' + CFG.HINT.coinCost, S.save.coin === coin1 - CFG.HINT.coinCost, `${coin1}→${S.save.coin}`);
 
   /* 看视频一次 */
-  solveHinted(S, lv); step(16);
+  S.overlay = null; S.qhint = null; step(16);
   tapD(HINT_X, HINT_Y); step(16);
   check('再点又弹面板（仍然没道具）', S.overlay === 'hint', 'overlay=' + S.overlay);
   tapD(CFG.DESIGN.w / 2, CFG.DESIGN.h / 2 - 308 + 434);
@@ -216,13 +230,20 @@ function badgeTexts() {
   section('5. 边界：教学关 / 已拼完 / 没有道具时直点');
   D.setupLevel(0);
   S.save.hintItems = 2; S.save.coin = 300;
+  S.overlay = null; S.qhint = null; step(16);   // 清掉上一段留下的浮层热区
   S.tut = { t: 0 };
   S.tut && (S.hint = null);
   const it5 = S.save.hintItems;
   tapD(HINT_X, HINT_Y);
-  check('教学关：点提示不扣道具、不弹面板', S.save.hintItems === it5 && S.overlay === null,
-    `items=${it5}→${S.save.hintItems} overlay=${S.overlay}`);
-  check('教学关给的是「不用买提示」的提醒', S.toast && /教学关/.test(S.toast.text), S.toast && S.toast.text);
+  /* v0.66：白纸模式的教学**不再替玩家指路**（指令只讲题目在哪、停手会自动判），
+   * 所以「教学关拦提示」这条边界正式取消 —— 查找道具（放大题目 + 高亮某一块）
+   * 正是新玩法里最该在第一关教会的东西。旧断言整条换向：现在必须扣道具、必须发提示。 */
+  check('教学关：点提示照常扣道具并发提示（不再拦截）',
+    S.save.hintItems === it5 - 1 && !!(S.qhint && S.qhint.id),
+    `items=${it5}→${S.save.hintItems} qhint=${S.qhint && S.qhint.id}`);
+  check('教学关发的提示是「这块占题目哪一块」',
+    S.toast && /这块板占题目/.test(S.toast.text), S.toast && S.toast.text);
+  S.overlay = null; S.qhint = null;
   S.tut = null;
 
   D.setupLevel(0);

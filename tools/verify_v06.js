@@ -172,18 +172,26 @@ section('4. 两套拼图固定入口（点击不换位）');
  * 静态坐标已经对不上运行时位置（会点到隔壁卡片）—— 统一取 homeLayout() 的实时值。 */
 const HL = () => game._debug.homeLayout();
 check('初始在四巧板', S.setKey === 'tangram4', S.setKey);
+/* v0.71：切换拼图只做选中，不再直接跳关卡页；统一由「继续 / 开始」进入。 */
 tap(375, HL().set7Y);
 for (let i = 0; i < 4; i++) step(16);
-check('点七巧板 → 切到七巧板并进列表', S.setKey === 'tangram7' && S.page === 'levels',
+check('点七巧板 → 只选中，仍停在主页', S.setKey === 'tangram7' && S.page === 'home',
   `${S.setKey}/${S.page}`);
-tap(70, CFG.SAFE.top + 38);
+tap(375, HL().startY);
 for (let i = 0; i < 4; i++) step(16);
-check('回到主页', S.page === 'home', S.page);
+check('点继续才进入七巧板对局', S.setKey === 'tangram7' && S.page === 'play',
+  `${S.setKey}/${S.page}`);
+game._debug.go('home');
+for (let i = 0; i < 4; i++) step(16);
 tap(375, HL().set4Y);
 for (let i = 0; i < 4; i++) step(16);
-check('点四巧板 → 切回四巧板并进列表', S.setKey === 'tangram4' && S.page === 'levels',
+check('点四巧板 → 切回四巧板，仍停在主页', S.setKey === 'tangram4' && S.page === 'home',
   `${S.setKey}/${S.page}`);
-tap(70, CFG.SAFE.top + 38);
+tap(375, HL().startY);
+for (let i = 0; i < 4; i++) step(16);
+check('再点继续进入四巧板对局', S.setKey === 'tangram4' && S.page === 'play',
+  `${S.setKey}/${S.page}`);
+game._debug.go('home');
 for (let i = 0; i < 4; i++) step(16);
 check('入口 id 固定：四巧=set_t4 / 七巧=set_t7',
   fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8').indexOf("setEntry('set_t4', 'tangram4'") > 0);
@@ -209,6 +217,8 @@ const dp = S.pieces[0];
 const bx = CFG.LAYOUT.BOARD.x + dp.x * (CFG.LAYOUT.BOARD.size / 1000);
 const by = CFG.LAYOUT.BOARD.y + dp.y * (CFG.LAYOUT.BOARD.size / 1000);
 drag([bx, by], [bx + 2, by + 1], 3);
+/* v0.66：白纸模式松手 → 静置 600ms 自动判定，这里直接调同步入口 */
+game._debug.autoJudge();
 for (let k = 0; k < 12; k++) step(16);
 check('触发通关', !!S.win);
 /* v0.11：不再有单独的 win 场景——一关只播一首 mp3，结算页沿用本关那首，

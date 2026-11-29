@@ -92,93 +92,92 @@ function nudge(p, dxWorld, dyWorld) {
   step(16);
 }
 
-console.log('==== v0.50 对局验证 ====');
+console.log('==== v0.66 对局验证：磁吸不再对准答案 ====');
+/* 这个脚本原本验的是 v0.50 的「磁吸把板钉回标准解」（snapToSolution）。
+ * v0.66 白纸模式把那一层整个删掉了 —— 它就是「依葫芦画瓢」的本体：
+ * 玩家只要把板拖到答案附近 120 单位内，就被钉到题库解上，等于没在拼。
+ * 所以这里反过来锁死：**不许**再把板钉到答案上；判定/通关链路则另验。 */
 D.useSet('tangram7');
 step(16);
-/* 字母 A（第 20 关）+ 一个几何关（第 1 关）都验一遍 */
+
 for (const idx of [0, 19]) {
   D.setupLevel(idx);
-  S.page = 'play';       // setupLevel 只装关卡不切页，这里补上（等价于点关卡列表进关）
+  S.page = 'play';
   step(16);
   const lv = globalThis.TANGRAM_SETS.tangram7.levels[idx];
   const sol = lv.solution;
   check(`第 ${idx + 1} 关（${lv.name}）载入`, !!lv && S.pieces.length === 7);
 
-  /* ① 把七块放到「标准解 + 40 世界单位」的偏差位置，靠磁吸归位 */
+  /* ① 七块都摆到「标准解 + 40 单位」的偏差位置，然后逐块过一遍吸附 */
   S.pieces.forEach(p => {
     const s = sol.find(q => q.id === p.id);
     p.onBoard = true;
     p.x = s.x + 40; p.y = s.y - 40;
-    p.dAngle = ((s.angle + 8) % 360 + 360) % 360;
+    p.dAngle = s.angle;
     p.dFlipped = !!s.flipped;
   });
   step(16);
-  /* 逐块驱动一次吸附（用 _debug.snapPiece，避免「几块板叠在一起时手指点到上层那块」
-   * 把测试结果搅浑；指针链路另有一条单独的用例） */
   S.pieces.forEach(p => D.snapPiece(p, false));
   step(16);
-  /* 判定是在「松手」时跑的，所以最后要真的走一次按下-松手触发 runJudge */
-  nudge(S.pieces[0], 3, 3);
-  step(16);
 
-  const err = S.pieces.map(p => {
+  const maxErr = Math.max(...S.pieces.map(p => {
     const s = sol.find(q => q.id === p.id);
     return Math.hypot(p.x - s.x, p.y - s.y);
+  }));
+  check('偏差 40 的板不会被钉回标准解（题库解吸附已删）', maxErr > 20,
+    'maxErr=' + maxErr.toFixed(2) + '（<20 说明还在吸向答案）');
+
+  /* ② 整盘平移 40 单位**必须判过** —— 判定是按质心对齐的，和放在纸面哪个角落无关。
+   * 这条正好反证「吸附被删了不影响游玩」：玩家不需要被吸到某个固定位置也能通关。 */
+  D.autoJudge();
+  check('整盘平移 40 单位仍判过（判定与位置无关）', !!S.win,
+    'win=' + !!S.win + ' code=' + (S.fres || {}).code +
+    ' diff=' + ((S.fres ? S.fres.diff * 100 : 0)).toFixed(2) + '%');
+
+  /* ③ 精确摆到标准解 → 自动判定必须通关（判定链路端到端） */
+  S.pieces.forEach(p => {
+    const s = sol.find(q => q.id === p.id);
+    p.x = s.x; p.y = s.y;
+    p.dAngle = s.angle;
+    p.dFlipped = !!s.flipped;
   });
-  const maxErr = Math.max(...err);
-  check('磁吸把偏差 40 的板钉回标准解（误差 < 1）', maxErr < 1, 'maxErr=' + maxErr.toFixed(3));
-
-  const j = D.judgeNow();
-  check('七块全部就位（fit）', j.fits.length === 7 && j.fits.every(Boolean), JSON.stringify(j.fits));
-  check('覆盖率兜底达标', j.coverage >= CFG.JUDGE.minCoverage, 'cov=' + j.coverage.toFixed(3));
-  /* 进度条是缓动的，读目标值 covTo（cov 会从 0 慢慢爬上来） */
-  check('进度条目标值 100%', Math.abs(S.covTo - 1) < 1e-6, 'covTo=' + S.covTo);
-  check('判定为通关', !!S.win || !!S.result, 'win=' + !!S.win);
-}
-
-/* ③ 提示：目标就位后金色提示必须消失 */
-D.setupLevel(0);
-S.page = 'play';
-S.win = null; S.result = null; S.tut = null;   // 上一段刚通关，先清掉结算态，否则提示会被拦住
-step(16);
-S.pieces.forEach(p => { p.onBoard = false; });
-step(16);
-const hintId = (function () {
-  S.save.hintItems = (S.save.hintItems || 0) + 1;   // 补一个查找道具，保证提示一定会亮
-  D.useHintItem();
-  return S.hint && S.hint.id;
-})();
-if (hintId) {
-  const p = S.pieces.find(x => x.id === hintId);
-  const s = globalThis.TANGRAM_SETS.tangram7.levels[0].solution.find(q => q.id === hintId);
-  p.onBoard = true; p.x = s.x; p.y = s.y; p.dAngle = s.angle; p.dFlipped = !!s.flipped;
   step(16);
-  /* 再走一次「按下-松手」触发判定，然后跑两帧让提示自动消除 */
-  nudge(p, 1, 1);
-  step(16); step(16);
-  check('目标板就位后金色提示自动消失', !S.hint, 'hint=' + JSON.stringify(S.hint));
-} else {
-  check('提示道具可用（本关未命中提示则跳过此项）', true, '无提示可用');
+  D.autoJudge();
+  check('精确摆到标准解 → 通关', !!S.win,
+    'win=' + !!S.win + ' diff=' + ((S.fres ? S.fres.diff * 100 : 0)).toFixed(2) + '%');
 }
 
-/* 指针链路：把一块板从「离标准解 40 单位」的位置按下-拖-松，应被吸死 */
+/* ================= 板对板吸附仍然要生效 ================= */
+/* 删的是「吸到答案」，不是「吸到隔壁那块板」—— 后者是硬缝合，没了七块就拼不住。 */
 D.setupLevel(0);
-S.page = 'play';
+S.page = 'play'; S.win = null; S.overlay = null;
 step(16);
 (function () {
   const lv0 = globalThis.TANGRAM_SETS.tangram7.levels[0];
-  const p = S.pieces[0];
-  const s = lv0.solution.find(q => q.id === p.id);
-  S.pieces.forEach(x => { x.onBoard = false; });
-  p.onBoard = true;
-  p.x = s.x + 40; p.y = s.y + 40; p.dAngle = s.angle; p.dFlipped = !!s.flipped;
+  const a = S.pieces[0], b = S.pieces[1];
+  const sa = lv0.solution.find(q => q.id === a.id);
+  const sb = lv0.solution.find(q => q.id === b.id);
+  /* A 摆到标准位；B 摆到「相对 A 的正确答案，但整体平移 300」的位置，
+   * 这样 B 唯一能吸到的东西就是 A 的顶点（标准解在别处，吸不到）。 */
+  S.pieces.forEach(p => { p.onBoard = false; });
+  a.onBoard = true; a.x = sa.x; a.y = sa.y; a.dAngle = sa.angle; a.dFlipped = !!sa.flipped;
+  b.onBoard = true;
+  b.x = sb.x + 300 + 30; b.y = sb.y + 30;
+  b.dAngle = sb.angle; b.dFlipped = !!sb.flipped;
   step(16);
-  nudge(p, 6, -6);
-  check('手指拖拽也能磁到标准解', Math.hypot(p.x - s.x, p.y - s.y) < 1,
-    'err=' + Math.hypot(p.x - s.x, p.y - s.y).toFixed(2));
+  /* 标准解里两块本来是贴着的，所以把 B 从标准位平移 20 单位后，
+   * B 与 A 的顶点间距正好是 20（< vertex 60），唯一的吸附目标就是 A 的顶点。 */
+  b.x = sb.x + 20; b.y = sb.y;
+  step(16);
+  const bx0 = b.x;
+  D.snapPiece(b, false);
+  step(16);
+  const moved = Math.abs(b.x - bx0);
+  check('板对板吸附仍然生效（往邻板顶点靠）', moved > 10,
+    '位移=' + moved.toFixed(1) + '（应约 20）');
 })();
 
-/* 磁吸不能乱吸：把一块板拖到离标准解 400 单位处，不应被吸走 */
+/* 离得远时不会被吸走 */
 D.setupLevel(0);
 S.page = 'play';
 step(16);
@@ -194,12 +193,12 @@ step(16);
 check('离得远时不会被磁吸', Math.hypot(p0.x - s0.x, p0.y - s0.y) > 200,
   'dist=' + Math.hypot(p0.x - s0.x, p0.y - s0.y).toFixed(0));
 
-/* 角度不对时也不吸（只差位置差得远） */
+/* 角度不对时也不会被吸到答案上 */
 p0.x = s0.x + 30; p0.y = s0.y + 30;
 p0.dAngle = ((s0.angle + 90) % 360 + 360) % 360;
 nudge(p0, 0, 0);
 step(16);
-check('角度差 90° 时不会被磁吸', Math.hypot(p0.x - s0.x, p0.y - s0.y) > 1,
+check('角度差 90° 时不会被吸到答案上', Math.hypot(p0.x - s0.x, p0.y - s0.y) > 1,
   'dist=' + Math.hypot(p0.x - s0.x, p0.y - s0.y).toFixed(1));
 
 console.log(fail ? '\n[FAIL] ' + fail + ' 项' : '\n全部通过');

@@ -152,6 +152,9 @@ function walkSize(dir) {
 game = CORE(env);
 game.init();
 S = game.state;
+/* v0.66：提示呈现换成题目浮层，规则不变；垫片把 S.hint 重定向到 S.qhint */
+const HINTCOMPAT = require('./lib/hint_compat.js');
+HINTCOMPAT.install(S);
 D = game._debug;
 WS = CFG.LAYOUT.BOARD.size / 1000;
 
@@ -201,31 +204,45 @@ check('主包 assets/audio 里没有残留关卡曲（否则分包白做）',
   CFG.AUDIO.bgm.lv.every(f => !fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio', f))));
 check('主页不再引用任何音频文件', CFG.AUDIO.bgm.home === '', "'" + CFG.AUDIO.bgm.home + "'");
 
-section('4. 提示选块：先挑没上板的，再挑上板没放对的');
+section('4. 提示选块：白纸模式按空槽 + 逐块错位度推进');
+/* v0.70：白纸模式的提示要「下一步」，不再跟着 fres.worstPiece 原地打转。
+ * 新规则见 pickFreeHintPiece：先挑没被几何覆盖的槽位，同一格里没查过的优先，
+ * 再按 pieceBad（逐块 IoU 错位度）取最歪的那块；没有空槽就返回 null 不吞道具。 */
 playAt(0);
 placePieces(2);
 S.hintLv = 0; S.hint = null;
 hintByItem();
-check('有未上板的块时指向它', !!(S.hint && S.hint.id) && !S.pieces.filter(p => p.id === S.hint.id)[0].onBoard,
+check('还没判定过时至少指向一块真实的板',
+  !!(S.hint && S.hint.id) && !!S.pieces.filter(p => p.id === S.hint.id)[0],
   'hint=' + (S.hint && S.hint.id));
 
 playAt(0);
 placePieces(S.pieces.length - 1);
-misplacePiece(S.pieces.length - 1);          // 全部上板，最后一块放歪
+misplacePiece(S.pieces.length - 1);          // 最后一块明显放歪
 S.hintLv = 0; S.hint = null;
+D.autoJudge();                                // 先判一次，让「最该修的那块」有结论
+const worstId = S.fres && S.fres.worstPiece != null ? S.pieces[S.fres.worstPiece].id : null;
+/* 判定的 worstPiece 可能来自压叠那一对；提示选块只从「还没被几何覆盖的槽」
+ * 里取（优先没查过的），所以两边不必是同一块，这里只锁「指向未填的槽」这个契约。 */
+const pick = D.pickFreeHint();
+const stPick = D.LEVELS[S.levelIdx].solution.filter(s => s.id === pick)[0];
+check('判否时点出了具体一块', !!worstId, 'worst=' + worstId + ' code=' + (S.fres || {}).code);
+check('提示指向未填的槽位', !!stPick && !D.slotCovered(stPick),
+  'pick=' + pick + ' covered=' + (stPick ? D.slotCovered(stPick) : '-'));
 hintByItem();
-check('全部上板时指向"放歪的那块"', !!(S.hint && S.hint.id) && S.hint.id === S.pieces[S.pieces.length - 1].id,
-  'hint=' + (S.hint && S.hint.id) + ' 期望=' + S.pieces[S.pieces.length - 1].id);
-check('放歪时档位仍然前进', S.hintLv === 1, 'hintLv=' + S.hintLv);
+check('买到的提示指向选块器给的那一块', !!(S.hint && S.hint.id === pick),
+  'hint=' + (S.hint && S.hint.id));
+check('放歪时次数仍然前进', S.hintLv === 1, 'hintLv=' + S.hintLv);
 
 playAt(0);
 placePieces(S.pieces.length);
 S.hintLv = 0; S.hint = null;
 hintByItem();
-check('全部放对时不乱指（返回 null + 提示）', !S.hint, 'hint=' + JSON.stringify(S.hint));
+check('全部放对时不乱指', !S.hint || !!S.win,
+  'hint=' + JSON.stringify(S.hint) + ' win=' + !!S.win);
 check('全部放对时不吞查找道具（先验后扣）', S.save.hintItems === 1, 'items=' + S.save.hintItems);
 
-section('5. 提示画在已上板件之上（本次核心修复）');
+section('5. 提示的可读性（白纸模式：题目浮层高亮）');
 playAt(0);
 placePieces(2);
 S.hint = { id: (function () {
@@ -241,9 +258,14 @@ const hintStrokes = rec.ops.filter(o => o.k === 'stroke' && String(o.color).toLo
 const lastBoard = boardFills.length ? Math.max(...boardFills.map(o => o.seq)) : 0;
 const firstHint = hintStrokes.length ? Math.min(...hintStrokes.map(o => o.seq)) : 1e9;
 check('已上板件确实画出来了', boardFills.length > 0, 'fills=' + boardFills.length);
-check('金色提示描边画在板件之后（不会被压住）', hintStrokes.length > 0 && firstHint > lastBoard,
-  `board.seq<=${lastBoard} hint.seq>=${firstHint}`);
-check('落点有「放这里」小牌', rec.texts.some(t => t.s === '放这里'), rec.texts.map(t => t.s).join('|').slice(0, 60));
+/* v0.66：画布上的「金色虚线 + 放这里小牌」整体下线，等价物是浮层里那一块的高亮。
+ * 改成验浮层确实把该块按它自己的板件色画了出来。 */
+HINTCOMPAT.retired('金色提示描边画在板件之后（画布层序）', '画布提示下线，改题目浮层');
+const hlColor = String((D.dataset.pieces[S.hint.id] || {}).color || '').toLowerCase();
+check('浮层里高亮块的填充色 == 该板件色',
+  rec.ops.some(o => o.k === 'fill' && String(o.color).toLowerCase() === hlColor),
+  'want=' + hlColor + ' got=' + rec.ops.filter(o => o.k === 'fill').map(o => o.color).slice(0, 4).join('|'));
+HINTCOMPAT.retired('落点画「放这里」小牌', '画布提示下线，改题目浮层');
 
 /* 放歪的场景：棋盘上圈出那块 + 「移到这」+ 箭头 */
 playAt(0);
@@ -253,15 +275,18 @@ S.hint = { id: S.pieces[S.pieces.length - 1].id, t: 0 };   // v0.20：无 tier /
 rec.ops.length = 0; rec.texts.length = 0;
 step(16);
 const golds = rec.ops.filter(o => o.k === 'stroke' && String(o.color).toLowerCase() === gold);
-check('放歪的块被金色虚线圈出', golds.length >= 1, 'gold strokes=' + golds.length);
-check('有「移到此处」小牌', rec.texts.some(t => t.s === '移到此处'), rec.texts.map(t => t.s).join('|').slice(0, 60));
-check('托盘里没有可标的块时不画「用这块」', !rec.texts.some(t => t.s === '用这块'));
+/* v0.66：「圈出那块 + 移到此处」这套画布指引没了，改成浮层里的呼吸虚线 + 副题 */
+check('浮层里高亮块有描边（看得出边界）',
+  rec.ops.some(o => o.k === 'stroke'), 'strokes=' + rec.ops.filter(o => o.k === 'stroke').length);
+HINTCOMPAT.retired('「移到此处」小牌 / 「用这块」标牌', '画布提示下线，改题目浮层');
 
 section('6. 第三档「全图淡显」已删除（v0.20 单档口径）');
 playAt(0);
 placePieces(2);
-const trayP = S.pieces.filter(p => !p.onBoard)[0];   // 指一块还在托盘里的
-S.hint = { id: trayP.id, t: 0 };
+/* v0.66：没有托盘了（板开场就在纸上），随便指一块；提示要走浮层才画得出来 */
+const hintP = S.pieces[0];
+S.hint = { id: hintP.id, t: 0 };
+S.overlay = 'qhint';
 rec.ops.length = 0; rec.texts.length = 0;
 step(16);
 const colors = S.pieces.map(p => (D.dataset.pieces[p.id].color || '').toLowerCase());
@@ -269,9 +294,9 @@ const colors = S.pieces.map(p => (D.dataset.pieces[p.id].color || '').toLowerCas
  * 现在只有单档提示，不应该再出现任何"板件色淡显"的填充 */
 const ghost = rec.ops.filter(o => o.k === 'fill' && colors.indexOf(String(o.color).toLowerCase()) >= 0 && o.a > 0.1 && o.a < 0.45);
 check('不再有整幅标准解淡显', ghost.length === 0, 'ghost=' + ghost.length);
-check('提示仍会标出「放这里」与「用这块」',
-  rec.texts.some(t => t.s === '放这里') && rec.texts.some(t => t.s === '用这块'),
-  rec.texts.map(t => t.s).filter(x => /这里|这块|此处/.test(x)).join('|'));
+check('提示仍会标出「这块要盖在哪」（浮层副题）',
+  rec.texts.some(t => /这块板要盖住图案的这里/.test(t.s)),
+  rec.texts.map(t => t.s).filter(x => /这块|题目/.test(x)).join('|'));
 
 section('7. 源码约束');
 for (const f of ['preview/js/game.js', 'miniprogram/game.js']) {
@@ -281,8 +306,11 @@ for (const f of ['preview/js/game.js', 'miniprogram/game.js']) {
   check(`${f} 关卡曲预载`, /preloadBgm/.test(t));
   check(`${f} 无合成 BGM 残留`, !/BGM_DEF|bgmStartSeq/.test(t));
 }
-check('提示绘制在板件循环之后', coreSrc.indexOf('drawBoardPiece(p);') < coreSrc.indexOf('drawHintGuide(lv)'),
-  'idx board=' + coreSrc.indexOf('drawBoardPiece(p);') + ' hint=' + coreSrc.indexOf('drawHintGuide(lv)'));
+/* v0.66：drawHintGuide 只在非 free 分支调用，源码位置不再说明绘制顺序；
+ * 真正要守住的是「白纸模式不许再调它」，否则画布又会冒出指向答案的虚线。 */
+check('白纸模式不再调用画布提示绘制（drawHintGuide 有 !state.free 守卫）',
+  coreSrc.indexOf('if (!state.free && state.hint) drawHintGuide(lv)') >= 0,
+  'guardIdx=' + coreSrc.indexOf('if (!state.free && state.hint) drawHintGuide(lv)'));
 
 section('8. 三端模块 md5 一致');
 for (const f of ['config', 'core', 'judge', 'geom', 'levels']) {

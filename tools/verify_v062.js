@@ -182,7 +182,8 @@ let winAll = 0, lvAll = 0, packedBad = [];
       p.flipped = !!st.flipped; p.dFlipped = !!st.flipped;
     });
     step(16);
-    D.runJudge(false);
+    /* v0.66：白纸模式没有「逐块判定」，改走整体对称差自动判定（同步入口） */
+    D.autoJudge();
     step(16);
     if (S.win) winAll++; else packedBad.push(lv.id + ':' + lv.name);
   });

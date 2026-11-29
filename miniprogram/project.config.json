@@ -1,5 +1,5 @@
 {
-  "description": "方寸巧拼 v0.26（四巧板 30 关 + 七巧板 60 关 + 云开发 + 微信昵称头像 + 在线奖励/查找道具 + 局内余量 + 好友榜 + 连胜段内计数 + 单档常驻提示 + 音效重做 + 每类第 1 关教学 + 道具角标直用 + 首通奖励与看视频×5 + 复活不限次 + 结算按钮并排与图案发光 + 教学归位第 1 关 + 中途续玩）",
+  "description": "方寸巧拼 v0.69（四巧板 36 关 + 七巧板 67 关 + 云开发 + 微信昵称头像 + 在线奖励/查找道具 + 局内余量 + 好友榜 + 连胜段内计数 + 单档常驻提示 + 音效重做 + 每类第 1 关教学 + 道具角标直用 + 首通奖励与看视频×10 + 复活不限次 + 结算按钮并排与图案发光 + 教学归位第 1 关 + 中途续玩 + 白纸自由拼（无确认键 · 停手自动判定 · 差异图给理由）+ 三套浅色皮肤（夜间护眼已下线 · 背景特效精简为 6 套 · 无黑底 + 4 分钟倒计时 + 提示常驻题目卡））",
   "appid": "wxde70724064c8f819",
   "projectname": "fangcun-qiaopin",
   "compileType": "game",
@@ -34,9 +34,18 @@
   },
   "packOptions": {
     "ignore": [
-      { "type": "folder", "value": ".git" },
-      { "type": "folder", "value": ".cloudbase" },
-      { "type": "file", "value": "project.private.config.json" }
+      {
+        "value": ".git",
+        "type": "folder"
+      },
+      {
+        "value": ".cloudbase",
+        "type": "folder"
+      },
+      {
+        "value": "project.private.config.json",
+        "type": "file"
+      }
     ],
     "include": []
   },

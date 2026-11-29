@@ -192,8 +192,331 @@
     };
   };
 
+  /* ==================================================================
+   * v0.66 自由拼（白纸）判定 —— FreeJudge
+   *
+   * 与上面 Judge 的根本区别：
+   *   1. 目标不是关卡 outline，而是「全部板件的并集」。67 关里舞者章的
+   *      outline 比 7 块板总面积大 3.4%~7.5%，拿它当目标，玩家一块不差地
+   *      摆出标准解也会有 5% 的缺口，永远判不过。
+   *   2. 位置完全自由：双方都先按「面积质心」平移到画布中心再栅格化，
+   *      玩家把图形放在纸的任何角落，判定结果都一样。
+   *   3. 判定量是一个标量：轮廓对称差面积 / 目标面积。逐块位姿只用来
+   *      给失败理由，不参与通过与否 —— 否则会误杀合法的另一种拼法
+   *      （实测有两关「两块大三角互换」仍是正确拼法，逐块对位会判错）。
+   *   4. 只有 diff 超阈值时才去试整幅 90/180/270 与镜像，用来把
+   *      「方向错了」和「拼错了」分开，而不是笼统说「不对」。
+   * ================================================================== */
+
+  var FFULL = SUB * SUB;      // 每格满覆盖 = 16 个子采样
+
+  /* 并集栅格化：多块板累加进同一张缓冲，上限 FFULL（区别于 Judge 的 255） */
+  function rasterUnion(polys, buf) {
+    buf.fill(0);
+    var SUBROWS = CELLS * SUB;
+    for (var k = 0; k < polys.length; k++) {
+      var poly = polys[k];
+      if (!poly || poly.length < 3) continue;
+      var n = poly.length;
+      for (var j = 0; j < SUBROWS; j++) {
+        var y = (j + 0.5) * SUBP;
+        var xs = [];
+        for (var i = 0; i < n; i++) {
+          var p = poly[i], q = poly[(i + 1) % n];
+          if ((p[1] <= y && q[1] > y) || (q[1] <= y && p[1] > y)) {
+            xs.push(p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0]));
+          }
+        }
+        if (xs.length < 2) continue;
+        xs.sort(function (a, b) { return a - b; });
+        var row = (j / SUB) | 0;
+        for (var m = 0; m + 1 < xs.length; m += 2) {
+          if (xs[m + 1] <= xs[m]) continue;
+          var i0 = Math.ceil(xs[m] / SUBP - 0.5);
+          var i1 = Math.ceil(xs[m + 1] / SUBP - 0.5) - 1;
+          if (i0 < 0) i0 = 0;
+          if (i1 > CELLS * SUB - 1) i1 = CELLS * SUB - 1;
+          for (var s = i0; s <= i1; s++) {
+            var idx = row * CELLS + ((s / SUB) | 0);
+            if (buf[idx] < FFULL) buf[idx]++;
+          }
+        }
+      }
+    }
+    return buf;
+  }
+
+  function sumBuf(buf) {
+    var t = 0;
+    for (var i = 0; i < buf.length; i++) t += buf[i];
+    return t;
+  }
+
+  /* 面积加权质心（不是 bbox 中心）—— 板件形状不规则时 bbox 中心会偏 */
+  function faceCentroid(polys) {
+    var A = 0, cx = 0, cy = 0;
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i];
+      if (!p || p.length < 3) continue;
+      var a = G.area(p);
+      if (a <= 0) continue;
+      var c = G.centroid(p);
+      A += a; cx += c[0] * a; cy += c[1] * a;
+    }
+    if (A <= 0) return [BOARD / 2, BOARD / 2];
+    return [cx / A, cy / A];
+  }
+
+  function shiftPolys(polys, dx, dy) {
+    var out = new Array(polys.length);
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i], q = new Array(p.length);
+      for (var j = 0; j < p.length; j++) q[j] = [p[j][0] + dx, p[j][1] + dy];
+      out[i] = q;
+    }
+    return out;
+  }
+  function rotPolys(polys, deg) {
+    var a = deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+    var cx = BOARD / 2, cy = BOARD / 2;
+    var out = new Array(polys.length);
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i], q = new Array(p.length);
+      for (var j = 0; j < p.length; j++) {
+        var x = p[j][0] - cx, y = p[j][1] - cy;
+        q[j] = [cx + x * ca - y * sa, cy + x * sa + y * ca];
+      }
+      out[i] = q;
+    }
+    return out;
+  }
+  function mirPolys(polys) {
+    var cx = BOARD / 2;
+    var out = new Array(polys.length);
+    for (var i = 0; i < polys.length; i++) {
+      var p = polys[i], q = new Array(p.length);
+      for (var j = 0; j < p.length; j++) q[j] = [2 * cx - p[j][0], p[j][1]];
+      out[i] = q;
+    }
+    return out;
+  }
+
+  function FreeJudge() {
+    this.targ = new Uint8Array(CELLS * CELLS);
+    this.cand = new Uint8Array(CELLS * CELLS);
+    this.one = new Uint8Array(CELLS * CELLS);
+    this.mask = new Uint8Array(CELLS * CELLS);
+    this.targTotal = 0;
+    this.targPolys = [];
+    this.pass = 0.04;
+    this.near = 0.07;
+    this.last = null;
+  }
+
+  /* 目标 = 这一关全部板件的并集（不是 lv.outline）。每关设一次。 */
+  FreeJudge.prototype.setPieces = function (polys) {
+    var good = [], i;
+    for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+    var c = faceCentroid(good);
+    this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
+    rasterUnion(this.targPolys, this.targ);
+    this.targTotal = sumBuf(this.targ);
+    this.last = null;
+  };
+
+  /* 候选：把玩家拼的图形按质心对齐到同一位置，再比较。
+   * opt.pass / opt.near 可覆盖阈值；opt.tryRotate=false 可跳过旋转试探（省 7ms）。 */
+  FreeJudge.prototype.judge = function (polys, opt) {
+    opt = opt || {};
+    var pass = opt.pass == null ? this.pass : opt.pass;
+    var near = opt.near == null ? this.near : opt.near;
+    var res = {
+      ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
+      code: null, pieceOutside: [], isolated: [], overlaps: [],
+      n: polys.length, candPolys: null
+    };
+    var good = [], i, j;
+    for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+    if (!good.length) { res.code = 'EMPTY'; return res; }
+
+    /* 全都在盘面底（世界 y=1000）以下 = 还没开始拼。必须用原始坐标判断，
+     * 因为下面一步就会把它们整体平移到画布中心，位置信息就没了。 */
+    var allBelow = true, pile = [];
+    for (i = 0; i < good.length; i++) {
+      if (G.bbox([good[i]])[1] < 1000) allBelow = false;
+      else pile.push(i);       // 还躺在摊放区没挪上来的那块
+    }
+    res.allBelow = allBelow;
+    res.stillPile = pile;
+
+    var c = faceCentroid(good);
+    var nrm = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
+    res.candPolys = nrm;
+    /* 玩家图形相对画布中心的平移量：差异图要跟着玩家的实际位置画，
+     * 不能画在归一化后的位置上（那两个位置差着一个质心距离）。 */
+    res.shift = [c[0] - BOARD / 2, c[1] - BOARD / 2];
+
+    rasterUnion(nrm, this.cand);
+    var d0 = this._diff();
+    res.diff = d0.diff;
+    res.extra = d0.extra;
+    res.miss = d0.miss;
+    /* 通过只看**原朝向**：题目要的是那个朝向的图案，整体转 90° 拼对了也不算过
+     *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。 */
+    res.ok = d0.diff <= pass;
+
+    if (!res.ok && opt.tryRotate !== false) {
+      /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
+       * 「转 180°」和「转 90°+镜像」在几何上等价，两者 diff 都是 0，
+       * 按 diff 最小去挑会随机落到镜像上 —— 而玩家实际干的只是把整幅转了一下。 */
+      var rots = [90, 180, 270];
+      var hit = null, k2;
+      for (k2 = 0; k2 < rots.length; k2++) {
+        rasterUnion(rotPolys(nrm, rots[k2]), this.cand);
+        if (this._diff().diff <= pass) { hit = { rot: rots[k2], mirror: false }; break; }
+      }
+      if (!hit) {
+        var cands = [
+          { rot: 0, mirror: true }, { rot: 90, mirror: true },
+          { rot: 180, mirror: true }, { rot: 270, mirror: true }
+        ];
+        for (k2 = 0; k2 < cands.length; k2++) {
+          var pl = mirPolys(nrm);
+          if (cands[k2].rot) pl = rotPolys(pl, cands[k2].rot);
+          rasterUnion(pl, this.cand);
+          if (this._diff().diff <= pass) { hit = { rot: cands[k2].rot, mirror: true }; break; }
+        }
+      }
+      if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
+      /* 掩码必须回到原朝向，否则差异图和「判否」这个结论对不上 */
+      rasterUnion(nrm, this.cand);
+    }
+
+    this._diagnose(res, nrm, pass, near);
+    this.last = res;
+    return res;
+  };
+
+  FreeJudge.prototype._diff = function () {
+    var c = this.cand, t = this.targ, tot = this.targTotal;
+    var e = 0, m = 0;
+    for (var i = 0; i < c.length; i++) {
+      var a = c[i], b = t[i];
+      if (a > b) e += a - b;
+      else if (b > a) m += b - a;
+    }
+    if (!tot) return { diff: 1, extra: 1, miss: 1 };
+    return { extra: e / tot, miss: m / tot, diff: Math.max(e, m) / tot };
+  };
+
+  /* 差异掩码：0 = 一致，1 = 多拼出去（红），2 = 题目有而没盖住（蓝）
+   * 阈值 3/16 ≈ 19% 覆盖 —— 低于它的算接缝抗锯齿噪声，不该染红染蓝。 */
+  FreeJudge.prototype.diffMask = function () {
+    var c = this.cand, t = this.targ, m = this.mask;
+    for (var i = 0; i < m.length; i++) {
+      var a = c[i], b = t[i];
+      if (a > 3 && a > b + 3) m[i] = 1;
+      else if (b > 3 && b > a + 3) m[i] = 2;
+      else m[i] = 0;
+    }
+    return m;
+  };
+
+  FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
+    var i, j, n = polys.length, self = this;
+
+    /* ① 压叠：几何求交，比栅格准（栅格在接缝处会有 1 子格噪声） */
+    var areas = new Array(n);
+    for (i = 0; i < n; i++) areas[i] = G.area(polys[i]);
+    for (i = 0; i < n; i++) {
+      for (j = i + 1; j < n; j++) {
+        var ov = G.overlapArea(polys[i], polys[j]);
+        var lim = Math.min(areas[i], areas[j]) * 0.004;
+        if (ov > lim) res.overlaps.push([i, j, ov / Math.min(areas[i], areas[j])]);
+      }
+    }
+
+    /* ② 还没挪上来的板：用「是否仍在摊放区」判断，不用「和主体离多远」。
+     *    曾经用 bbox 间隙 > 40 判「没拼在一起」，结果只挪偏一格的板
+     *    （1 个单位 ≈ 60 世界单位）也被判成「还摊在下面没动」，
+     *    提示语直接说错话。位置信息在质心居中时就丢了，所以这里用 judge() 里
+     *    预先按原始坐标算好的 stillPile。 */
+    res.isolated = res.stillPile ? res.stillPile.slice() : [];
+
+    /* ③ 逐块越界：这块有多少面积落在目标轮廓之外（判「有没有戳出剪影」） */
+    for (i = 0; i < n; i++) {
+      rasterUnion([polys[i]], this.one);
+      var tot = 0, out = 0;
+      for (j = 0; j < this.one.length; j++) {
+        var v = this.one[j];
+        if (!v) continue;
+        tot += v;
+        if (!this.targ[j]) out += v;
+      }
+      res.pieceOutside.push(tot ? out / tot : 0);
+    }
+
+    /* ③b 逐块错位度：「这块跟最像它的那块目标差多远」（1 - 最大 IoU）。
+     * 为什么不能只靠 ③：「板 vs 目标并集」对**内部板**天生失效 —— 一块被内圈
+     * 包住的板挪了一格，整块仍然落在邻板的目标区域里，③ 算出来是 0%，
+     * 于是「最该修的那块」会指到一个只是被整体平移带偏的无辜板。
+     * IoU 是逐块一对一比的：挪歪的那块，一定和它原来那个坑重合得最少。
+     * 实测（103 关 × 逐块错位 1u）指块命中率 61% → 88%。 */
+    var tg = this.targPolys, tgArea = new Array(tg.length);
+    for (j = 0; j < tg.length; j++) tgArea[j] = G.area(tg[j]);
+    res.pieceBad = new Array(n);
+    for (i = 0; i < n; i++) {
+      var ai = areas[i], best = 0;
+      for (j = 0; j < tg.length; j++) {
+        var it = G.overlapArea(polys[i], tg[j]);
+        if (it <= 0) continue;
+        var iou = it / (ai + tgArea[j] - it);
+        if (iou > best) best = iou;
+      }
+      res.pieceBad[i] = 1 - best;
+    }
+
+    /* 「最该修的那块」= ③b 的 IoU 最差那块。为什么不能只看 ③：
+     * ③ 的 outside 是「这块有多大比例戳出目标并集」，在整体质心被带偏时
+     * 对所有板都有噪声（小板的周长/面积比大，噪声反而比真正挪歪的板还高），
+     * 两个指标取大会把答案压掉。排序只认 IoU。
+     * 为什么不能只在 PIECE_OUT 时算：查找提示要指名一块，
+     * 落到 NEAR / EXTRA / MISS / MISMATCH 时同样得有个具体对象，
+     * 否则提示只能退回「按 solution 顺序给第一块」，指到的往往不是问题所在。 */
+    var worst = 0, wi = -1;
+    for (i = 0; i < res.pieceBad.length; i++) {
+      if (res.pieceBad[i] > worst) { worst = res.pieceBad[i]; wi = i; }
+    }
+
+    /* ④ 码 —— 顺序即「先说最根本的问题」 */
+    if (res.ok) { res.code = 'OK'; return; }
+    /* 板全摊在下面还没动过：这不是「拼错了」，是「还没开始」 */
+    if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
+    if (res.isolated.length) { res.code = 'SPREAD'; return; }
+    /* 压叠：在压住的那一对里挑更歪的那块点名（原来取 overlaps[0][0]，
+     * 那是「先算到哪对就说哪块」，纯随机 —— 说出来的板往往不是玩家该动的那块） */
+    if (res.overlaps.length) {
+      var p0 = res.overlaps[0][0], p1 = res.overlaps[0][1];
+      res.worstPiece = (res.pieceBad[p1] || 0) > (res.pieceBad[p0] || 0) ? p1 : p0;
+      res.code = 'OVERLAP';
+      return;
+    }
+    if (res.rot && res.mirror) { res.code = 'MIRRORED_ROT'; return; }
+    if (res.rot) { res.code = 'ROTATED'; return; }
+    if (res.mirror) { res.code = 'MIRRORED'; return; }
+    if (wi >= 0 && worst > 0.12) res.worstPiece = wi;
+    if ((wi >= 0 && res.pieceOutside[wi] > 0.35) || worst > 0.55) {
+      res.code = 'PIECE_OUT'; return;
+    }
+    if (res.diff <= near) { res.code = 'NEAR'; return; }
+    if (res.extra > res.miss * 1.6) { res.code = 'EXTRA'; return; }
+    if (res.miss > res.extra * 1.6) { res.code = 'MISS'; return; }
+    res.code = 'MISMATCH';
+  };
+
   return {
     Judge: Judge,
+    FreeJudge: FreeJudge,
     CELLS: CELLS, SUB: SUB, CELL: CELL,
     BOARD: BOARD
   };

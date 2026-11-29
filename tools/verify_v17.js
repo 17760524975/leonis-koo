@@ -230,7 +230,9 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   tx = grab(() => step(16));
   check('买完提示，顶栏余额同步成 176（不必退回主页才看到）',
     hudTexts(tx).some(t => t.s === '176'), textsOf(hudTexts(tx)));
-  check('176 出现在面板关闭之后的对局页', S.overlay === null || S.overlay === 'hint',
+  /* v0.66：买完提示后开的是「题目浮层」（overlay='qhint'），不算付费面板 */
+  check('176 出现在面板关闭之后的对局页',
+    S.overlay === null || S.overlay === 'hint' || S.overlay === 'qhint',
     'overlay=' + S.overlay);
   S.save.energy = 2;
   tx = grab(() => step(16));

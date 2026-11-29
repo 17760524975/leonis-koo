@@ -209,9 +209,13 @@ function tapD(x, y) {
   const b4c = game._debug.buildSet('tangram4'), b7c = game._debug.buildSet('tangram7');
   const clusterH = Math.max(b4c.fit.totalH, b7c.fit.totalH);
   const clusterW = Math.max(b4c.fit.totalW, b7c.fit.totalW);
-  check('v0.34：板件簇实际占用 ≤ 300 高 / ≤ 500 宽（旧版摊满 706 宽整条带子）',
-    clusterH <= 300 && clusterW <= 500 && CFG.LAYOUT.PILE.spanW <= 500,
-    `簇 ${Math.round(clusterW)}×${Math.round(clusterH)} / spanW=${CFG.LAYOUT.PILE.spanW}`);
+  /* v0.66：摊放带搬进纸内下半张，宽度放回到纸宽（铺开更好点），
+   * 所以这里从「越小越好」改成「不得超过纸宽 / 摊放带高」。 */
+  check('v0.66：板件簇铺得开但不出纸（宽 ≤ 纸宽、高 ≤ 摊放带）',
+    clusterW <= CFG.LAYOUT.BOARD.size &&
+    clusterH <= (CFG.LAYOUT.TRAY.bottom - CFG.LAYOUT.TRAY.top),
+    `簇 ${Math.round(clusterW)}×${Math.round(clusterH)} / spanW=${CFG.LAYOUT.PILE.spanW} ` +
+    `纸宽=${CFG.LAYOUT.BOARD.size} 带高=${CFG.LAYOUT.TRAY.bottom - CFG.LAYOUT.TRAY.top}`);
   check('托盘不压工具栏', CFG.LAYOUT.TRAY.bottom <= CFG.LAYOUT.TOOLBAR.y - 10,
     `tray.bottom=${CFG.LAYOUT.TRAY.bottom} toolbar=${CFG.LAYOUT.TOOLBAR.y}`);
 

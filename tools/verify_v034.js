@@ -102,29 +102,37 @@ check('每关剪影都在卡纸内且留足边距（几何/字母 ≥40px、生�
 check('逻辑盘最大可容长度 ≥ 10u（旧 9.35u）',
   1000 / S7.dataset.unitScale >= 10, (1000 / S7.dataset.unitScale).toFixed(2) + 'u');
 
-/* ================= 2. 托盘紧凑 ================= */
-section('2. 散放托盘：更重叠、占用更小');
-check('PILE 增加 spanW / spanH（居中收窄的候选区）',
-  LAY.PILE.spanW > 0 && LAY.PILE.spanH > 0 && LAY.PILE.spanW <= 500,
+/* ================= 2. 摊放带（v0.66 起在纸内） ================= */
+section('2. 摊放带：从「纸外托盘」改成「纸内下半张」');
+/* v0.66 白纸模式：板件开场就直接摊在纸面下半部（没有托盘这个容器了）。
+ * 约束随之从「越紧凑越好」变成「铺得开、点得准、整条落在纸内」——
+ * 重叠太狠会让玩家点错块，所以这里反过来要求簇不要挤成一坨。 */
+check('PILE 有 spanW / spanH（摊放候选区）',
+  LAY.PILE.spanW > 0 && LAY.PILE.spanH > 0,
   `spanW=${LAY.PILE.spanW} spanH=${LAY.PILE.spanH}`);
 ['tangram4', 'tangram7'].forEach(k => {
   const b = D.buildSet(k);
   const ids = b.ds.pieceOrder;
   const vis = b.SLOT_POS.map(s => s.vis);
-  check(`${k}：板件簇 ≤500 宽 / ≤300 高（旧版摊满 706×386）`,
-    b.fit.totalW <= 500 && b.fit.totalH <= 300,
-    `${Math.round(b.fit.totalW)}×${Math.round(b.fit.totalH)}`);
+  /* 铺满摊放区宽度是设计意图（好点、好看），但不许超过纸宽 */
+  check(`${k}：板件簇不超过纸宽 / 摊放带高`,
+    b.fit.totalW <= LAY.BOARD.size && b.fit.totalH <= (LAY.TRAY.bottom - LAY.TRAY.top),
+    `${Math.round(b.fit.totalW)}×${Math.round(b.fit.totalH)}（纸 ${LAY.BOARD.size}×${LAY.BOARD.h || LAY.BOARD.size}）`);
   check(`${k}：每块可见率 ≥ ${LAY.PILE.minVisible}`, Math.min(...vis) >= LAY.PILE.minVisible - 1e-9,
     'min=' + (Math.min(...vis) * 100).toFixed(0) + '%');
   const out = b.SLOT_POS.filter(s => s.y < LAY.TRAY.top || s.y > LAY.TRAY.bottom);
-  check(`${k}：所有板件仍在带内`, out.length === 0, 'out=' + out.length);
+  check(`${k}：所有板件仍在摊放带内`, out.length === 0, 'out=' + out.length);
   check(`${k}：板件不越出卡纸左右沿`,
     b.SLOT_POS.every(s => s.x - s.w / 2 >= 0 && s.x + s.w / 2 <= CFG.DESIGN.w),
     ids.join(','));
+  /* 最关键的一条：摊放带整条必须在纸内，否则板会跑到纸外面去 */
+  check(`${k}：摊放带整条落在纸内`,
+    LAY.TRAY.top >= LAY.BOARD.y &&
+    LAY.TRAY.bottom <= (LAY.BOARD.bottom || LAY.BOARD.y + (LAY.BOARD.h || LAY.BOARD.size)),
+    `tray ${LAY.TRAY.top}~${LAY.TRAY.bottom} 纸 ${LAY.BOARD.y}~${LAY.BOARD.bottom || LAY.BOARD.y + LAY.BOARD.h}`);
 });
-check('带子不压进度条 / 不压工具栏',
-  LAY.TRAY.top > LAY.PROGRESS.y + LAY.PROGRESS.h && LAY.TRAY.bottom < LAY.TOOLBAR.y,
-  `tray ${LAY.TRAY.top}~${LAY.TRAY.bottom} progress=${LAY.PROGRESS.y} toolbar=${LAY.TOOLBAR.y}`);
+check('带子不压工具栏（v0.66 进度条已整条删除）',
+  LAY.TRAY.bottom < LAY.TOOLBAR.y, `tray ${LAY.TRAY.top}~${LAY.TRAY.bottom} toolbar=${LAY.TOOLBAR.y}`);
 
 /* ================= 3. 全局钱包 ================= */
 section('3. 巧币 / 体力 / 道具跨数据集共用');

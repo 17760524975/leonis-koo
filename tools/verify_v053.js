@@ -184,44 +184,60 @@ function placeAll(idx, skipId, shiftId, dx, dy) {
     p.flipped = !!st.flipped; p.dFlipped = !!st.flipped;
   });
   step(16);
-  D.runJudge(false);
+  /* v0.66：白纸模式走整体对称差自动判定 */
+  D.autoJudge();
   step(16);
 }
 
-/* 字母 A（第 20 关）—— 标准解必须通关，且进度 7/7 */
+/* 字母 A（第 20 关）—— 标准解必须通关。
+ * v0.66：fitN / covTo 随进度条一起下线（白纸模式没有「已拼 N/块」这把尺子），
+ * 改成直接看判定差异 —— 它才是现在唯一的通关依据。 */
 placeAll(19);
 check('A 标准解 → 通关', !!S.win, 'win=' + !!S.win);
-check('A 进度 7/7', S.fitN === 7 && Math.abs(S.covTo - 1) < 1e-6, 'fitN=' + S.fitN + ' covTo=' + S.covTo);
+check('A 标准解差异 ≤0.5%（等价于旧版 7/7 全贴合）',
+  S.fres && S.fres.diff < 0.005, 'diff=' + (S.fres ? (S.fres.diff * 100).toFixed(2) + '%' : '?'));
 
 /* 只放六块 —— 不能通关 */
 placeAll(19, 'T4');
-check('A 只放六块 → 不通关', !S.win, 'win=' + !!S.win + ' fitN=' + S.fitN);
+check('A 只放六块 → 不通关', !S.win, 'win=' + !!S.win + ' code=' + (S.fres || {}).code);
 
-/* 七块都在，但其中一块偏 8 单位（仍可能在剪影内，但会压到邻块） */
-placeAll(19, null, 'T1', 8, 8);
-check('A 有一块偏 8 单位 → 不通关', !S.win, 'win=' + !!S.win + ' fitN=' + S.fitN);
+/* 七块都在，但其中一块偏 1 个单位（96 世界单位）—— 必须判否。
+ * 曾经这里写的是「偏 8 单位」，8 单位 = 单块面积的 4~8%、全图面积的 0.2%，
+ * 落在 4% 容差以内，判过是对的（肉眼看不出）。要验「拼错要判否」得用肉眼可见的量级。 */
+placeAll(19, null, 'T1', 96, 0);
+check('A 有一块偏 1 个单位 → 不通关', !S.win,
+  'win=' + !!S.win + ' code=' + (S.fres || {}).code +
+  ' diff=' + (S.fres ? (S.fres.diff * 100).toFixed(1) + '%' : '?'));
 
 /* 字母 S（第 38 关）再来一遍，确认不是单关巧合 */
 placeAll(37);
 check('S 标准解 → 通关', !!S.win, 'win=' + !!S.win);
-check('S 进度 7/7', S.fitN === 7, 'fitN=' + S.fitN);
+check('S 标准解差异 ≤0.5%', S.fres && S.fres.diff < 0.005,
+  'diff=' + (S.fres ? (S.fres.diff * 100).toFixed(2) + '%' : '?'));
 
 /* ---------- 4.6 落位反馈（红/绿）与拖动手感 ---------- */
 console.log('\n==== 4.6 落位反馈与拖动 ====');
 {
-  /* ① 压到别的板 → 必须判 overlap（红色），不能再显示绿色 */
+  /* ① 压到别的板 → 判定必须说「两块压一起了」。
+   * v0.66：白纸模式不再实时给每块标红/绿（拖动中变色等于泄露答案），
+   * 失败理由改为松手后由整体判定给出，所以这里验判定的 code。 */
   placeAll(3);
+  /* placeAll 摆的是标准解，会直接判通关（win=true）；
+   * 通关后判定入口会自动跳过，所以先把这个态清掉再制造错局。 */
+  S.win = null; S.overlay = null; S.result = null; S.fres = null; S.running = true;
   var pP = S.pieces.filter(p => p.id === 'P')[0];
-  pP.x -= 18; pP.y -= 18;
+  /* 压叠量必须大于容差才看得出：总板面积 == 目标面积，压掉多少就少盖多少，
+   * 这个缺口直接进 miss。18 单位只压掉 0.5%，在 4% 容差里（那是留给手抖的），
+   * 所以这里用 60 单位 —— 相当于把一块板明显摞到邻板上。 */
+  pP.x -= 60; pP.y -= 60;
   step(16);
-  D.runJudge(false);
-  check('压到邻板 → issue=overlap 且 fit=false', pP.issue === 'overlap' && !pP.fit,
-    'issue=' + pP.issue + ' fit=' + pP.fit);
-  /* 被 P 压到的那块会一起变红（两块都放不下），但原因必须都是 overlap */
-  var others = S.pieces.filter(p => p.id !== 'P');
-  var notFit = others.filter(p => !p.fit);
-  check('受牵连的板原因是 overlap（不是越界）', notFit.every(p => p.issue === 'overlap'),
-    notFit.map(p => p.id + ':' + p.issue).join(',') || '无');
+  D.autoJudge();
+  check('压到邻板 → 判定 code=OVERLAP',
+    S.fres && S.fres.code === 'OVERLAP',
+    'code=' + (S.fres || {}).code);
+  check('拖动中不实时标红/绿（白纸模式不下发逐块结论）',
+    S.pieces.every(p => p.issue == null),
+    'issues=' + S.pieces.map(p => p.id + ':' + p.issue).join(','));
 
   /* ② 拖动是软吸附：手指在离标准解 40 单位处，松手前不该已经贴死（跟手），
    *    松手后才精确落位（硬吸附）。 */
@@ -246,7 +262,10 @@ console.log('\n==== 4.6 落位反馈与拖动 ====');
   D.onUp(D.w2d(tp.x + 6), D.h2d(tp.y - 6));
   step(16);
   var endD = Math.hypot(tp.x - st.x, tp.y - st.y);
-  check('松手后精确落位', endD < 1, '误差 ' + endD.toFixed(2));
+  /* v0.66：snapToSolution 已删 —— 松手后**不许**再被钉到题库解上，
+   * 否则玩家只要拖到附近就等于拼对了，白纸模式就白做了。 */
+  check('松手后不会被钉到标准解（题库解吸附已下线）', endD > 20,
+    '误差 ' + endD.toFixed(2) + '（小于 20 说明还被吸向答案）');
 
   /* ③ 通关特效对象确实被创建，且不会残留到下一关 */
   placeAll(3);

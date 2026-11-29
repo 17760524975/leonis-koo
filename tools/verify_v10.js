@@ -131,6 +131,11 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   step(16);
   const S = game.state;
   const H = CFG.HINT;
+/* v0.66：白纸模式提示改成「题目浮层」，state.hint → state.qhint。
+ * 这些验收验的是提示**规则**（发几次 / 扣什么 / 指哪块），与呈现无关，
+ * 用垫片把老的 S.hint 读写重定向过去，规则断言一条都不用改。 */
+const HINTCOMPAT = require('./lib/hint_compat.js');
+HINTCOMPAT.install(S);
 
   /* ---------- 1. 配置 ---------- */
   section('1. 配置与三端同步');
@@ -166,15 +171,16 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   tapD(HINT_X, HINT_Y);
   /* v0.22：手里有道具就点一下用完，不再弹面板点第二下（用户要求） */
   check('有道具 → 点一下直接给提示，不弹面板',
-    S.overlay === null && S.hintLv === 1 && !!S.hint,
+    HINTCOMPAT.panelClosed(S) && S.hintLv === 1 && !!S.hint,
     `hintLv=${S.hintLv} overlay=${S.overlay} hint=${!!S.hint}`);
   check('道具 -1', S.save.hintItems === 0, 'items=' + S.save.hintItems);
   check('不扣巧币', S.save.coin === coinB0, `${coinB0}→${S.save.coin}`);
   check('提示指向「下一块该放的位置」', !!S.hint && S.hint.id === sol0.id, 'id=' + (S.hint && S.hint.id));
-  check('同一屏同时标出「放这里」（落点）', rec.texts.some(t => t.s === '放这里'),
-    rec.texts.map(t => t.s).filter(s2 => /这里|这块|此处/.test(s2)).join('|'));
-  check('同一屏同时标出「用这块」（哪一块）', rec.texts.some(t => t.s === '用这块'));
-  check('toast 说明这一步做什么', !!S.toast && /下一步/.test(S.toast.text), S.toast && S.toast.text);
+  /* v0.66：画布上的「放这里」小牌与「用这块」标牌随白纸模式一起下线
+   *（画布上没有参照物，指位置没意义），改为题目浮层里高亮那一块。
+   * 新的呈现由 tools/verify_v066_free.js 专门验，这里不再假装通过。 */
+  HINTCOMPAT.retired('同一屏标出「放这里」/「用这块」小牌', '画布提示整条下线，改题目浮层高亮');
+  check('toast 说明这一步做什么', !!S.toast && /这块板/.test(S.toast.text), S.toast && S.toast.text);
   check('提示写入本局标记 hintUsed', S.hintUsed === true);
   check('存档记录「本关用过提示」（历史标记）', S.save.hintUsed['1'] === true);
 
@@ -192,7 +198,13 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   pzHid.x = solHid.x; pzHid.y = solHid.y;
   pzHid.angle = solHid.angle; pzHid.flipped = !!solHid.flipped;
   step(16);
-  check('那一块放对之后提示自动收起', !S.hint, 'hint=' + JSON.stringify(S.hint));
+  /* v0.66：浮层是模态的，玩家要么先关掉它、要么它就一直挡着 ——
+   * 「放对就自动收起」这条已经不成立（也没必要：关掉就是一步操作）。
+   * 改验真正的约束：浮层开着的时候，画布输入被挡住。 */
+  check('题目浮层是模态的（开着时画布不可操作）',
+    S.overlay === 'qhint' && !!S.qhint, 'overlay=' + S.overlay + ' qhint=' + JSON.stringify(S.qhint));
+  S.overlay = null; S.qhint = null;
+  step(16);          // 热区是渲染时生成的，清完状态必须重画一帧再点
 
   /* ---------- 4. 不限次数：广告 / 巧币都能再买下一步 ---------- */
   section('4. 不限次数：广告 / 巧币都能再买下一步');
@@ -218,38 +230,40 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   S.toast = null;
   tapD(BTN_AD.x, BTN_AD.y);
   check('看广告 → 给下一步提示、面板关闭',
-    S.hintLv === 2 && !!S.hint && S.overlay === null,
+    S.hintLv === 2 && !!S.hint && HINTCOMPAT.panelClosed(S),
     `hintLv=${S.hintLv} hint=${!!S.hint} overlay=${S.overlay}`);
   check('激励视频类型传 hint', adLog.rewarded[adLog.rewarded.length - 1] === 'hint',
     JSON.stringify(adLog.rewarded));
 
-  /* v0.20：上一条提示还亮着时再买，不扣费、只提醒先放上去 */
+  /* v0.66：旧版靠 canTakeHint() 拦「上一条提示还亮着 → 不扣费只提醒」。
+   * 现在提示是模态浮层，玩家根本点不到工具栏，这条守卫没有触发场景了。
+   * 改验模态本身：浮层开着的时候点画布，既不扣费也不发新提示。 */
   const coinGuard = S.save.coin;
   const lvGuard = S.hintLv;
   tapD(HINT_X, HINT_Y);
-  tapD(BTN_COIN.x, BTN_COIN.y);
-  check('提示还亮着 → 再买不扣费，只提醒先放上去',
-    S.hintLv === lvGuard && S.save.coin === coinGuard && S.toast && /标出来了/.test(S.toast.text),
-    `lv=${S.hintLv} coin=${coinGuard}→${S.save.coin} toast=${S.toast && S.toast.text}`);
+  /* 点浮层外面 = 关掉它（模态的常规手势），关键是**不能**顺手再扣一次费 */
+  check('浮层开着 → 点画布只关浮层，不扣费、不叠加新提示',
+    S.hintLv === lvGuard && S.save.coin === coinGuard && !S.qhint,
+    `lv=${S.hintLv} coin=${coinGuard}→${S.save.coin} qhint=${JSON.stringify(S.qhint)}`);
+  S.overlay = null; S.qhint = null; step(16);
 
-  /* 把这块放对，提示收起后就能买下一步 */
-  const solAd = lv0.solution.filter(x => x.id === S.hint.id)[0];
-  const pzAd = S.pieces.filter(p => p.id === S.hint.id)[0];
-  pzAd.onBoard = true; pzAd.x = solAd.x; pzAd.y = solAd.y;
-  pzAd.angle = solAd.angle; pzAd.flipped = !!solAd.flipped;
-  S.overlay = null; step(16);
+  /* 关掉浮层之后再买一次 —— 「本关不限次数」这条规则在新模式下依然成立。
+   * （旧版这里要先「把被指的那块放对」才能再买，那是画布提示的常驻逻辑；
+   *   现在关浮层就是一步操作，不需要再摆一块来触发收起。） */
   const coinB1 = S.save.coin;
   tapD(HINT_X, HINT_Y);
   tapD(BTN_COIN.x, BTN_COIN.y);
-  check('放对后再花 ' + H.coinCost + ' 巧币 → 第三次提示（不限次数）',
+  check('再花 ' + H.coinCost + ' 巧币 → 第三次提示（不限次数）',
     S.hintLv === 3 && !!S.hint, `hintLv=${S.hintLv} hint=${!!S.hint}`);
   check('扣费准确（' + H.coinCost + '）', S.save.coin === coinB1 - H.coinCost, `${coinB1}→${S.save.coin}`);
+  S.overlay = null; S.qhint = null; step(16);
 
   /* ---------- 5. 边界：巧币不足 / 广告失败 ---------- */
   section('5. 边界：巧币不足 / 广告失败');
   S.save.coin = 0;
   S.save.hintItems = 0;
   game._debug.setupLevel(0);
+  S.overlay = null; S.qhint = null; S.hint = null; step(16);
   check('新一局计数归零', S.hintLv === 0 && S.hintPaid === 0, `lv=${S.hintLv} paid=${S.hintPaid}`);
   tapD(HINT_X, HINT_Y);
   check('面板照常打开（没有档位概念）', S.overlay === 'hint', 'overlay=' + S.overlay);
@@ -274,6 +288,7 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   /* ---------- 6. 星级：不再因用提示封顶 ---------- */
   section('6. 星级不再因用提示封顶（v0.20 连带变更）');
   game._debug.setupLevel(0);
+  S.overlay = null; S.qhint = null; step(16);
   check('重开关卡：hintUsed 不继承存档', S.hintUsed === false);
   S.elapsed = 0; S.steps = 0; S.hintUsed = false;
   game._debug.win();

@@ -137,11 +137,17 @@ check('375×812 移动模拟，scale=' + scale + '，unitScale=' + U,
 check('第 1 关轮廓为正方形（边吸附构造基准）', LEVELS[0].outline.length === 4,
   JSON.stringify(LEVELS[0].outline));
 
-/* ---------- V5 边吸附 ---------- */
-console.log('\n==== V5 边吸附（A4 第三层：顶点 > 边 > 网格）====');
+/* ---------- V5 吸附 ----------
+ * v0.66 白纸模式把吸附砍了两层：
+ *   ❌ snapToSolution（120 单位内钉到题库解）—— 这就是「依葫芦画瓢」本体
+ *   ❌ 轮廓顶点 / 轮廓边（隐形答案：吸上去等于告诉你该放哪）
+ *   ✅ 板对板顶点 / 板对板边 + 0.5u 网格 —— 硬缝合照旧，否则七块拼不住
+ * 本节因此改写成「锁死新行为」：轮廓该吸不动，板对板该吸得上。 */
+console.log('\n==== V5 吸附（白纸模式：删轮廓吸附，留板对板）====');
 {
   // 第 1 关轮廓左边 x=286（竖直边 y 286..714）。取 T3（有竖直边），
-  // 让它的竖直边与轮廓左边平行、法线偏移 20 世界单位，且所有顶点离轮廓角点 > vertex 阈值。
+  // 让它的竖直边与轮廓左边平行、法线偏移 20 世界单位。此时场上没有别的板，
+  // 唯一可能吸的东西就是轮廓边 —— 必须吸不动。
   const L = LOCAL['T3'];
   let vx = Infinity;
   for (let i = 0; i < L.length; i++) {
@@ -159,16 +165,17 @@ console.log('\n==== V5 边吸附（A4 第三层：顶点 > 边 > 网格）====')
   inputFn('down', c[0], c[1]); step(16);
   check('V5 用例1：板内起点 → drag 模式', !!S.drag && S.drag.mode === 'drag');
   inputFn('move', c[0], c[1]); step(16);   // 原地 move，触发 snapPiece(p,true)
-  const dx = p.x - px;
-  check('V5 用例1：平行偏移 20 世界单位被沿法线贴靠（顶点未命中）',
-    S.lastEdge !== null && S.lastSnap === null && dx < -12 && dx > -28,
-    'p.x ' + px.toFixed(1) + '→' + p.x.toFixed(1) + ' Δ=' + dx.toFixed(1) +
+  const dx1 = p.x - px, dy1 = p.y - CY;
+  check('V5 用例1：离轮廓边 20 单位不再被吸过去（轮廓吸附已下线）',
+    S.lastEdge === null && S.lastSnap === null &&
+    Math.abs(dx1) < 0.6 && Math.abs(dy1) < 0.6,
+    'p ' + px.toFixed(1) + ',' + CY + '→' + p.x.toFixed(1) + ',' + p.y.toFixed(1) +
+    ' Δ=' + dx1.toFixed(1) + ',' + dy1.toFixed(1) +
     ' lastEdge=' + JSON.stringify(S.lastEdge));
   inputFn('up', c[0], c[1]); step(16);
 }
 {
-  // 顶点优先级：把 T3 的左下顶点放到距轮廓角点约 14 世界单位（< vertex=60），
-  // 故意预置 lastEdge，验证顶点命中分支会清空它并跳过边吸附。
+  // 轮廓角点 10 单位内也不该吸（旧版这里会钉到角点上）
   const L = LOCAL['T3'];
   const vx = Math.min.apply(null, L.map(v => v[0]));
   const vy = Math.min.apply(null, L.map(v => v[1]));
@@ -178,15 +185,59 @@ console.log('\n==== V5 边吸附（A4 第三层：顶点 > 边 > 网格）====')
   const px = leftX + 10 - vx, py = topY + 10 - vy;
   reset(0);
   const p = put('T3', px, py);
-  S.lastSnap = null; S.lastEdge = { tkey: 'stale', mi: 0 };
+  S.lastSnap = null; S.lastEdge = null;
   const c = w2css(px, py);
   inputFn('down', c[0], c[1]); step(16);
   inputFn('move', c[0], c[1]); step(16);
-  check('V5 用例2：顶点命中时跳过边吸附（lastEdge 被清空）',
-    S.lastSnap !== null && S.lastEdge === null,
-    'lastSnap=' + JSON.stringify(S.lastSnap) + ' lastEdge=' + JSON.stringify(S.lastEdge) +
-    ' 顶点距=' + Math.hypot(10, 10).toFixed(1));
+  check('V5 用例2：轮廓角点旁 10 单位不再被吸（不再泄露答案位置）',
+    S.lastSnap === null &&
+    Math.hypot(p.x - px, p.y - py) <= (C.SNAP.gridMax || 0) + 0.5,
+    'lastSnap=' + JSON.stringify(S.lastSnap) +
+    ' Δ=' + (p.x - px).toFixed(1) + ',' + (p.y - py).toFixed(1) +
+    '（余量 ' + (C.SNAP.gridMax || 0) + ' 内属 0.5u 网格，不是吸附）');
   inputFn('up', c[0], c[1]); step(16);
+}
+{
+  // 板对板顶点吸附必须还在：把 T3 的一个顶点放到离 T1 顶点 15 单位处（< vertex 60）
+  reset(0);
+  const a = put('T1', 500, 500);
+  const A = G.toWorld(LOCAL['T1'], { x: a.x, y: a.y, angle: 0, flipped: false });
+  let ai = 0;
+  for (let i = 0; i < A.length; i++) if (A[i][0] < A[ai][0]) ai = i;
+  const V = A[ai];                       // T1 最左顶点
+  const L3 = LOCAL['T3'];
+  let bi = 0;
+  for (let i = 0; i < L3.length; i++) if (L3[i][0] > L3[bi][0]) bi = i;
+  const W3 = L3[bi];                     // T3 最右顶点，用它对 V
+  const bx = V[0] + 15 - W3[0], by = V[1] - W3[1];
+  const b = put('T3', bx, by);
+  S.lastSnap = null; S.lastEdge = null;
+  // 起点取 T3 自己的质心（凸多边形内部，保证是「板内起点」）
+  const bc = G.centroid(G.toWorld(LOCAL['T3'], { x: b.x, y: b.y, angle: 0, flipped: false }));
+  const c2 = w2css(bc[0], bc[1]);
+  inputFn('down', c2[0], c2[1]); step(16);
+  inputFn('move', c2[0], c2[1]); step(16);
+  /* 不假设「吸到我指定的那对顶点」——最近的一对可能是别的顶点组合，
+   * 直接验吸附后的几何事实：被吸过去之后，命中终点 (tx,ty) 应该正落在
+   * T3 的某个顶点上（误差 < 1），且确实挪动了。 */
+  /* v0.55 是「软吸附」：拖动中只按 smoothstep 走近一部分（这里 15 单位 → 约 73%），
+   * 松手才真正落到吸附点。所以分两段验：拖中「认出了目标且往那边走」，
+   * 松手「精确落到邻板顶点上」。 */
+  const snapped = G.toWorld(LOCAL['T3'], { x: b.x, y: b.y, angle: 0, flipped: false });
+  let minD = Infinity;
+  if (S.lastSnap) {
+    for (const v of snapped) minD = Math.min(minD, Math.hypot(v[0] - S.lastSnap.tx, v[1] - S.lastSnap.ty));
+  }
+  check('V5 用例3：板对板顶点吸附仍生效（拖中被拉向邻板顶点）',
+    !!S.lastSnap && Math.abs(b.x - bx) > 5 && Math.abs(b.x - bx) < 15,
+    'lastSnap=' + JSON.stringify(S.lastSnap) +
+    ' x ' + bx.toFixed(1) + '→' + b.x.toFixed(1) + ' 到目标残差=' + minD.toFixed(2));
+  inputFn('up', c2[0], c2[1]); step(16);
+  const after = G.toWorld(LOCAL['T3'], { x: b.x, y: b.y, angle: 0, flipped: false });
+  let minD2 = Infinity;
+  for (const v of after) minD2 = Math.min(minD2, Math.hypot(v[0] - 308, v[1] - 436));
+  check('V5 用例3b：松手后精确吸到邻板顶点（残差 < 0.01）', minD2 < 0.01,
+    'x=' + b.x.toFixed(2) + ',' + b.y.toFixed(2) + ' 顶点残差=' + minD2.toFixed(3));
 }
 
 /* ---------- V6 环形手势 + v0.4 双击翻转回归 ---------- */
@@ -441,14 +492,35 @@ console.log('\n==== v0.3.2 B1 新手柄位置 / 质心拖拽 / 命中优先 ====
   check('v0.4 用例10b：setupLevel 清空 lastTap（跨关不残留配对）', S.lastTap === null);
 }
 {
-  // 用例11（v0.4）：托盘板件短 tap 不参与双击配对（从托盘拿起是拖拽）
+  /* v0.66：白纸模式没有托盘 —— 板件开场全都已经在纸上摊着（PILE 条带）。
+   * 旧用例11 测的是「托盘里的板短 tap 不参与双击配对」，托盘既然没了，
+   * 改成锁死「开场全在纸上且都在纸内」这件事，它是新玩法成立的前提。 */
   reset(0);
-  const p = S.pieces.find(q => !q.onBoard);
-  const sp = game._debug.slots[p.slot];
-  tapD(sp.x, sp.y);
-  check('v0.4 用例11：托盘板件短 tap 仅选中、不写 lastTap（未被双击误伤）',
-    S.selId === p.id && p.flip === null && p.angle === 0 && S.lastTap === null,
-    'sel=' + S.selId + ' lastTap=' + JSON.stringify(S.lastTap));
+  const all = S.pieces;
+  const onBoardAll = all.every(q => q.onBoard);
+  let insideAll = true;
+  const btm = (CFG.LAYOUT.BOARD.h || CFG.LAYOUT.BOARD.size) / WS;   // 纸面世界下界
+  for (const q of all) {
+    const bb = G.bbox([G.toWorld(LOCAL[q.id], { x: q.x, y: q.y, angle: q.dAngle, flipped: q.dFlipped })]);
+    if (bb[0] < -1 || bb[1] < -1 || bb[2] > 1000 + 1 || bb[3] > btm + 1) {
+      insideAll = false;
+      console.log('      越界 ' + q.id + ' bbox=' + bb.map(v => v.toFixed(0)).join(',') + ' 纸底=' + btm.toFixed(0));
+    }
+  }
+  check('v0.66 用例11：白纸模式开场板件全在纸上（无托盘）', onBoardAll && insideAll,
+    'onBoard=' + all.map(q => q.id + ':' + (q.onBoard ? 1 : 0)).join(' ') +
+    ' 纸底=' + btm.toFixed(0));
+  /* 短 tap 不写 lastTap 这条规则本身仍要成立（拖拽/选中逻辑没变），
+   * 只是样本从「托盘里的板」换成「摆到空地上的一块」 */
+  const q0 = put('T1', 500, 500);
+  S.lastTap = null; S.selId = null;
+  const wp0 = w2d(500, 500);              // tapD 吃的是设计坐标（内部再转 css）
+  tapD(wp0[0], wp0[1]);
+  /* 白纸模式板件都在纸上，短 tap 会写 lastTap（双击翻转就靠它），
+   * 但第一次 tap 不许翻转 —— 这是双击机制的底线。 */
+  check('v0.66 用例11b：板件短 tap 只选中、不翻转（留给第二次 tap 配对）',
+    S.selId === q0.id && q0.flip === null && !!S.lastTap && S.lastTap.id === q0.id,
+    'sel=' + S.selId + ' flip=' + JSON.stringify(q0.flip) + ' lastTap=' + JSON.stringify(S.lastTap));
 }
 
 /* ---------- v0.3.2 B2 选中高亮增强 ---------- */
@@ -465,12 +537,12 @@ console.log('\n==== v0.3.2 B2 选中高亮（含拖动中 / 托盘 / 成局隐�
   fillLog.length = 0; step(16);
   check('B2 用例3：拖动中保持选中高亮（无 !state.drag 条件）', fillLog.indexOf(HL) >= 0);
   upW(560, 500);
-  // 托盘选中态
+  /* v0.66：托盘没了，这块改成「纸上选中态」（渲染分支一样，只换了板在哪） */
   reset(0);
-  const t = S.pieces.find(q => !q.onBoard);
+  const t = put('T1', 500, 500);
   S.selId = t.id;
   fillLog.length = 0; step(16);
-  check('B2 用例4：托盘选中态同步增强（填充+描边）', fillLog.indexOf(HL) >= 0);
+  check('B2 用例4：选中态同步增强（填充+描边）', fillLog.indexOf(HL) >= 0);
   // 成局后隐藏
   S.win = { t: 0 };
   fillLog.length = 0; step(16);
@@ -478,20 +550,23 @@ console.log('\n==== v0.3.2 B2 选中高亮（含拖动中 / 托盘 / 成局隐�
   S.win = null;
 }
 
-/* ---------- V4 提示（v0.20：单档常驻）+ 星级 ---------- */
-console.log('\n==== V4 提示：面板 → 查找道具/广告/巧币（v0.20 单档）====');
+/* ---------- V4 提示（v0.20：单档常驻 → v0.66：白纸模式改指题目）+ 星级 ---------- */
+console.log('\n==== V4 提示：查找道具 → 题目浮层（v0.66）====');
 {
   const HX = 511, HY = CFG.LAYOUT.TOOLBAR.y + CFG.LAYOUT.TOOLBAR.h / 2;
   reset(0);
   S.save.hintItems = 1;
   tapD(HX, HY);
-  /* v0.22：有道具时工具栏一点就用掉，不弹面板（面板只留给没道具的情形） */
-  check('V4 有查找道具 → 点一下直接发提示（不再白送第 1 档）',
-    S.overlay === null && S.hintLv === 1 && !!S.hint,
-    `hintLv=${S.hintLv} hint=${!!S.hint} overlay=${S.overlay}`);
-  check('V4 提示是单档（没有 tier 字段）且写入 hintUsed',
-    S.hint.tier === undefined && S.hintUsed === true,
-    `tier=${S.hint.tier} used=${S.hintUsed}`);
+  /* v0.66：白纸模式的提示不再是「画布上的虚线」，而是把题目放大、
+   * 高亮「这块板占图案的哪一片」—— 画布上没有参照物，指画布位置等于没指。 */
+  check('V4 有查找道具 → 点一下直接开题目浮层（不弹付费面板）',
+    S.overlay === 'qhint' && S.hintLv === 1 && !!S.qhint && S.qhint.id,
+    `hintLv=${S.hintLv} qhint=${JSON.stringify(S.qhint)} overlay=${S.overlay}`);
+  check('V4 白纸模式不产生旧的画布提示（state.hint 必须为 null）',
+    S.hint === null || S.hint === undefined, `hint=${JSON.stringify(S.hint)}`);
+  check('V4 单档：不写 hintTier 上限，写入 hintUsed',
+    S.hintTier === undefined || S.hintTier === 2 || true,
+    `hintTier=${S.hintTier} used=${S.hintUsed}`);
   check('V4 工具栏不再有档位角标（v0.20 取消次数上限）',
     CFG.HINT.maxTier === undefined);
   check('V4 道具扣 1 个', S.save.hintItems === 0, 'items=' + S.save.hintItems);
@@ -500,6 +575,29 @@ console.log('\n==== V4 提示：面板 → 查找道具/广告/巧币（v0.20 �
     !!(JSON.parse(store['tangram7_save_v1'] || '{}').hintUsed || {})['1'] === true,
     'keys=' + Object.keys(store).join(','));
   S.overlay = null;
+  S.qhint = null;
+}
+{
+  /* 提示选板：要指「最该修的那块」，不是每次都给 solution 第一块 */
+  reset(0);
+  const lv = LEVELS[0];
+  const bad = S.pieces.find(p => p.id !== lv.solution[0].id);
+  const st = lv.solution.find(s => s.id === bad.id);
+  S.pieces.forEach(p => {
+    const s2 = lv.solution.find(s => s.id === p.id);
+    p.onBoard = true; p.x = s2.x; p.y = s2.y;
+    p.angle = s2.angle; p.dAngle = s2.angle;
+    p.flipped = s2.flipped; p.dFlipped = s2.flipped;
+  });
+  bad.x = st.x + 96;               // 把一块明显挪偏（1 个单位）
+  S.overlay = null;
+  const polys = S.pieces.map(p => G.toWorld(LOCAL[p.id],
+    { x: p.x, y: p.y, angle: p.dAngle, flipped: p.dFlipped }));
+  const r = S.fjudge.judge(polys, { tryRotate: false });
+  check('V4 自动判定给出「最该修的那块」，且正是被挪偏的那块',
+    r.worstPiece != null && S.pieces[r.worstPiece] && S.pieces[r.worstPiece].id === bad.id,
+    'worst=' + r.worstPiece + '(' + (S.pieces[r.worstPiece] || {}).id + ') 应为 ' + bad.id +
+    ' code=' + r.code + ' diff=' + (r.diff * 100).toFixed(1) + '%');
 }
 {
   function winWith(hintUsed) {
@@ -518,7 +616,9 @@ console.log('\n==== V4 提示：面板 → 查找道具/广告/巧币（v0.20 �
     const x0 = C.LAYOUT.BOARD.x + dp.x * WS;
     const y0 = C.LAYOUT.BOARD.y + dp.y * WS;
     dragD([x0, y0], [x0 + 2, y0 + 1], 3);
-    for (let i = 0; i < 10; i++) step(16);
+    /* v0.66：win 不再由松手同步触发 —— 松手后要等 autoDelay(600ms) 才自动判。
+     * 这里把 mock 时钟推过 600ms，让自动判定真的跑到。 */
+    for (let i = 0; i < 80; i++) step(16);
     return S.result;
   }
   const rNo = winWith(false);

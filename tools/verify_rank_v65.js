@@ -347,7 +347,8 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
     S.save.starOf[String(4)] === 3 && !!S.save.lvSig, 'k4=' + S.save.starOf['4']);
   if (oldUid === undefined) delete lv1.uid; else lv1.uid = oldUid;
 
-  check('版本号 = v0.65', CFG.version === 'v0.65', CFG.version);
+  /* v0.66 起版本号会继续往前走，这里只锁"不低于 v0.65" */
+  check('版本号 ≥ v0.65', /^v0\.(6[5-9]|[7-9]\d*)/.test(CFG.version), CFG.version);
 
   /* ================= 9. 三端一致 ================= */
   section('9. 三端模块一致');

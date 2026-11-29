@@ -134,6 +134,8 @@ function placeAllSolved(game) {
   step(16);
   let S = game.state;
   let D = game._debug;
+  const HINTCOMPAT2 = require('./lib/hint_compat.js');
+  HINTCOMPAT2.install(S);
 
   /* ================= 1. 配置 / 版本 ================= */
   section('1. 配置与三端同步');
@@ -246,30 +248,30 @@ function placeAllSolved(game) {
   step(16);
   const coinBefore = S.save.coin;
   tapD(HINT_X, HINT_Y);
+  /* v0.66：直用后打开的是「题目浮层」，不是画布虚线（panelClosed 认这两种） */
   check('用查找道具（工具栏一点直用）→ 发出提示（单档）',
-    S.hintLv === 1 && !!S.hint && S.overlay === null,
-    `lv=${S.hintLv} hint=${!!S.hint} overlay=${S.overlay}`);
+    S.hintLv === 1 && HINTCOMPAT2.hintOpen(S) && HINTCOMPAT2.panelClosed(S),
+    `lv=${S.hintLv} hint=${HINTCOMPAT2.hintOpen(S)} overlay=${S.overlay}`);
   check('道具 -1、巧币不动',
     S.save.hintItems === 0 && S.save.coin === coinBefore,
     `items=${S.save.hintItems} coin=${coinBefore}→${S.save.coin}`);
 
-  solveHintedPiece();
-  S.overlay = 'hint';
+  /* v0.66：浮层是模态的，先把上一条关掉（旧版靠「把被指的块放对」自动收起） */
+  S.overlay = 'hint'; S.qhint = null;
   step(16);
   const coin1 = S.save.coin;
   tapD(BTN_COIN.x, BTN_COIN.y);
   check('花 ' + CFG.HINT.coinCost + ' 巧币 → 再发一次提示（不限次数）',
-    S.hintLv === 2 && !!S.hint && S.overlay === null,
-    `lv=${S.hintLv} hint=${!!S.hint}`);
+    S.hintLv === 2 && HINTCOMPAT2.hintOpen(S) && HINTCOMPAT2.panelClosed(S),
+    `lv=${S.hintLv} hint=${HINTCOMPAT2.hintOpen(S)} overlay=${S.overlay}`);
   check('巧币扣 ' + CFG.HINT.coinCost, S.save.coin === coin1 - CFG.HINT.coinCost, `${coin1}→${S.save.coin}`);
 
-  solveHintedPiece();
-  S.overlay = 'hint';
+  S.overlay = 'hint'; S.qhint = null;
   step(16);
   const coin2 = S.save.coin;
   tapD(BTN_AD.x, BTN_AD.y);
-  check('看视频 → 第三次提示', S.hintLv === 3 && !!S.hint,
-    `lv=${S.hintLv} hint=${!!S.hint}`);
+  check('看视频 → 第三次提示', S.hintLv === 3 && HINTCOMPAT2.hintOpen(S),
+    `lv=${S.hintLv} hint=${HINTCOMPAT2.hintOpen(S)}`);
   check('看视频不扣巧币也不扣道具',
     S.save.coin === coin2 && S.save.hintItems === 0,
     `coin=${coin2}→${S.save.coin} items=${S.save.hintItems}`);

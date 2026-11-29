@@ -20,7 +20,7 @@ const urlBase = 'file:///' + path.join(ROOT, 'tools', 'harness.html').replace(/\
 const SHOTS = [
   { name: 'v49_rank_dusk', w: 750, q: 'screen=rank&ranklive=1&skin=dusk&notoast=1' },
   { name: 'v49_rank_warm', w: 750, q: 'screen=rank&ranklive=1&skin=warm&notoast=1' },
-  { name: 'v49_rank_stars', w: 750, q: 'screen=rank&ranklive=1&bgfx=stars&notoast=1' },
+  { name: 'v49_rank_firefly', w: 750, q: 'screen=rank&ranklive=1&bgfx=firefly&notoast=1' },
   { name: 'v49_rank_dusk_streak', w: 750, q: 'screen=rank&ranklive=1&skin=dusk&tab=1&notoast=1' },
   { name: 'v49_settings_dusk', w: 750, q: 'screen=settings&skin=dusk&net=1&notoast=1' },
   { name: 'v49_home_dusk', w: 750, q: 'screen=home&skin=dusk&notoast=1' },

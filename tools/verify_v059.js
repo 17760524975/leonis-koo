@@ -5,7 +5,7 @@
  *      （T3 面积 18432 的 0.5%，超过 pairOverlapTol 0.4%），
  *      所以玩家把 T3 摆到它**自己的槽位**也会被判红，永远停在 6/7。
  *      断言：七块零压叠、剪影面积 = 板面积（零缝、零外扩）、标准解必通关。
- *   ② 倒计时 2 分钟 → 2 分 30 秒。断言：fixedSec = 150、两套数据集每关都 150、
+ *   ② 倒计时 2 分钟 → 2 分 30 秒（v0.69 再放宽到 4 分钟）。断言：fixedSec = 240、两套数据集每关都 240、
  *      HUD 显示 02:30。
  *   ③ 结算页看视频翻 10 倍，且「看视频」三个汉字换成可爱图标 + 「10倍奖励」。
  *      断言：coinWinAdMul = 10、到账 = gain×10、按钮文案 =「10倍奖励」、
@@ -134,32 +134,34 @@ S7.levels.forEach((lv, idx) => {
     p.flipped = !!st.flipped; p.dFlipped = !!st.flipped;
   });
   step(16);
-  D.runJudge(false);
+  /* v0.66：白纸模式改整体对称差判定 */
+  D.autoJudge();
   step(16);
   if (!S.win) {
-    notWin.push(lv.name + '(' + S.pieces.filter(p => !p.fit).map(p => p.id + ':' + p.issue).join(',') + ')');
+    var fr0 = S.fres || {};
+    notWin.push(lv.name + '(code=' + fr0.code + ' diff=' + (fr0.diff * 100).toFixed(1) + '%)');
     if (!worstIssue) worstIssue = lv.name;
   }
 });
 check('57 关全部可通关（含蛇）', notWin.length === 0, notWin.join(' ') || '57/57');
 
-/* ================= 3. 倒计时 2 分 30 秒 ================= */
-section('3. 倒计时 120 → 150 秒');
-check('TIMER.fixedSec = 150', CFG.TIMER.fixedSec === 150, String(CFG.TIMER.fixedSec));
+/* ================= 3. 倒计时 4 分钟 ================= */
+section('3. 倒计时 150 → 240 秒（v0.69）');
+check('TIMER.fixedSec = 240', CFG.TIMER.fixedSec === 240, String(CFG.TIMER.fixedSec));
 let secOk = true, secSeen = {};
 ['tangram4', 'tangram7'].forEach(k => {
   D.useSet(k); step(16);
-  D.LEVELS.forEach(lv => { const t = D.timeLimitOf(lv); secSeen[k + ':' + lv.id] = t; if (t !== 150) secOk = false; });
+  D.LEVELS.forEach(lv => { const t = D.timeLimitOf(lv); secSeen[k + ':' + lv.id] = t; if (t !== 240) secOk = false; });
 });
-check('两套数据集每关都是 150 秒', secOk,
+check('两套数据集每关都是 240 秒', secOk,
   Object.keys(secSeen).length + ' 关，取值 ' + Array.from(new Set(Object.values(secSeen))).join('/'));
 D.useSet('tangram7'); step(16);
 D.setupLevel(0); S.page = 'play'; S.win = null; step(16);
 rec.texts.length = 0;
 step(16);
-check('对局 HUD 显示 02:30', rec.texts.some(t => t.s === '02:30'),
+check('对局 HUD 显示 04:00', rec.texts.some(t => t.s === '04:00'),
   rec.texts.filter(t => /^\d\d:\d\d$/.test(t.s)).map(t => t.s).join(','));
-check('三颗心按 50 秒一档（150/3）', Math.abs(CFG.TIMER.fixedSec / CFG.TIMER.hearts - 50) < 1e-9,
+check('三颗心按 80 秒一档（240/3）', Math.abs(CFG.TIMER.fixedSec / CFG.TIMER.hearts - 80) < 1e-9,
   String(CFG.TIMER.fixedSec / CFG.TIMER.hearts));
 
 /* ================= 4. 结算页：翻 10 倍 + 图标 ================= */

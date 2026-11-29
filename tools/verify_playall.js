@@ -74,10 +74,13 @@ S7.levels.forEach((lv, idx) => {
     p.flipped = !!st.flipped; p.dFlipped = !!st.flipped;
   });
   step(16);
-  D.runJudge(false);
+  /* v0.66：白纸模式没有「按一块块判」，改为整体对称差 —— 直接驱动自动判定。
+   * 这里不经过 600ms 静置与 Date.now 冷却（无头环境等不起），走 _debug 的同步入口。 */
+  D.autoJudge();
   step(16);
-  const issues = S.pieces.filter(p => !p.fit).map(p => p.id + ':' + p.issue);
+  const fr = S.fres || {};
+  const diff = fr.diff == null ? '?' : (fr.diff * 100).toFixed(2) + '%';
   if (!S.win) bad++;
-  console.log(`  [${S.win ? 'OK' : 'XX'}] ${String(lv.id).padStart(3)} ${lv.name.padEnd(3)} win=${!!S.win} fitN=${S.fitN} ${issues.join(' ')}`);
+  console.log(`  [${S.win ? 'OK' : 'XX'}] ${String(lv.id).padStart(3)} ${lv.name.padEnd(3)} win=${!!S.win} diff=${diff} code=${fr.code || '-'}`);
 });
 console.log('\n未通关关数', bad);

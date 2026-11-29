@@ -12,15 +12,15 @@ const urlBase = 'file:///' + path.join(ROOT, 'tools', 'harness.html').replace(/\
 
 const SHOTS = [
   { name: 'v28_home_default',  q: 'screen=home&w=750' },
-  { name: 'v28_home_stars',    q: 'screen=home&w=750&bgfx=stars' },
-  { name: 'v28_home_nebula',   q: 'screen=home&w=750&bgfx=nebula' },
+  { name: 'v28_home_classic',  q: 'screen=home&w=750&bgfx=classic' },
+  { name: 'v28_home_petals',   q: 'screen=home&w=750&bgfx=petals' },
   { name: 'v28_home_firefly',  q: 'screen=home&w=750&bgfx=firefly' },
   { name: 'v28_home_snow',     q: 'screen=home&w=750&bgfx=snow' },
-  { name: 'v28_home_rain',     q: 'screen=home&w=750&bgfx=rain' },
+  { name: 'v28_home_bubbles',  q: 'screen=home&w=750&bgfx=bubbles' },
   { name: 'v28_skin_bg',       q: 'screen=home&w=750&skinpanel=1&skintab=1' },
   { name: 'v28_skin_piece',    q: 'screen=home&w=750&skinpanel=1&skintab=2' },
   { name: 'v28_skin_sfx',      q: 'screen=home&w=750&skinpanel=1&skintab=3' },
-  { name: 'v28_play_stars',    q: 'screen=play&w=750&bgfx=stars&placed=2' },
+  { name: 'v28_play_firefly',  q: 'screen=play&w=750&bgfx=firefly&placed=2' },
   { name: 'v28_play_crystal',  q: 'screen=play&w=750&pstyle=crystal&placed=3' },
   { name: 'v28_play_neon',     q: 'screen=play&w=750&pstyle=neon&placed=3' }
 ];

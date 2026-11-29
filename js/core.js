@@ -40,7 +40,7 @@
    * 四巧板仍走 D.dataset / D.levels（现成工具与 harness 的 fake 关卡照旧）；
    * 七巧板走 TANGRAM_SETS.tangram7。切换时只重算下面这组 var —— 后面所有引用
    * 都是闭包变量，重新赋值即自动生效，不用逐处改成查表。 */
-  var SETS = D.sets || root.TANGRAM_SETS || null;
+  var SETS = D.sets || (typeof globalThis !== 'undefined' ? globalThis.TANGRAM_SETS : null) || null;
   var DEFAULT_SET = D.defaultSet || 'tangram4';
   var FALLBACK_CHAP = ['启蒙', '熟悉', '转折', '嵌套', '交错', '硬骨头'];
 
@@ -174,7 +174,15 @@
     };
   }
 
+  /* v0.72：切数据集不再每次重算。
+   * buildSet 里最贵的是 pilePack（散放打包，要遍历候选位置逐格采样），
+   * CPU profile 实测单次占 70~160ms 的主线程自耗时 —— 真机上就是点一下「七巧板」
+   * 卡半秒。产物（LOCAL / TRAY_BB / SLOT_POS / 章节表）全程只读，
+   * 代码里没有一处就地改写，所以按数据集缓存两份，换回原样即可。 */
+  var SET_CACHE = {};
+
   function buildSet(key) {
+    if (SET_CACHE[key]) return SET_CACHE[key];
     var meta = (SETS && SETS[key]) || {};
     var ds = (key === DEFAULT_SET) ? D.dataset : meta.dataset;
     var levels = (key === DEFAULT_SET) ? D.levels : meta.levels;
@@ -209,7 +217,7 @@
     var SLOT_POS = PACK.slots;
     var totalW = PACK.fit.w, totalH = PACK.fit.h;
     var band = TRAY.bottom - TRAY.top;
-    return {
+    var out = {
       ds: ds, levels: levels, LOCAL: LOCAL, TRAY_BB: TRAY_BB, SLOT_POS: SLOT_POS,
       chapPer: meta.chapPer || 20, chapNames: meta.chapNames || FALLBACK_CHAP,
       chapTitles: meta.chapTitles || null,
@@ -220,6 +228,8 @@
       saveKey: meta.saveKey || C.SAVE_KEY, snapGrid: meta.snapGrid || null,
       fit: { totalW: totalW, totalH: totalH, band: band, pile: PACK.info }
     };
+    SET_CACHE[key] = out;
+    return out;
   }
 
   var B0 = buildSet(DEFAULT_SET);
@@ -253,9 +263,16 @@
     var state = {
       page: 'home',
       setKey: DEFAULT_SET,        // 当前数据集：tangram4 / tangram7
+      free: false,                // v0.66：白纸（自由拼）模式，setupLevel 里按 C.FREE.on 设
+      qhint: null,                // v0.66：题目浮层（id=高亮的那块；null=只放大）
+      qpin: null,                 // v0.69：最近一次确认后钉在题目小图上的那块板（本关有效）
+      qpins: [],                  // v0.70：本关查过的所有板件（按提示顺序，含 qpin；小图/大图共用）
       overlay: null,
       levelIdx: 0,
       lvPage: 0,            // 关卡页当前章节（0 基）
+      /* v0.71：每个数据集「上一次从哪一章/哪个滚动位置进的关」。
+       * 返回关卡页时恢复它，而不是一律跳到最新进度章。 */
+      lvMem: {},
       /* v0.50：关卡页网格的滚动（字母章 26 关一屏放不下） */
       lvScroll: 0, lvScrollMax: 0, lvView: null,
       pieces: [],
@@ -395,6 +412,38 @@
       if (v.bgFx && C.BG_FX && C.BG_FX[v.bgFx]) s.bgFx = v.bgFx;
       if (v.pieceStyle && C.PIECE_STYLES && C.PIECE_STYLES[v.pieceStyle]) s.pieceStyle = v.pieceStyle;
       if (v.sfxStyle && C.SFX_STYLES && C.SFX_STYLES[v.sfxStyle]) s.sfxStyle = v.sfxStyle;
+      return true;
+    }
+
+    /* ---------------- v0.71 全局音频开关 ----------------
+     * 音效 / 音乐是「玩家」的偏好，不是「四巧板这套题」的。
+     * 之前 toggle 只写进当前数据集的 settings，切到另一套就跟着那份存档的旧值变 ——
+     * 设置页看起来像「按玩法分别设置」。这里沿用视觉设置的办法：
+     * 独立键优先，读档覆盖、每次落盘同步；两份存档里的 settings 仍保留作云同步镜像。 */
+    var AUDIO_KEY = 'tangram_audio_v1';
+    function loadAudioPrefs() {
+      var raw = null;
+      try { raw = env.storage.get(AUDIO_KEY); } catch (e) { raw = null; }
+      if (!raw) return null;
+      var o = raw;
+      if (typeof raw === 'string') { try { o = JSON.parse(raw); } catch (e) { return null; } }
+      return (o && typeof o === 'object') ? o : null;
+    }
+    function saveAudioPrefs(src) {
+      var st = src || (state && state.save && state.save.settings) || {};
+      try {
+        env.storage.set(AUDIO_KEY, JSON.stringify({
+          sfx: st.sfx !== false,
+          bgm: st.bgm !== false
+        }));
+      } catch (e) { /* 隐私模式静默降级 */ }
+    }
+    function applyAudioPrefsTo(s) {
+      var a = loadAudioPrefs();
+      if (!a) return false;
+      s.settings = s.settings || {};
+      if (typeof a.sfx === 'boolean') s.settings.sfx = a.sfx;
+      if (typeof a.bgm === 'boolean') s.settings.bgm = a.bgm;
       return true;
     }
 
@@ -738,6 +787,8 @@
        * 没有全局键（首次升级）时保持本档的配色/板件/音效，但背景统一落到「几何轻舞」，
        * 这就是用户说的「进游戏默认几何轻舞」。 */
       if (!applyVisualTo(s)) s.bgFx = 'geometric';
+      /* v0.71：音效 / 音乐开关同样全局优先；首次升级用当前存档播种全局键 */
+      if (!applyAudioPrefsTo(s)) saveAudioPrefs(s.settings);
       /* v0.34：巧币 / 体力一律以全局钱包为准 —— 切数据集不再换余额 */
       applyWalletTo(s);
       /* v0.36：在线时长 / 已领记录一律以全局键为准 —— 切数据集不再重开一轮 */
@@ -756,6 +807,8 @@
       writeWallet(state.save);
       /* v0.36：在线状态同理 —— 15 秒一次的计时落盘、领取、切后台都走这里 */
       writeOnline(state.save);
+      /* v0.71：音效 / 音乐开关也全局同步，切玩法不会各响各的 */
+      saveAudioPrefs(state.save.settings);
     }
     function persist() {
       state.dirty = true;            // v0.62：数值变了，静态浮层也要立刻重画
@@ -982,6 +1035,8 @@
       /* v0.31：视觉设置是全局的，合并后仍然以全局键为准 —— 否则换设备登录后
        * 会拿云端那份旧配色把本机刚选的皮肤盖掉。 */
       applyVisualTo(out);
+      /* v0.71：音效 / 音乐同样以全局键为准，云端旧设置不能把本机开关顶回去 */
+      if (!applyAudioPrefsTo(out)) saveAudioPrefs(out.settings);
       /* v0.36：合并结果里的在线字段一律以全局键为准（本机权威、跨玩法共用） */
       applyOnlineTo(out);
       return out;
@@ -1357,7 +1412,7 @@
       return true;
     }
 
-    /* 每关时限：v0.31 起全关统一 fixedSec（v0.59：2 分 30 秒，用户要求）。
+    /* 每关时限：v0.31 起全关统一 fixedSec（v0.69：4 分钟，用户要求）。
      * 旧口径「parTime×parFactor 夹在 [90,240]」退化为 fixedSec=0 时的兜底；
      * parTime 现在只用于星级判定，不再决定时限。 */
     function timeLimitOf(lv) {
@@ -1495,8 +1550,10 @@
      * v0.20：不再有档位上限（每关可反复买），只保留"能不能发"这一层校验。 */
     function canTakeHint() {
       if (state.page !== 'play' || state.win) return false;
-      /* v0.21：教学关已经免费在指了 —— 这时候买提示纯属白花钱，直接拦住不扣费 */
-      if (state.tut) { toast('教学关不用买提示，照着屏幕上的指令做就行'); return false; }
+      /* v0.21：教学关已经免费在指了 —— 这时候买提示纯属白花钱，直接拦住不扣费
+       * v0.66：白纸模式的教学**不指任何一块板**（指了就等于给答案），
+       * 所以这条拦截必须放开 —— 查找道具在这里反而是最该被教会用的东西。 */
+      if (state.tut && !state.free) { toast('教学关不用买提示，照着屏幕上的指令做就行'); return false; }
       /* v0.20：上一条提示还亮着（那一块还没放上去）就不要再扣一次费 ——
        * 玩家连点两下面板会买到同一个提示，白花一个道具/40 巧币。 */
       if (state.hint) {
@@ -1510,7 +1567,9 @@
           return false;
         }
       }
-      if (!pickHintPiece()) { toast('这一关已经拼好啦'); return false; }
+      /* v0.70：白纸模式的「下一步」由 pickFreeHintPiece 选（跳过已查过的板），
+       * 不能继续走托盘模式的 pickHintPiece —— 后者每次都指同一块没放上的槽。 */
+      if (!(state.free ? pickFreeHintPiece() : pickHintPiece())) { toast('这一关已经拼好啦'); return false; }
       return true;
     }
 
@@ -1544,21 +1603,29 @@
      * cardEdge / board / targetFill / mask 这些只出现在深色板里的字段会残留深色。 */
     var BASE_COL = {};
     for (var _bk in C.COLORS) BASE_COL[_bk] = C.COLORS[_bk];
-    /* v0.28 refreshPalette：皮肤 → 深色打底 → 深色背景特效，顺序固定。
-     * v0.38：新增「深色皮肤」（dusk 夜间护眼）。它先铺 DARK_PAL 打底保证字段齐全，
-     * 再用皮肤自己的色覆盖，因此深色皮肤下的卡纸 / 描边 / 目标轮廓不会漏出浅色值。 */
+      /* v0.28 refreshPalette：皮肤 → 深色打底 → 深色背景特效，顺序固定。
+       * v0.67：深色皮肤（夜间护眼）与深色背景特效都已下线，「深色皮肤 / 深色特效」
+       * 两个标记恒为 false，后面的 DARK_PAL 铺底与 darkUi 分支都不会走。
+       * 机制留着（见 config.js DARK_PAL 的说明），代码路径不变，
+       * 将来加回深色模式只需要给皮肤/特效带上 dark:true。
+       * v0.68：背景特效删了四套，老存档里存着被删的 key 时必须**就地回落**，
+       * 否则面板里一个格子都不高亮、画面上也不再有背景（fx 查不到 → 直接 return）。 */
     function refreshPalette() {
       var k, sk;
       for (k in BASE_COL) COL[k] = BASE_COL[k];
       var key = state.save.skin || 'warm';
       sk = C.SKINS[key];
-      /* 老存档里的 sunset / ocean 已下线（v0.38 换成夜间护眼），静默回落暖木，
+      /* 老存档里的 sunset / ocean（v0.38 下线）、dusk（v0.67 下线）都静默回落暖木，
        * 否则面板里一个都不高亮、COL 也会停在上一套颜色上。 */
       if (!sk) { key = 'warm'; state.save.skin = key; sk = C.SKINS.warm; }
       state.darkSkin = !!sk.dark;
       if (state.darkSkin && C.DARK_PAL) { for (k in C.DARK_PAL) COL[k] = C.DARK_PAL[k]; }
       for (k in sk) { if (k !== 'name' && k !== 'dark') COL[k] = sk[k]; }
-      var fx = C.BG_FX && C.BG_FX[state.save.bgFx || 'geometric'];
+      /* v0.68：被删掉的四套背景（aurora / stars / rain / nebula）如果还留在存档里，
+       * 就地回落成默认的「几何轻舞」—— 与 readSave 的校验一致，这里是第二道。 */
+      var fxKey = state.save.bgFx;
+      if (!C.BG_FX || !C.BG_FX[fxKey]) { fxKey = 'geometric'; state.save.bgFx = fxKey; }
+      var fx = C.BG_FX && C.BG_FX[fxKey];
       state.darkFx = !!(fx && fx.dark);
       if (state.darkFx && C.DARK_PAL) {
         for (k in C.DARK_PAL) COL[k] = C.DARK_PAL[k];
@@ -1835,7 +1902,10 @@
       }
       state.streakBeforeFail = 0;
       state.seenBeforeFail = [];
-      state.timeLeft = Math.min(state.timeLimit, state.timeLeft + state.timeLimit / C.TIMER.hearts);
+      /* v0.69：复活固定补 2 分钟，不再按「时限 / 三颗心」算（240/3=80 秒不够）。
+       * 配置缺失时退回旧口径，老版本存档/脚本仍能跑。 */
+      var add = (C.TIMER.reviveSec > 0 ? C.TIMER.reviveSec : state.timeLimit / C.TIMER.hearts);
+      state.timeLeft = Math.min(state.timeLimit, state.timeLeft + add);
       state.hearts = heartsOf(state.timeLeft, state.timeLimit);
       persist();
       if (hadBp) { cloudPush(true); publishFriend(); }
@@ -2021,7 +2091,31 @@
       state.winFx = null;
       state.petalScene = null;
       state.lastTap = null;  // v0.4 A1：切数据集不残留双击配对
-      go('home');
+      /* v0.65：白纸模式的判定器持有上一套数据集的栅格缓冲（250×250×2 个数字），
+       * 切数据集不释放会让两套同时驻留。下一次 setupLevel 会重建，这里只管清。 */
+      state.fjudge = null;
+      state.fres = null;
+      state.diffRects = null;
+      state.diffT = 0;
+      state.autoT = 0;
+      state.lastJudgeAt = 0;
+      state.failN = 0;
+      state.lastReport = null;
+      state.qhint = null;
+      state.qpin = null;
+      state.qpins = [];
+      state.free = false;
+      /* v0.72：切玩法不再走「页面切换」。
+       * 原来这里无条件 go('home')，而 go() 会把 state.fade 归零 —— 下一帧渲染末尾
+       * 那层「铺满全屏的底色 * (1 - fade)」就是不透明的，再用 C.ANIM.pageFade(200ms)
+       * 淡出，玩家看到的就是「点一下切换，整个页面白一下」。
+       * 已经站在主页时只重画一帧：主页的选中态、星数、「继续/开始」文案都是每帧从
+       * state 现读的，不需要重放 fade / pageT，也就不存在白屏。 */
+      if (state.page === 'home') {
+        state.dirty = true;
+      } else {
+        go('home');
+      }
     }
 
     /* ---------------- v0.11 BGM 选曲 ----------------
@@ -2057,11 +2151,17 @@
       if (state.overlay !== 'settings') hideProfileButton();
       /* v0.6：离开对局页就收掉通关鲜花/结算态，避免下次进来还在飘 */
       if (page !== 'play') { state.win = null; state.flower = null; state.winFx = null; state.petalScene = null; }
-      // 进关卡页时跳到「当前进度所在章」，关卡再多也不该每次都从第 1 章翻起
+      // 进关卡页：优先回到「上次从这一章进的关」，没有记录才跳到当前进度章
       if (page === 'levels') {
-        var um = Math.max(1, Math.min(state.save.unlockedMax || 1, LEVELS.length));
-        state.lvPage = chapterOf(um - 1);
-        state.lvScroll = 0;
+        var mem = state.lvMem && state.lvMem[state.setKey];
+        if (mem && typeof mem.page === 'number' && mem.page >= 0 && mem.page < chapterCount()) {
+          state.lvPage = mem.page;
+          state.lvScroll = Math.max(0, mem.scroll || 0);
+        } else {
+          var um = Math.max(1, Math.min(state.save.unlockedMax || 1, LEVELS.length));
+          state.lvPage = chapterOf(um - 1);
+          state.lvScroll = 0;
+        }
       }
     }
 
@@ -2093,7 +2193,11 @@
             Math.round(p.angle), p.flipped ? 1 : 0]);
         }
       }
-      if (!pc.length && !state.steps) return;           // 没动过手 → 别冲掉上一关的快照
+      /* 没动过手 → 别冲掉上一关的快照。
+       * v0.66：白纸模式下 7 块板一开始就都摊在纸面下方，pc 永远非空 ——
+       * 沿用旧判据的话，「点错关立刻退出」也会把上一关的快照冲掉（实测踩到）。
+       * 白纸模式改看步数：一步都没走就说明这关根本没开始。 */
+      if (state.free ? !state.steps : (!pc.length && !state.steps)) return;
       s.resume = {
         lv: i, tl: state.timeLimit, left: Math.round(state.timeLeft * 100) / 100,
         el: Math.round(state.elapsed || 0), st: state.steps || 0,
@@ -2114,6 +2218,45 @@
       if (isTutLevel(idx)) return null;
       return r;
     }
+    /* v0.71：主页「继续」要回到上次没拼完的那一关，而不是永远跳最新解锁关。
+     * 快照本身就是「上次离开对局时暂存」的那一局，这里只做合法性校验。 */
+    function resumeIdx() {
+      var r = state.save && state.save.resume;
+      if (!r || typeof r.lv !== 'number') return -1;
+      if (r.lv < 0 || r.lv >= LEVELS.length) return -1;
+      if ((state.save.starOf[String(r.lv + 1)] || 0) > 0) return -1;
+      if (isTutLevel(r.lv)) return -1;
+      return r.lv;
+    }
+    /* v0.73：当前选中的拼图是不是「全关都通关过」（不要求满星）。
+     * 用来把主页主按钮从「继续 第 N 关」换成「已通关」——
+     * 全通了还写「继续 第 36 关」会让人以为还有下一关。 */
+    function clearedAll() {
+      if (!LEVELS.length) return false;
+      var so = (state.save && state.save.starOf) || {};
+      for (var i = 0; i < LEVELS.length; i++) {
+        if (!((so[String(i + 1)] || 0) > 0)) return false;
+      }
+      return true;
+    }
+    /* 某章是否已进入（该章第一关已解锁）。没进入的章在关卡页只显示「待解锁」 */
+    function chapterOpen(c) {
+      var ci = chapterInfo(c);
+      if (!ci || ci.count <= 0) return false;
+      return (state.save.unlockedMax || 1) > ci.from;
+    }
+    /* v0.71：从关卡页点进某一关时，记住当时的章节与滚动位置。
+     * 只记「从关卡页进的」这一种 —— 主页继续 / 结算下一关不覆盖它，
+     * 否则从主页直接继续一关，会把玩家刚浏览的位置冲成 0。 */
+    function rememberLevelView() {
+      if (state.page !== 'levels') return;
+      if (!state.lvMem) state.lvMem = {};
+      state.lvMem[state.setKey] = {
+        page: state.lvPage || 0,
+        scroll: state.lvScroll || 0
+      };
+    }
+
     /* v0.26：所有"进关"入口统一走这里 —— 三件事必须一起判，不能两处各写一份：
      *   ① 有快照 → 续玩（不扣体力、不回满时间）
      *   ② 教学关 → 不扣体力（练习场，本就没有通关奖励，再收体力纯亏）
@@ -2122,6 +2265,7 @@
     function openLevel(idx) {
       var s = state.save;
       var r = takeResume(idx);
+      rememberLevelView();
       var cleared = (s.starOf[String(idx + 1)] || 0) > 0;
       if (!r && !cleared && !isTutLevel(idx) && !spendEnergy()) {
         state.overlay = 'energy';     // 体力不足 → 免费体力弹窗
@@ -2140,8 +2284,14 @@
       gcHint();                      // v0.62：上一局的临时对象 / 纹理在这里回收
       state.levelIdx = idx;
       var lv = LEVELS[idx];
+      /* v0.66：白纸模式没有托盘 —— 7 块板开场就摊在纸面下半部。
+       * 摊放槽位复用托盘那套「散放打包」（SLOT_POS，按质心对齐、保证每块可见 ≥58%），
+       * 只是坐标从设计 px 换回世界单位，板件一落纸就是它该在的尺寸（1:1）。
+       * 于是「从托盘拖到棋盘」这一步消失了，玩家从第一秒起就在拼。 */
+      var FREE = !!(C.FREE && C.FREE.on);
+      state.free = FREE;
       state.pieces = DS.pieceOrder.map(function (id, i) {
-        return {
+        var pc = {
           id: id, slot: i,
           x: 0, y: 0, angle: 0, flipped: false,
           onBoard: false,
@@ -2155,8 +2305,21 @@
           /* v0.50：这块现在是否完整落在剪影里（绘制「已就位」描边用） */
           fit: false
         };
+        if (FREE) {
+          var sp0 = SLOT_POS[i];
+          if (sp0) {
+            pc.onBoard = true;
+            pc.x = (sp0.x - LAY.BOARD.x) / WS;
+            pc.y = (sp0.y - LAY.BOARD.y) / WS;
+          }
+        }
+        return pc;
       });
       state.zSeq = 0;
+      /* 摊放时按 pieceOrder 叠，先摆的在下面（与绘制顺序一致） */
+      if (FREE) {
+        for (var zi = 0; zi < state.pieces.length; zi++) state.pieces[zi].z = ++state.zSeq;
+      }
       state.selId = null;
       state.drag = null;
       /* v0.21：重开不清用时/步数 —— 计时没重置，这两个也必须跟着连续，
@@ -2179,10 +2342,32 @@
       state.petalScene = null;
       state.lastTap = null;  // v0.4 A1：重开关卡不残留双击配对
       state.hint = null;
+      state.qhint = null;
+      state.qpin = null;     // v0.69：换关/重开时收起上一关钉在题目卡上的提示
+      state.qpins = [];      // v0.70：连同整组已查板件一起清，不把上一关的进度带过来
       state.judge = new J.Judge();
       /* v0.32：支持内孔（字母 A/P 这类轮廓中间必须挖空）
        * lv.holes 可选，缺省时行为与旧版完全一致。 */
       state.judge.setTarget(lv.outline, lv.holes);
+      /* v0.66：白纸模式的判定目标是「全部板件的并集」，不是 lv.outline ——
+       * 舞者章的 outline 比 7 块板总面积大 3.4%~7.5%，拿它当目标，
+       * 玩家一块不差地摆出标准解也会有 5% 的缺口，永远判不过。 */
+      if (FREE) {
+        var FJ = new J.FreeJudge();
+        FJ.pass = C.FREE.passDiff;
+        FJ.near = C.FREE.nearDiff;
+        FJ.setPieces(lv.solution.map(function (st) {
+          return G.toWorld(LOCAL[st.id], st);
+        }));
+        state.fjudge = FJ;
+        state.fres = null;
+        state.diffRects = null;
+        state.diffT = 0;
+        state.autoT = 0;
+        state.lastJudgeAt = 0;
+        state.failN = 0;
+        state.lastReport = null;   // v0.66.1：「上次报到的是哪个结论」也是本关状态
+      }
       state.running = true;
       state.lastSnap = null;
       state.lastEdge = null;
@@ -2254,15 +2439,23 @@
       if (idx >= (T.levels || 1)) return null;   // 只有每类第 1 关教
       /* v0.26：第 1 关永远是教学形式，不再看"通没通关"。
        * 用户原话：「不管是否通关都是教学的形式」。第 1 关就是练习场：
-       * 虚影 + 指令 + 冻结计时一直都在，通关后想再学一遍直接点进来即可，
+       * 指令 + 冻结计时一直都在，通关后想再学一遍直接点进来即可，
        * 不需要任何入口，也不会因为"教过"就消失。
-       * （noTut 一并去掉：它当初只为"重开时别再教"，而教学关重开本就该重新教。） */
+       * （noTut 一并去掉：它当初只为"重开时别再教"，而教学关重开本就该重新教。）
+       *
+       * v0.66：白纸模式把教学"教什么"换了一套，但机制不变：
+       * · 旧教学教的是「把板拖到同色虚影上」「靠近会自动吸住」—— 虚影与吸附
+       *   正是这次要删掉的东西，那些指令现在是彻头彻尾的错话，所以逐条重写
+       *   （见 tutStep 的 free 分支），而不是关掉教学让新手自己摸索。
+       * · 虚影不画了（白纸就是没有参照物），但「题目在左上角」「停手两秒
+       *   自动帮你判」这两件事必须在第一关讲清楚，否则新玩法等于没说明。
+       * · 冻结计时保留：入门这一关不该拿时间逼人。 */
       return { t: 0, done: false };
     }
-    /* 教学关的下一条指令：按"下一块差什么"给动作，全部放对后返回 null
-     * 判定顺序 = 拖上板 → 翻面 → 摆到位置 → 转角度，和玩家实际会踩的顺序一致：
-     * 不在板上先拖；翻错了怎么转都对不上，先翻；位置偏了先摆过去；最后才谈角度。 */
+    /* 教学关的下一条指令。返回 null 表示"教完了"，教学自动收起。
+     * 同一套机制两种口径：白纸模式（free）与旧的照虚影模式。 */
     function tutStep() {
+      if (state.free) return freeTutStep();
       var lv = LEVELS[state.levelIdx], i;
       for (i = 0; i < lv.solution.length; i++) {
         var st = lv.solution[i], p = pieceOf(st.id);
@@ -2284,6 +2477,37 @@
           text: '拖住板上的小圆点转一转，让它和虚影对齐' };
       }
       return null;
+    }
+
+    /* v0.66 白纸模式的第一关指令。
+     * 与旧教学最大的区别：**不点名任何一块板，也不给落点**。白纸模式的乐趣
+     * 就在"自己想怎么拼"，指令一旦指到某块板该放哪，这一关就白拆了。
+     * 所以这里只讲三件与答案无关的事，讲完就退场：
+     *   ① 题目在左上角那张卡上（玩家第一眼容易只看到白纸）
+     *   ② 板可以直接拖，两块的角靠近会自动粘住（不用对得很准）
+     *   ③ 停手两秒自动判，不用找确认按钮（这是新玩法最反直觉的一条）
+     * 讲完的判据是"第一次真正的判定发生过" —— 那一刻玩家已经把整个循环
+     * 走过一遍（拼 → 松手 → 看结果），教学没有继续占屏的理由。
+     * 注意：NOT_STARTED（板还全摊在下面）不算，那时玩家还没动手。 */
+    function freeTutStep() {
+      var r = state.fres;
+      /* v0.66.1：SPREAD（还有板在下面摊着）也不该收教学 —— 那只是"还没搬完"，
+       * 和 NOT_STARTED 同一类：玩家还在动手，不是已经学会了。
+       * 只有真正报到过一次失败/接近（即"整个循环走完"）才收起。 */
+      if (r && r.code !== 'NOT_STARTED' && r.code !== 'SPREAD') return null;
+      /* 文案一律压到 10 个字上下：指令条要挤在题目卡右边的空当里
+       * （drawTutTip 在 free 模式下把可用宽度收窄到卡片右边），
+       * 长句会被压到 18px 还不一定放得下，30px 高的白底药丸也会盖住卡片。 */
+      if (r && (r.code === 'NOT_STARTED' || r.code === 'SPREAD')) {
+        return { kind: 'drag', text: '把下面的板拖上来拼' };
+      }
+      if (state.failN > 0) {
+        return { kind: 'drag', text: '红=多出来 蓝=缺的' };
+      }
+      if (state.steps >= 1) {
+        return { kind: 'drag', text: '两块板靠近会自动粘住' };
+      }
+      return { kind: 'drag', text: '题目在左上角，照着拼' };
     }
     /* v0.25：跳过只关掉"这一次"，不再落档。
      * 落档会让"点过一次跳过 = 以后永远没有教学"，也正是新玩家看不到教程的主要来源。
@@ -2363,7 +2587,9 @@
         if (o === p) continue;
         if (G.overlapArea(poly, piecePoly(o)) > lim) return 'overlap';
       }
-      if (!G.pieceInside(poly, lv.outline, lv.holes, tol)) return 'outside';
+      /* v0.66：白纸模式没有虚影可对，「出界」这个判据不存在（整块板就摊在纸上，
+       * 谈不上「在不在轮廓里」）。只保留压叠 —— 那是唯一与位置无关的真错误。 */
+      if (!state.free && !G.pieceInside(poly, lv.outline, lv.holes, tol)) return 'outside';
       return null;
     }
     function pieceFit(p, tolOverride) {
@@ -2397,6 +2623,9 @@
 
     /* ---------------- 判定与结算 ---------------- */
     function runJudge(isDrop) {
+      /* v0.66：白纸模式的判定完全换了口径（整体轮廓对称差，见 autoJudge），
+       * 旧的「逐块在剪影内 + 不压叠」在这里没有意义，直接让路。 */
+      if (state.free) return;
       var lv = LEVELS[state.levelIdx];
       var r = judgeNow();
       state.overlapPairs = r.overlaps;
@@ -2443,6 +2672,134 @@
         return;
       }
       if (fitN === DS.pieceOrder.length - 1) flashMsg('还差一点点');
+    }
+
+    /* ================= v0.66 白纸模式：停手自动判定 =================
+     * 没有「确认拼图」按钮。理由：
+     *   ① 按钮亮不亮本身就是提示（"够了，别再动了"）；
+     *   ② 按不动的时候玩家会去猜"是不是还有板没放"，而不是"是不是拼错了"；
+     *   ③ 每按一次就送一张差异图 = 免费提示机。
+     * 改为松手 600ms 后自己判，通过直接结算，不通过才弹差异图 + 理由。 */
+    function scheduleAutoJudge() {
+      if (!state.free || state.win || !state.running) return;
+      state.autoT = C.FREE.autoDelay;
+    }
+
+    /* 失败理由：一句话说清「下一步该干什么」，不笼统说「不对」 */
+    function failText(r) {
+      var order = DS.pieceOrder;
+      switch (r.code) {
+        case 'NOT_STARTED':
+          return '把下面的板拖上来拼';
+        case 'SPREAD':
+          return '还有 ' + r.isolated.length + ' 块没动，先挪到上面去';
+        case 'OVERLAP':
+          return '有两块叠在一起了';
+        case 'ROTATED':
+          return r.rot === 180 ? '整幅上下颠倒了' : '整幅转了 ' + r.rot + '°，转回来试试';
+        case 'MIRRORED':
+          return '这幅图是反的，板要翻个面';
+        case 'MIRRORED_ROT':
+          return '方向不对，又转了又反了';
+        case 'PIECE_OUT':
+          var wid = order[r.worstPiece] || '';
+          var nm = (DS.pieces[wid] && DS.pieces[wid].name) || '有一块';
+          return nm + ' 放错位置了';
+        case 'NEAR':
+          return '已经很接近了，再挪一点点';
+        case 'EXTRA':
+          return '有 ' + Math.round(r.extra * 100) + '% 拼到图案外面了';
+        case 'MISS':
+          return '还有 ' + Math.round(r.miss * 100) + '% 没盖住';
+        default:
+          return '还不太对，再看看题目';
+      }
+    }
+
+    /* 差异掩码 → 屏幕矩形。行内把同值的连续格合成一条，62500 格通常只剩几百条 */
+    function buildDiffRects(mask, shift) {
+      var out = [], N = J.CELLS, CELL = 1000 / N;
+      var sx = shift ? shift[0] : 0, sy = shift ? shift[1] : 0;
+      for (var y = 0; y < N; y++) {
+        var x = 0;
+        while (x < N) {
+          var v = mask[y * N + x];
+          if (!v) { x++; continue; }
+          var x0 = x;
+          while (x < N && mask[y * N + x] === v) x++;
+          out.push({
+            k: v,
+            x: w2d(x0 * CELL + sx), y: h2d(y * CELL + sy),
+            w: (x - x0) * CELL * WS, h: CELL * WS
+          });
+        }
+      }
+      return out;
+    }
+
+    function autoJudge(force) {
+      if (!state.free || state.win || !state.running || state.overlay) return;
+      /* v0.66.1：**拖拽中绝不判**。旧版只在"松手"时排期，却没拦住"排期还没到就又按下去了"
+       * 这种情形 —— 玩家拖住一块慢慢挪，600ms 一到就在拖动中途判了一次：
+       * 差异图按"拖到一半"的位置画，文字也冒出来，看起来就像每动一下都有东西弹。
+       * 这里直接丢弃这次排期（松手时 scheduleAutoJudge 会重排）。 */
+      if (state.drag) { state.autoT = 0; return; }
+      var now = nowMs();
+      /* 冷却：两次判定之间至少隔 cooldown，否则「微调一下 → 判一次 → 看差异图」
+       * 就变成可以反复榨取的免费提示。force = 验收脚本用，跳过冷却。 */
+      var gap = C.FREE.cooldown || 0;
+      if (!force && state.lastJudgeAt && now - state.lastJudgeAt < gap) {
+        state.autoT = gap - (now - state.lastJudgeAt);
+        return;
+      }
+      var fj = state.fjudge;
+      if (!fj) return;
+      var polys = state.pieces.map(function (p) { return piecePoly(p); });
+      var r = fj.judge(polys);
+      state.fres = r;
+      if (r.ok) { state.lastJudgeAt = now; win(); return; }
+      /* v0.66.1：**还有板摊在下面 = 这一局根本还没成形**，什么都不给。
+       * 旧版把 NOT_STARTED / SPREAD 当成一次失败去报到，于是玩家一块一块往上搬的
+       * 过程中，每松一次手就弹一句「还有 N 块没动」+ 一张差异图 ——
+       * 用户实测截图的原话是「每次挪动板件都会出现文字提醒和图形阴影」。
+       * 这不是反馈而是噪声：板还在下沿摊着，本来就没什么可判的。
+       * 现在这两类彻底静默：不弹文字、不画差异图、不扣时间，也不占冷却
+       * （lastJudgeAt 不动，否则玩家刚把最后一块搬上来会被上一轮的冷却挡掉）。 */
+      if (r.stillPile && r.stillPile.length) {
+        state.diffT = 0;
+        state.diffRects = null;
+        return;
+      }
+      state.lastJudgeAt = now;
+      /* v0.66.1：失败反馈只报「有进展」的那一次。
+       * 判据 = 换了结论，或差异至少收窄 4 个百分点。
+       * 玩家摆错之后一拖一放，如果每次都被告知同一句"还是错的"，那不是反馈，
+       * 是每 2 秒念一句 —— 同结论、无进展的重复判定直接静默。 */
+      var prevRep = state.lastReport;
+      var worthTelling = !prevRep || prevRep.code !== r.code || r.diff < prevRep.diff - 0.04;
+      state.lastReport = { code: r.code, diff: r.diff };
+      if (!worthTelling) {
+        state.diffT = 0;
+        state.diffRects = null;
+        return;
+      }
+      state.failN = (state.failN || 0) + 1;
+      state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
+      state.diffT = C.FREE.diffHold;
+      /* 扣时只扣「真的拼错」（位置错 / 压叠 / 方向错 / 有多有少）。
+       * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
+       * 那不是难度，是逼人乱按。 */
+      var hard = r.code === 'PIECE_OUT' || r.code === 'OVERLAP' ||
+        r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
+        r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
+      var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;
+      if (pen > 0) {
+        state.timeLeft = Math.max(0, state.timeLeft - pen);
+        state.hearts = heartsOf(state.timeLeft, state.timeLimit || 1);
+      }
+      flashMsg(failText(r) + (pen > 0 ? '  -' + pen + 's' : ''));
+      env.audio.play('sfx_fail');
+      if (state.timeLeft <= 0) failLevel();
     }
 
     function flashMsg(t) { state.msg = t; state.msgT = 1500; }
@@ -2636,10 +2993,13 @@
       /* v0.50 第 0 层：对准标准解（最高优先级）。
        * 后面几层（顶点/边/网格）都只能保证「贴着」，贴多准取决于玩家手抖多少；
        * 这一层直接把板吸到该关标准解给它的那一档，七块都吸上就必然严丝合缝。 */
-      if (snapToSolution(p)) return true;
+      /* v0.66：白纸模式必须删掉「对准标准解」（120 单位内直接钉到题库解）——
+       * 那一条就是「依葫芦画瓢」的本体：玩家只是把板拖到答案附近。 */
+      if (!state.free && snapToSolution(p)) return true;
       var targets = [];
       var i;
-      for (i = 0; i < lv.outline.length; i++) targets.push(lv.outline[i]);
+      /* 白纸模式下轮廓顶点也是「隐形答案」：吸上去就等于告诉玩家该放哪 */
+      if (!state.free) for (i = 0; i < lv.outline.length; i++) targets.push(lv.outline[i]);
       var others = boardPieces();
       for (i = 0; i < others.length; i++) {
         if (others[i] === p) continue;
@@ -2690,8 +3050,12 @@
       var lv = LEVELS[state.levelIdx];
       var edges = [];
       var i, j;
-      for (i = 0; i < lv.outline.length; i++) {
-        edges.push([lv.outline[i], lv.outline[(i + 1) % lv.outline.length], 'o' + i]);
+      /* v0.66：白纸模式只吸「其它板件的边」—— 这就是板对板硬缝合。
+       * 轮廓边不能吸，否则一拖就被吸到正确答案的位置上。 */
+      if (!state.free) {
+        for (i = 0; i < lv.outline.length; i++) {
+          edges.push([lv.outline[i], lv.outline[(i + 1) % lv.outline.length], 'o' + i]);
+        }
       }
       var others = boardPieces();
       for (i = 0; i < others.length; i++) {
@@ -2778,7 +3142,13 @@
       if (p.x < pad) p.x = pad;
       if (p.x > 1000 - pad) p.x = 1000 - pad;
       if (p.y < pad) p.y = pad;
-      if (p.y > 1000 - pad) p.y = 1000 - pad;
+      /* v0.66：白纸高 734×1132，板件可以一直摊到纸底；
+       * 上限从纸的实际高度换算成世界坐标，换纸高不用改这里。 */
+      var yMax = 1000 - pad;
+      /* 白纸模式的纸底就是可拼区域，只留 8px 内缩（摊放槽位按质心算，
+       * 板本身还会往外延伸，留太多会把最下面一排板挤上来）。 */
+      if (state.free) yMax = ((LAY.BOARD.h || LAY.BOARD.size) - 8) / WS;
+      if (p.y > yMax) p.y = yMax;
     }
 
     /* ---------------- 输入 ---------------- */
@@ -2860,11 +3230,17 @@
         p.breathe = hit ? (p.breathe || 0.001) : 0;
         /* v0.50：整块落位实时判定 —— 拖到「整块都在剪影里、又不压别的板」时
          * 整块亮起来（不是只在吸附点闪一下），玩家一眼知道这一块可以松手了。 */
-        var iss = pieceIssue(p);
-        p.issue = iss;
-        p.fit = !iss;
-        /* v0.55：压到别的板时给一点「顿一下」的反馈（只是视觉抖动，不改坐标） */
-        p.shake = iss === 'overlap' ? 240 : 0;
+        /* v0.66：白纸模式不实时判「这块放对没有」——拖动中变红/变绿等于
+         * 把答案实时告诉玩家。压叠也不实时报，等松手后统一给理由。 */
+        if (!state.free) {
+          var iss = pieceIssue(p);
+          p.issue = iss;
+          p.fit = !iss;
+          /* v0.55：压到别的板时给一点「顿一下」的反馈（只是视觉抖动，不改坐标） */
+          p.shake = iss === 'overlap' ? 240 : 0;
+        } else {
+          p.issue = null; p.fit = false; p.shake = 0;
+        }
       }
     }
     function onUp(x, y) {
@@ -2922,7 +3298,7 @@
               env.audio.play('sfx_snap');
               env.vibrate(C.SNAP.vibrateMs);
             }
-            runJudge(true);
+            if (state.free) scheduleAutoJudge(); else runJudge(true);
           }
         }
         return;
@@ -2973,7 +3349,7 @@
               env.audio.play('sfx_snap');
               env.vibrate(C.SNAP.vibrateMs);
             }
-            runJudge(true);
+            if (state.free) scheduleAutoJudge(); else runJudge(true);
           }
         }
       }
@@ -2984,6 +3360,22 @@
       return null;
     }
 
+    /* v0.70：小图和大图共用同一组「已经查过的位置」。
+     * qpin 仍保留为最近一块（v0.69 的语义/调用方不变），qpins 记本关全部，
+     * 否则第二次查提示时，大图只会亮新的一块，先前查过的就"消失"了。 */
+    function rememberPin(id) {
+      if (!id) return;
+      state.qpin = id;
+      if (!state.qpins) state.qpins = [];
+      if (state.qpins.indexOf(id) < 0) state.qpins.push(id);
+    }
+    function pinnedIds() {
+      var src = (state.qpins && state.qpins.length) ? state.qpins : (state.qpin ? [state.qpin] : []);
+      var out = [], i;
+      for (i = 0; i < src.length; i++) if (src[i] && out.indexOf(src[i]) < 0) out.push(src[i]);
+      return out;
+    }
+
     function fireBtn(id) {
       env.audio.play('sfx_tap');
       var lv = LEVELS[state.levelIdx];
@@ -2991,18 +3383,25 @@
         case 'back_home': go('home'); break;
         case 'back_levels': go('levels'); break;
         case 'start': {
-          var idx = Math.min((state.save.unlockedMax || 1) - 1, LEVELS.length - 1);
+          /* v0.73：全部通关时主按钮是「已通关」，点它去关卡页挑关重玩；
+           * 否则维持 v0.71 的口径：有未完成快照就继续那一关，没有才去最新解锁关 */
+          if (clearedAll() && resumeIdx() < 0) { go('levels'); break; }
+          /* v0.71：有未完成快照就继续那一关；没有才去最新解锁关 */
+          var ridx = resumeIdx();
+          var idx = ridx >= 0 ? ridx : Math.min((state.save.unlockedMax || 1) - 1, LEVELS.length - 1);
           if (idx < 0) idx = 0;
           openLevel(idx); break;
         }
         case 'to_levels': go('levels'); break;
-        /* v0.6：两套拼图固定入口，点谁进谁的关卡列表（不再「当前集/另一集」逻辑换位）。
-         * useSet 内部会 go('home')，所以切完再显式进列表。 */
+        /* v0.71：主页切换拼图只做「选中」，不再直接跳关卡页；
+         * 统一由下面的「继续 / 开始」按钮进关。 */
         case 'set_t4':
         case 'set_t7': {
           var nk = id === 'set_t4' ? 'tangram4' : 'tangram7';
+          /* v0.72：切换只改选中态，不再弹「已切换到四巧板/七巧板」——
+           * 卡片自身有金边 + 勾选的选中反馈，再补一句 toast 反而是噪音；
+           * 且 toast 会强制整帧重画（renderToast），与「切换别闪」的目标相冲。 */
           if (nk !== state.setKey) useSet(nk);
-          go('levels');
           break;
         }
         case 'settings': state.overlay = 'settings'; break;
@@ -3012,10 +3411,14 @@
         case 'profile_rename': renameProfile(); break;
         case 'toggle_sfx':
           state.settingsFx = !state.settingsFx;
-          state.save.settings.sfx = state.settingsFx; persist(); applyAudio(); break;
+          state.save.settings.sfx = state.settingsFx;
+          saveAudioPrefs(state.save.settings);       // v0.71：两套玩法共用
+          persist(); applyAudio(); break;
         case 'toggle_bgm':
           state.settingsBgm = !state.settingsBgm;
-          state.save.settings.bgm = state.settingsBgm; persist(); applyAudio(); break;
+          state.save.settings.bgm = state.settingsBgm;
+          saveAudioPrefs(state.save.settings);       // v0.71：两套玩法共用
+          persist(); applyAudio(); break;
         case 'close_settings': state.overlay = null; hideProfileButton(); break;
         case 'rot_ccw':
         case 'rot_cw': {
@@ -3049,7 +3452,7 @@
            * 面板只留给「没道具」的情形：花巧币买一次 / 看视频免费一次。
            * 有道具但此刻不能发（上一步还亮着 / 教学关 / 已拼完），
            * useHintItem() → canTakeHint() 会拦下并 toast，道具不会白扣。 */
-          if (state.tut) { toast('教学关不用买提示，照着屏幕上的指令做就行'); break; }
+          if (state.tut && !state.free) { toast('教学关不用买提示，照着屏幕上的指令做就行'); break; }
           if ((state.save.hintItems || 0) > 0) { useHintItem(); break; }
           state.overlay = 'hint';
           env.audio.play('sfx_tap');
@@ -3066,6 +3469,24 @@
           saveResume();
           /* v0.21：说一句，免得玩家以为按钮坏了（旧版这里是"时间回满"） */
           toast('已重排，倒计时继续');
+          break;
+        case 'qcard':
+          if (state.page === 'play' && state.free) {
+            state.qhint = { id: null };
+            state.overlay = 'qhint';
+            env.audio.play('sfx_tap');
+          }
+          break;
+        case 'qhint_ok':
+          /* 关浮层要把 qhint 一起清掉：留着一个「高亮 A」的残值，
+           * 下次打开「只放大看题目」（id=null）会莫名其妙又把 A 染上色。
+           * v0.69：但**花过道具查的那一块**要留下 —— 玩家确认后回到盘面，
+           * 小图得一直标着它盖住图案的哪一片，否则一关掉就忘。
+           * 只放大看题目（id=null）不会覆盖已有的钉住项。 */
+          if (state.qhint && state.qhint.id) rememberPin(state.qhint.id);
+          state.overlay = null;
+          state.qhint = null;
+          env.audio.play('sfx_tap');
           break;
         case 'tut_skip': tutSkip(); break;
         case 'next': nextLevel(); break;
@@ -3117,8 +3538,8 @@
         case 'skin_warm': applySkin('warm'); break;
         case 'skin_mint': applySkin('mint'); break;
         case 'skin_night': applySkin('night'); break;
-        /* v0.38：落日 / 海岸下线，换成一键夜间护眼深色配色 */
-        case 'skin_dusk': applySkin('dusk'); break;
+        /* v0.67：夜间护眼（dusk）下线，皮肤只剩三套浅色。热区是按 C.SKINS 遍历生成的，
+         * 这里不需要再留它那一支 —— 老存档里的 'dusk' 会在 refreshPalette 回落暖木。 */
         /* v0.39：皮肤购买确认页 */
         case 'buy_confirm': buySkinItem(); break;
         case 'buy_cancel': state.buyItem = null; state.overlay = 'skin'; break;
@@ -3156,6 +3577,7 @@
           if (id.indexOf('lvl_') === 0) {
             var n = +id.slice(4);
             if (n <= state.save.unlockedMax) openLevel(n - 1);
+            else toast('通关前一关后解锁');
           }
       }
     }
@@ -3172,7 +3594,7 @@
      * 返回 true 表示真的给了提示（广告回调/扣币分支据此决定要不要提示失败）。 */
     function useHint() {
       if (state.page !== 'play' || state.win) return false;
-      var pid = pickHintPiece();
+      var pid = state.free ? pickFreeHintPiece() : pickHintPiece();
       if (!pid) { toast('这一关已经拼好啦'); return false; }
       state.hintLv++;                  // 只做计数（统计/日志），不再限制次数
       state.hintPaid++;
@@ -3183,11 +3605,53 @@
         state.save.hintUsed[String(state.levelIdx + 1)] = true;
         persist();
       }
+      if (state.free) {
+        /* v0.66：白纸模式下「指画布位置」没有意义 —— 画布上没有任何参照物。
+         * 提示改为「把题目放大，标出这块占图案的哪一块区域」：
+         * 玩家拿到的信息是「这块该去哪一片」，剩下的旋转、和谁贴，仍要自己想。 */
+        state.qhint = { id: pid, t: 0 };
+        state.overlay = 'qhint';
+        env.audio.play('sfx_snap');
+        toast('这块板占题目里的这一块');
+        return true;
+      }
       state.hint = { id: pid, t: 0 };  // 没有 until：常驻到这一块放对
       state.overlay = null;
       env.audio.play('sfx_snap');
       toast('已标出下一步：圈起来的那块，放到虚线处');
       return true;
+    }
+
+    /* 白纸模式选「提示哪一块」：v0.70 改成**逐步推进**。
+     * 旧版只看上一次判定，fres.worstPiece 一直不变 → 连点两次提示指的还是同一块，
+     * 玩家看到的是「又提示了一遍」而不是「下一步该放哪块」。
+     * 新口径：① 优先指还没查过、目标槽位还空着的板（槽位按几何覆盖判断，
+     *           同形状互换也算占住）；② 每块都查过一轮后，允许再查未填的槽，
+     *           但挑当前错位最厉害的那块；③ 槽位都填上就不再发提示 ——
+     *           和托盘模式 pickHintPiece() 的「没空槽 → null」口径一致，
+     *           canTakeHint() 据此拦下付费，老脚本的「放对不吞道具」也保住。 */
+    function pickFreeHintPiece() {
+      var lv = LEVELS[state.levelIdx], order = DS.pieceOrder || [];
+      var seen = pinnedIds(), i, id;
+      var bad = {};
+      if (state.fres && state.fres.pieceBad) {
+        for (i = 0; i < order.length; i++) bad[order[i]] = state.fres.pieceBad[i] || 0;
+      }
+      var pending = [], unseenPending = [];
+      for (i = 0; i < lv.solution.length; i++) {
+        id = lv.solution[i].id;
+        if (slotCovered(lv.solution[i])) continue;
+        pending.push(id);
+        if (seen.indexOf(id) < 0 && unseenPending.indexOf(id) < 0) unseenPending.push(id);
+      }
+      if (!pending.length) return null;            // 没有空槽：不发提示，也不吞查找道具
+      function worst(list) {
+        if (!list.length) return null;
+        var top = list[0], k;
+        for (k = 1; k < list.length; k++) if ((bad[list[k]] || 0) > (bad[top] || 0)) top = list[k];
+        return top;
+      }
+      return worst(unseenPending) || worst(pending);
     }
     /* 巧币直接买一次提示：钱够就扣，不够给一句"看视频也行"，不弹失败页 */
     function useHintCoin() {
@@ -3251,6 +3715,11 @@
     function handleOverlayDown(x, y) {
       var h = hitTest(x, y);
       if (h && h.id) { state.press = h.id; }
+      else if (state.overlay === 'qhint') {
+        /* v0.70：点遮罩关掉也算"付过钱查过这一块"，别让钉住项跟着浮层一起没了 */
+        if (state.qhint && state.qhint.id) rememberPin(state.qhint.id);
+        state.overlay = null; state.qhint = null;
+      }
       else if (state.overlay === 'settings') { /* 点遮罩不关闭，避免误触 */ }
       /* v0.42：按在邀请列表视口里 → 起一个拖动会话。按在行内按钮上也起，
        * 但移动超过阈值就会 turn 成滑动（见 onMove），不会既滑又点。 */
@@ -3462,6 +3931,14 @@
         state.bgmDuck = wantDuck;
         if (env.audio.duck) env.audio.duck(wantDuck);
       }
+      /* v0.66：白纸模式的自动判定时钟与差异图停留 */
+      if (state.free && state.page === 'play' && state.running && !state.win && !state.overlay) {
+        if (state.autoT > 0) {
+          state.autoT -= dt;
+          if (state.autoT <= 0) { state.autoT = 0; autoJudge(); }
+        }
+      }
+      if (state.diffT > 0) state.diffT = Math.max(0, state.diffT - dt);
       if (state.msgT > 0) state.msgT -= dt;
       if (state.overlapT > 0) state.overlapT -= dt;
       if (state.covT < 1) {
@@ -3524,7 +4001,11 @@
               Date.now() > state.rankMeta.nextResetAt) cloudRank(2);
         }
       }
-      if (state.hint) {
+      /* v0.66：白纸模式不走这条 —— free 模式的提示是「题目浮层」（state.qhint），
+       * 由玩家自己点「知道了」关闭。这里那套「目标槽被填上就自动收起」的判据
+       * （slotCovered）在自由拼里没有意义；加守卫也防止将来有人往 free 模式
+       * 塞 state.hint 时被这套旧逻辑悄悄清掉。 */
+      if (!state.free && state.hint) {
         /* v0.20：没有计时器了 —— 提示一直亮着，直到被指的那个位置真的被填上。
          * 放对就收工（不自动改指下一块：一次购买只换一步指引，
          * 否则买一次就能一路看完整关解法）。
@@ -4574,23 +5055,12 @@
       var P = (C.BG_FX_PARTS && C.BG_FX_PARTS[key]) || {};
       var mode = C.BG_FX[key] ? C.BG_FX[key].mode : 'glow';
       var pal = ['#FF8A5B', '#4FA8E0', '#63C88B', '#A87BE8', '#D96A9B', '#FFC53D', '#3FB8B0'];
-      var out = { mode: mode, items: [], t: 0, lastShoot: 0 };
+      var out = { mode: mode, items: [], t: 0 };
       var i, r1, r2, r3;
-      if (mode === 'aurora') {
-        var bands = qParticles(P.bands || 4);
-        for (i = 0; i < bands; i++) {
-          out.items.push({ phase: fxRnd(i + 1) * 6.28, y: 0.26 + i * 0.16,
-            hue: i, speed: (P.speed || 0.085) * (0.8 + fxRnd(i + 7) * 0.5) });
-        }
-      } else if (mode === 'stars') {
-        var n = qParticles(P.count || 64);
-        for (i = 0; i < n; i++) {
-          r1 = fxRnd(i * 3 + 1); r2 = fxRnd(i * 3 + 2); r3 = fxRnd(i * 3 + 3);
-          out.items.push({ x: r1 * C.DESIGN.w, y: r2 * DH(),
-            r: 1 + r3 * 2.4, ph: r1 * 6.28, sp: 0.6 + r2 * 1.4, big: r3 > 0.94 });
-        }
-        out.shoot = null;
-      } else if (mode === 'bubbles' || mode === 'petals' || mode === 'geometric' ||
+      /* v0.68：aurora / stars / rain / nebula 四套已删除，粒子形态只剩下面这一支。
+       * 五套共用同一份结构（x/y/size/sp/ph/sway/color/spin/rot/shape），
+       * 靠 drawFxLayer 里的 mode 分支决定怎么画。 */
+      if (mode === 'bubbles' || mode === 'petals' || mode === 'geometric' ||
                  mode === 'snow' || mode === 'firefly') {
         var cnt = qParticles(P.count || 22);
         for (i = 0; i < cnt; i++) {
@@ -4604,36 +5074,26 @@
             sp: mode === 'firefly' ? (10 + r4 * 24)
               : mode === 'snow' ? (28 + r4 * 46) : (18 + r4 * 42),
             ph: r1 * 6.28, sway: mode === 'snow' ? (20 + r3 * 34) : (12 + r3 * 26),
-            color: mode === 'firefly' ? (r3 > 0.5 ? '#C8FF7A' : '#FFE98A')
+            /* v0.67：原来是深底上的荧光黄绿（#C8FF7A / #FFE98A），浅底上等于隐形。
+             * 换成林间的深草绿 + 琥珀，配合下面的「柔光 + 白芯」画法。 */
+            color: mode === 'firefly' ? (r3 > 0.5 ? '#7FA83A' : '#C9812A')
                  : mode === 'snow' ? '#FFFFFF' : pal[i % pal.length],
             spin: (r2 - 0.5) * 2.2,
             rot: r3 * 6.28,
             shape: i % 3
           });
         }
-      } else if (mode === 'rain') {
-        var rn = P.count || 60;
-        for (i = 0; i < rn; i++) {
-          r1 = fxRnd(i * 3 + 1); r2 = fxRnd(i * 3 + 2); r3 = fxRnd(i * 3 + 3);
-          out.items.push({ x: r1 * C.DESIGN.w, y: r2 * DH(),
-            len: 22 + r3 * 46, sp: 480 + r3 * 560, ph: r1 * 6.28,
-            alpha: 0.18 + r2 * 0.36, sway: r1 * 6 });
-        }
-      } else if (mode === 'nebula') {
-        var cn = P.clouds || 6;
-        for (i = 0; i < cn; i++) {
-          r1 = fxRnd(i * 3 + 1); r2 = fxRnd(i * 3 + 2); r3 = fxRnd(i * 3 + 3);
-          out.items.push({ x: r1 * C.DESIGN.w, y: r2 * DH(),
-            r: 160 + r3 * 240, ph: r1 * 6.28, speed: 0.10 + r2 * 0.14,
-            color: ['#7B5CE8', '#3E7FE0', '#C451D6', '#4BC6E8', '#9B6BFF', '#E85C9E'][i % 6] });
-        }
       }
       return out;
     }
 
     /* intensity：主页 1、关卡 / 对局 0.55（局内收敛，不抢拼图注意力）。
-     * v0.28：① 深色特效自己铺一层夜空底（对局白卡之下仍可见）；② 粒子整体加浓；
-     *        ③ 新增 snow / rain / firefly / nebula 四套，全部纯 Canvas。 */
+     * v0.67：用户要求「背景不要黑的」，深色特效去掉 dark 后不再铺底 ——
+     *        粒子直接叠在皮肤配色上，配色从「深底上的亮色」改成「浅底上的深色 + 金色」。
+     * v0.68：aurora（流光溢彩）/ stars（星夜流萤）/ rain（烟雨绵绵）/ nebula（星云流转）
+     *        四套直接删除，绘制分支一并去掉，只剩 bubbles / petals / geometric /
+     *        snow / firefly 五支，全部是「浅底上看得见」的悬浮粒子。
+     *        def.dark 的判断保留（当前恒为 false），将来加回深色模式不用改这里。 */
     function drawFxLayer(tSec, dtMs, intensity) {
       var key = state.save.bgFx || 'classic';
       var def = C.BG_FX && C.BG_FX[key];
@@ -4654,91 +5114,7 @@
 
       ctx.save();
       if (def.dark) drawFxDarkBase(def.mode);
-      if (def.mode === 'aurora') {
-        ctx.globalCompositeOperation = 'source-over';
-        for (var a = 0; a < n; a++) {
-          var b = F.items[a];
-          var cx = W * (0.14 + a * 0.19) + Math.sin(F.t * b.speed * 6 + b.phase) * W * 0.19;
-          var cw = W * (0.40 + 0.08 * Math.sin(F.t * 0.4 + a));
-          var cy = H * b.y + Math.cos(F.t * 0.3 + b.phase) * 100;
-          var col = ['#FFB38A', '#8EC9F5', '#9BE3C4', '#C6A8F2', '#FFD166'][a % 5];
-          var gr = ctx.createRadialGradient(cx, cy, 10, cx, cy, cw);
-          gr.addColorStop(0, hexA(col, 0.42 * inten));
-          gr.addColorStop(0.5, hexA(col, 0.22 * inten));
-          gr.addColorStop(1, hexA(col, 0));
-          ctx.fillStyle = gr;
-          ctx.fillRect(cx - cw, cy - cw, cw * 2, cw * 2);
-        }
-      } else if (def.mode === 'nebula') {
-        /* 星云：多团大半径彩色雾，缓慢公转 + 呼吸，深紫夜空上非常显眼 */
-        for (var q = 0; q < n; q++) {
-          var cl = F.items[q];
-          var ang = cl.ph + F.t * cl.speed;
-          var nx = W / 2 + Math.cos(ang) * (W * 0.26) + (cl.x - W / 2) * 0.42;
-          var ny = H * 0.42 + Math.sin(ang) * (H * 0.16) + (cl.y - H / 2) * 0.34;
-          var pulse = 1 + 0.16 * Math.sin(F.t * 0.7 + cl.ph);
-          var rr = cl.r * pulse;
-          var ng = ctx.createRadialGradient(nx, ny, 8, nx, ny, rr);
-          ng.addColorStop(0, hexA(cl.color, 0.44 * inten));
-          ng.addColorStop(0.45, hexA(cl.color, 0.24 * inten));
-          ng.addColorStop(1, hexA(cl.color, 0));
-          ctx.fillStyle = ng; ctx.fillRect(nx - rr, ny - rr, rr * 2, rr * 2);
-        }
-        /* 星云里叠一层细星点，避免只有雾 */
-        var sn = low ? 26 : 52;
-        for (var si = 0; si < sn; si++) {
-          var sx = fxRnd(si * 7 + 1) * W, sy = fxRnd(si * 7 + 2) * H;
-          var stw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(F.t * 1.6 + si));
-          ctx.globalAlpha = stw * 0.9 * inten; ctx.fillStyle = '#EAF0FF';
-          ctx.beginPath(); ctx.arc(sx, sy, si % 9 === 0 ? 2.8 : 1.3, 0, Math.PI * 2); ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-      } else if (def.mode === 'stars') {
-        for (var s = 0; s < n; s++) {
-          var st = F.items[s];
-          var tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(F.t * st.sp * 2 + st.ph));
-          ctx.globalAlpha = tw * (st.big ? 1 : 0.85) * inten;
-          ctx.fillStyle = st.big ? '#FFF4C8' : '#FFFFFF';
-          ctx.beginPath();
-          ctx.arc(st.x, st.y, st.r * (st.big ? 1.5 : 1), 0, Math.PI * 2);
-          ctx.fill();
-          if (st.big) {
-            ctx.globalAlpha = tw * 0.42 * inten;
-            ctx.fillRect(st.x - st.r * 5, st.y - 0.7, st.r * 10, 1.4);
-            ctx.fillRect(st.x - 0.7, st.y - st.r * 5, 1.4, st.r * 10);
-          }
-        }
-        ctx.globalAlpha = 1;
-        var gap = (C.BG_FX_PARTS.stars && C.BG_FX_PARTS.stars.shootGap) || 4800;
-        if (F.t * 1000 - F.lastShoot > gap && !F.shoot) {
-          F.shoot = { t: 0, x: W * (0.1 + fxRnd(F.t | 0) * 0.5), y: -40, len: 150 + fxRnd(F.t) * 110 };
-        }
-        if (F.shoot) {
-          F.shoot.t += dt;
-          F.shoot.x += 340 * dt; F.shoot.y += 480 * dt;
-          var sp = F.shoot;
-          var g2 = ctx.createLinearGradient(sp.x - sp.len, sp.y - sp.len * 1.4, sp.x, sp.y);
-          g2.addColorStop(0, 'rgba(255,255,255,0)');
-          g2.addColorStop(1, 'rgba(255,244,200,0.95)');
-          ctx.strokeStyle = g2; ctx.lineWidth = 3; ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.moveTo(sp.x - sp.len, sp.y - sp.len * 1.4); ctx.lineTo(sp.x, sp.y); ctx.stroke();
-          if (sp.t > 2.2 || sp.y > H + 200) { F.shoot = null; F.lastShoot = F.t * 1000; }
-        }
-      } else if (def.mode === 'rain') {
-        /* 雨丝：斜向短线快速下落，深/浅底都靠 alpha 适配 */
-        var stepR = low ? 2 : 1;
-        ctx.lineCap = 'round';
-        for (var ri = 0; ri < n; ri += stepR) {
-          var dr = F.items[ri];
-          var ry = ((dr.y + F.t * dr.sp) % (H + 200)) - 100;
-          var rx = dr.x + dr.sway;
-          ctx.globalAlpha = dr.alpha * inten;
-          ctx.strokeStyle = state.darkFx ? 'rgba(196,220,255,0.9)' : 'rgba(120,160,210,0.75)';
-          ctx.lineWidth = dr.len > 52 ? 2.2 : 1.5;
-          ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx - dr.len * 0.28, ry + dr.len); ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-      } else if (def.mode === 'bubbles' || def.mode === 'petals' || def.mode === 'geometric' ||
+      if (def.mode === 'bubbles' || def.mode === 'petals' || def.mode === 'geometric' ||
                  def.mode === 'snow' || def.mode === 'firefly') {
         var step = low ? 2 : 1;
         for (var i = 0; i < n; i += step) {
@@ -4784,10 +5160,18 @@
             yy = it.y + Math.sin(F.t * 0.5 + it.ph) * 40;
             xx = it.x + Math.sin(F.t * 0.8 + it.ph * 1.6) * it.sway;
             var fg = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(F.t * 2.2 + it.ph * 3));
+            /* v0.67：原来靠 shadowBlur 在深底上「晕开发光」，浅底上那点光会糊成白斑。
+             * 改成三层实心圆：同色淡光晕 → 深色实体 → 一粒暖白芯。
+             * 深底读的是"亮球"，浅底读的是"深色小虫背着一粒灯"，都成立，
+             * 而且省掉每颗一次的 shadowBlur（低端机这笔开销不小）。 */
+            ctx.globalAlpha = fg * 0.26 * inten;
+            ctx.fillStyle = it.color;
+            ctx.beginPath(); ctx.arc(xx, yy, it.size * 2.3, 0, Math.PI * 2); ctx.fill();
             ctx.globalAlpha = fg * inten;
-            ctx.fillStyle = it.color; ctx.shadowColor = it.color; ctx.shadowBlur = qShadow(16);
             ctx.beginPath(); ctx.arc(xx, yy, it.size, 0, Math.PI * 2); ctx.fill();
-            ctx.shadowBlur = qShadow(0);
+            ctx.globalAlpha = fg * 0.9 * inten;
+            ctx.fillStyle = '#FFFCF0';
+            ctx.beginPath(); ctx.arc(xx - it.size * 0.22, yy - it.size * 0.22, it.size * 0.40, 0, Math.PI * 2); ctx.fill();
           } else { // geometric
             yy = ((it.y - F.t * it.sp * 0.5) % (H + 120) + (H + 120)) % (H + 120) - 60;
             xx = it.x + Math.sin(F.t * 0.7 + it.ph) * it.sway;
@@ -4809,13 +5193,13 @@
       ctx.restore();
     }
 
-    /* 深色夜空底：深蓝 / 深紫渐变 + 顶部微光，铺在粒子之下、卡片之下 */
+    /* 深色夜空底：深蓝 / 深紫渐变 + 顶部微光，铺在粒子之下、卡片之下。
+     * v0.68：当前**没有调用者** —— BG_FX 里已无任何 def.dark，drawFxLayer 的
+     * 两处调用都走不到。保留是为了将来加回深色模式时配色一次到位。 */
     function drawFxDarkBase(mode) {
       var W = C.DESIGN.w, H = DH();
       var g = ctx.createLinearGradient(0, 0, W * 0.3, H);
-      if (mode === 'nebula') {
-        g.addColorStop(0, '#1A1038'); g.addColorStop(0.55, '#120E2C'); g.addColorStop(1, '#070A1C');
-      } else if (mode === 'firefly') {
+      if (mode === 'firefly') {
         g.addColorStop(0, '#0C2230'); g.addColorStop(0.55, '#091C26'); g.addColorStop(1, '#05121A');
       } else {
         g.addColorStop(0, '#16234A'); g.addColorStop(0.55, '#0E1732'); g.addColorStop(1, '#070B1C');
@@ -5110,9 +5494,18 @@
       ctx.restore();
       text(otxt, bbx, bby, 19, oReady > 0 ? '#FFFFFF' : COL.goldDeep, 'center', '700');
 
-      var startLabel = state.save.unlockedMax > 1
-        ? '继续 第 ' + Math.min(state.save.unlockedMax, LEVELS.length) + ' 关'
-        : '开始';
+      /* v0.71：优先显示「继续上次那一关」，让玩家知道返回后不会从头开始 */
+      /* v0.73：整套拼图都通关了就别再写「继续 第 N 关」（会被读成还有下一关），
+       * 主按钮改成「已通关」，点进去落到关卡页挑关重玩。 */
+      var allDone = clearedAll();
+      var ri = resumeIdx();
+      var startLabel = allDone
+        ? '已通关'
+        : (ri >= 0
+          ? '继续 第 ' + (ri + 1) + ' 关'
+          : (state.save.unlockedMax > 1
+            ? '继续 第 ' + Math.min(state.save.unlockedMax, LEVELS.length) + ' 关'
+            : '开始'));
       var b1 = { id: 'start', x: C.DESIGN.w / 2, y: startY, w: 420, h: 108, label: startLabel, variant: 'primary', size: 32 };
       addHit(b1.x, b1.y, b1.w, b1.h, 'start');
       drawButton(b1);
@@ -5372,16 +5765,21 @@
         ctx.restore();
         // 选中章用深棕字（橙底白字对比度只有 2:1）
         var ci = chapterInfo(c);
-        var lbl = ci.title || ci.name;
+        /* v0.73：还没进入的章不显示章名，统一写「待解锁」。
+         * 章名（生肖 / 舞者 / 字母…）本身就把后面要拼什么提前说了，
+         * 而玩家点进去也只能看到一屏锁；先藏起来，进到这一章才揭晓。 */
+        var lbl = chapterOpen(c) ? (ci.title || ci.name) : '待解锁';
         var fSize = lbl.length > 3 ? 20 : 24;
+        /* 章数多时胶囊只有 ~70 宽（9 章），长文案按可用宽度再收一档字号 */
+        if (lbl.length * fSize > pw - 14) {
+          fSize = Math.max(14, Math.floor((pw - 14) / lbl.length));
+        }
         text(lbl, pcx, py, fSize, on ? COL.btnText : COL.textSub, 'center', '600');
         addHit(pcx, py, pw, ph, 'lvpage_' + c, 'btn');
       }
-      // 章名放在胶囊下方，给玩家一个语义锚点（"这章在练什么"）
-      var capTxt = (CH.name === CH.title || !CH.title)
-        ? ('第 ' + (page + 1) + ' 章 · ' + CH.name + '　' + (CH.from + 1) + '-' + (CH.from + CH.count) + ' 关')
-        : (CH.name + '　' + (CH.from + 1) + '-' + (CH.from + CH.count) + ' 关');
-      text(capTxt, C.DESIGN.w / 2, py + ph / 2 + 34, 24, COL.textSub, 'center');
+      /* v0.73：「第 1 章 · 启蒙 1-20 关」这行说明文字下线。
+       * 胶囊本身已经表明是哪一章，下面再写一遍属于重复信息，
+       * 还占掉一行高度、把 4×5 的网格往下压。 */
 
       /* 4 列网格 */
       var cols = 4, cw = 160, chh = 196, gx = 16, gy2 = 16;
@@ -5390,7 +5788,7 @@
       var x0 = (C.DESIGN.w - totalW) / 2 + cw / 2;
       /* v0.50：字母章 26 关排 7 行，一屏放不下 → 网格区可上下拖动。
        * 视口从章名下方开始，到底部安全区为止；内容高超出就出滚动。 */
-      var viewTop = py + ph / 2 + 56;
+      var viewTop = py + ph / 2 + 26;
       var viewBot = C.DESIGN.h - (view.safeBottom || 0) - 24;
       var viewH = Math.max(120, viewBot - viewTop);
       var rows = Math.ceil(n / cols);
@@ -5425,14 +5823,25 @@
         cardBox(cx - cw / 2, cellY - chh / 2 + (press ? 2 : 0), cw, chh, C.CARD.radius,
           { fill: locked ? COL.disabledBg : COL.card });
 
-        // 原关号大字 → 该关目标图案缩略图（等比居中，locked 走 disabled 灰化）
+        // 原关号大字 → 该关目标图案缩略图
         var lv = LEVELS[idx];
-        drawLevelThumb(lv.outline, cx, cellY - 30, 116, 104,
-          locked ? COL.disabledIcon : COL.targetFill,
-          locked ? COL.textSub : COL.targetEdge, lv.holes);
         if (locked) {
-          drawIcon('lock', cx, cellY + 46, COL.disabledIcon, 0.8);
+          /* v0.71：未解锁不再画「灰化剪影」—— 灰化仍然把答案形状暴露给玩家。
+           * 图案位置只留一枚锁 + 「待解锁」，通关后才画真正的轮廓。 */
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cellY - 30, 43, 0, Math.PI * 2);
+          ctx.setLineDash([7, 7]);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = hexA(COL.disabledIcon || '#C3CDD9', 0.62);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+          drawIcon('lock', cx, cellY - 32, COL.textSub, 1.5);
+          text('待解锁', cx, cellY + 44, 18, COL.textSub, 'center', '600');
         } else {
+          drawLevelThumb(lv.outline, cx, cellY - 30, 116, 104,
+            COL.targetFill, COL.targetEdge, lv.holes);
           var stars = state.save.starOf[String(idx + 1)] || 0;
           for (var s = 0; s < 3; s++) {
             drawStar(cx - 40 + s * 40, cellY + 48, 17, s < stars);
@@ -5585,6 +5994,9 @@
     var TUT_ICON = { drag: '拖', rot: '转', flip: '翻' };
 
     function drawTutGhost(lv) {
+      /* v0.66：白纸模式不画虚影 —— 虚影正是这次要去掉的东西。
+       * 教学改成纯文字指令（tutStep 的 free 分支），画面上不给任何落点。 */
+      if (state.free) return;
       var T = C.TUTORIAL, step = tutStep(), i;
       /* 目标：当前这一块的落点脉冲得更亮，其余虚影保持低透明度 */
       for (i = 0; i < lv.solution.length; i++) {
@@ -5750,18 +6162,36 @@
       var txt = step ? step.text : '拼好了，点「下一关」继续';
       var kind = step ? step.kind : 'drag';
 
-      /* 指令一行：图标 + 文字整体居中，文字过长时降字号兜底 */
+      /* 指令一行：图标 + 文字整体居中，文字过长时降字号兜底。
+       * v0.66：白纸模式的左上角挂着题目卡（200×230），指令条不能再按整幅居中 ——
+       * 那样药丸会压在卡片上（实测起飞位置 x≈58，卡片占 16~216）。
+       * 这里把可用宽度收窄到「卡片右边 → 纸右边」，再在剩余空当里居中。 */
       var size = T.textSize, iconW = T.iconR * 2 + 14;
       ctx.font = font(size, '600');
       var tw = ctx.measureText ? meas(txt) : 300;
       var maxW = B.size - 120;
+      if (state.free) {
+        var Q = C.FREE.qcard || { dx: 16, w: 200 };
+        var laneL = B.x + Q.dx + Q.w + 14;
+        /* 右端要让开纸质返回键（宽 76，左沿在「纸右边 - 78」） */
+        var laneR = B.x + B.size - 90;
+        maxW = laneR - laneL - 32;      // 再让出药丸自己的左右内边距
+      }
       while (tw + iconW > maxW && size > 18) {
         size -= 2;
         ctx.font = font(size, '600');
         tw = ctx.measureText ? meas(txt) : tw;
       }
       var groupW = iconW + tw;
-      var gx = C.DESIGN.w / 2 - groupW / 2;
+      var gx;
+      if (state.free) {
+        var Q2 = C.FREE.qcard || { dx: 16, w: 200 };
+        var l0 = B.x + Q2.dx + Q2.w + 14, r0 = B.x + B.size - 90;
+        gx = l0 + (r0 - l0 - groupW) / 2;
+        if (gx < l0) gx = l0;
+      } else {
+        gx = C.DESIGN.w / 2 - groupW / 2;
+      }
       var gy = B.y + T.textY;
       /* 背部一层极淡底，避免虚影透上来压低文字对比度。
        * v0.38：夜间护眼的纸面是深色，白底会把浅墨字吞掉 → 改深底。 */
@@ -5775,8 +6205,19 @@
       /* v0.28：教学文字压在固定浅色提示条上，深色特效下也要用深色墨，避免白字白底 */
       text(txt, gx + iconW, gy, size, inkOnCard(false), 'left', '600');
 
-      /* 跳过：卡纸右下角一行小字（教学是一次性的，必须留出口） */
-      var sx = B.x + B.size - T.skipW / 2 - 12, sy = B.y + B.size - 34;
+      /* 跳过：一行小字（教学是一次性的，必须留出口）。
+       * v0.66：白纸模式的纸比旧版高（1132 vs 734），右下角正好是摊放带 ——
+       * 板就摊在那儿，小字会被压住。改为挂在指令条的下一行右端（同一条空当），
+       * 既跟着指令走，也永远不落在拼图区或摊放带上。 */
+      var sx, sy;
+      if (state.free) {
+        var Q3 = C.FREE.qcard || { dx: 16, w: 200 };
+        sy = gy + 46;
+        sx = B.x + B.size - 90 - T.skipW / 2;
+      } else {
+        sx = B.x + B.size - T.skipW / 2 - 12;
+        sy = B.y + B.size - 34;
+      }
       text(T.skipText, sx, sy, 22, inkOnCard(true), 'center', '500');
       ctx.save();
       ctx.strokeStyle = 'rgba(122,138,156,0.55)';
@@ -5789,6 +6230,224 @@
     }
 
     /* ---------------- 对局页 ---------------- */
+    /* ================= v0.66 白纸模式的绘制件 ================= */
+
+    /* 纸面淡点阵：48 世界单位一格。平移不变判定下它不提供任何答案，
+     * 只是帮玩家建立「我拼多大、拼在哪」的尺度感 —— 没有它，白纸会让人找不到比例。 */
+    function drawDotGrid() {
+      var B = LAY.BOARD, F = C.FREE;
+      var step = (F.dotGrid || 48) * WS;
+      var bottom = B.y + (B.h || B.size);
+      var r = 1.2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(44,58,75,' + (F.dotAlpha || 0.1) + ')';
+      /* 360 多个点如果每个都 fillRect，就是每帧 360 次绘制调用（稳态帧总调用数会翻倍）。
+       * 合成一条路径再 fill 一次：机器上看是 1 次绘制，人眼看完全一样。 */
+      ctx.beginPath();
+      for (var y = B.y + step; y < bottom - step * 0.5; y += step) {
+        for (var x = B.x + step; x < B.x + B.size - step * 0.5; x += step) {
+          ctx.rect(x - r, y - r, r * 2, r * 2);
+        }
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    /* v0.70：题目剪影只走这一条绘制路径 —— 小图和大图共用同一组已查板件。
+     * 旧版大图只认 state.qhint.id，点题目卡放大时 id=null，刚钉住的板就"消失"了。
+     * opt.highlight = 本次浮层新查的板（脉冲圈只给它）；opt.pulse = 是否画脉冲。 */
+    function paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, opt) {
+      opt = opt || {};
+      var pins = pinnedIds(), hi = opt.highlight || null;
+      var marked = pins.slice();
+      if (hi && marked.indexOf(hi) < 0) marked.push(hi);
+      var i, j, p, qx, qy;
+
+      /* 单色打底：已查过的先留空，下面用自己的颜色盖回去 */
+      ctx.save();
+      ctx.beginPath();
+      for (i = 0; i < ps.length; i++) {
+        if (marked.indexOf(lv.solution[i].id) >= 0) continue;
+        p = ps[i];
+        for (j = 0; j < p.length; j++) {
+          qx = ccx + (p[j][0] - mcx) * sc;
+          qy = ccy + (p[j][1] - mcy) * sc;
+          if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+        }
+        ctx.closePath();
+      }
+      ctx.fillStyle = opt.base || '#D9E3F0';
+      ctx.fill();
+      ctx.restore();
+
+      function drawMarked(id, pulse) {
+        var def = DS.pieces[id] || {}, k, minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+        for (k = 0; k < ps.length; k++) {
+          if (lv.solution[k].id !== id) continue;
+          p = ps[k];
+          ctx.save();
+          ctx.beginPath();
+          for (j = 0; j < p.length; j++) {
+            qx = ccx + (p[j][0] - mcx) * sc;
+            qy = ccy + (p[j][1] - mcy) * sc;
+            if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+            if (qx < minX) minX = qx;
+            if (qy < minY) minY = qy;
+            if (qx > maxX) maxX = qx;
+            if (qy > maxY) maxY = qy;
+          }
+          ctx.closePath();
+          ctx.fillStyle = def.color || '#FFCB5C';
+          ctx.fill();
+          ctx.lineWidth = opt.strokeW || 2.5;
+          ctx.strokeStyle = def.stroke || '#E08A00';
+          ctx.stroke();
+          ctx.restore();
+
+          if (pulse && maxX > minX && maxY > minY) {
+            var rad = Math.max(maxX - minX, maxY - minY) * 0.60;
+            var grow = 1 + Math.sin(state.time * 0.005) * 0.055;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc((minX + maxX) / 2, (minY + maxY) / 2, rad * grow, 0, Math.PI * 2);
+            ctx.setLineDash([10, 9]);
+            ctx.lineWidth = 3.5;
+            ctx.strokeStyle = def.stroke || '#E08A00';
+            ctx.globalAlpha = 0.8;
+            ctx.stroke();
+            ctx.restore();
+          }
+          break;
+        }
+      }
+      /* 已确认的按提示顺序铺上去；本次新查的再盖一层（带脉冲），不互相抹掉 */
+      for (i = 0; i < pins.length; i++) drawMarked(pins[i], false);
+      if (hi) drawMarked(hi, !!opt.pulse);
+    }
+
+    /* 挂式题目卡：纸内左上角，顶部一枚金属卡扣把它「扣」在纸上。
+     * 不用胶带是因为胶带读起来像「贴在桌面上」，卡扣才读得出「挂在纸上」这层关系。 */
+    function drawQCard(lv) {
+      var B = LAY.BOARD, Q = C.FREE.qcard || { dx: 16, dy: 30, w: 200, h: 230 };
+      var x = B.x + Q.dx, y = B.y + Q.dy, w = Q.w, h = Q.h;
+
+      ctx.save();
+      shadow(14, 5, 'rgba(86,108,140,0.22)');
+      rr(x, y, w, h, 20);
+      ctx.fillStyle = '#FCFDFF';
+      ctx.fill();
+      noShadow();
+      ctx.restore();
+
+      ctx.save();
+      rr(x, y, w, h, 20);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#E9EFF7';
+      ctx.stroke();
+      ctx.restore();
+
+      /* 剪影：整组共用一次变换（每块各自归一化会拼成爆炸星）。
+       * v0.70：小图里画的是本关查过的**全部**板件，不是只剩最后一块。 */
+      var ps = lv.solution.map(function (st) { return G.toWorld(LOCAL[st.id], st); });
+      if (ps.length) {
+        var b = G.bbox(ps);
+        var bw = b[2] - b[0], bh = b[3] - b[1];
+        var padX = 14, topPad = 26, botPad = 44;
+        var tw = w - padX * 2, th = h - topPad - botPad;
+        var sc = Math.min(tw / bw, th / bh);
+        var ccx = x + w / 2, ccy = y + topPad + th / 2;
+        var mcx = (b[0] + b[2]) / 2, mcy = (b[1] + b[3]) / 2;
+        paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, { base: '#D9E3F0', strokeW: 2.5 });
+      }
+
+      /* 关名（截断兜底）：右下角让位给放大镜角标 */
+      var nm = '第 ' + (state.levelIdx + 1) + ' 关' + (lv.name ? ' · ' + lv.name : '');
+      ctx.save();
+      ctx.font = font(16, '500');
+      var maxW = w - 88;
+      if (ctx.measureText && meas(nm) > maxW) {
+        while (nm.length > 1 && meas(nm + '…') > maxW) nm = nm.slice(0, -1);
+        nm += '…';
+      }
+      ctx.restore();
+      text(nm, x + w / 2, y + h - 22, 16, '#8A97A8', 'center', '500');
+
+      /* 放大镜角标：提示「点这里看大图」。
+       * v0.69：从卡片右上挪到底部关名行的右端 —— 原位置正压在剪影的右上块上
+       * （用户截图里第 21 关就是这样），底部 44px 本来就是留给关名的空白带。 */
+      var zx = x + w - 26, zy = y + h - 22;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(zx, zy, 13, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(242,246,252,0.96)'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#FFFFFF'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(zx - 1.5, zy - 1.5, 4.5, 0, Math.PI * 2);
+      ctx.lineWidth = 2; ctx.strokeStyle = '#8FA2B8'; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(zx + 2, zy + 2); ctx.lineTo(zx + 6, zy + 6);
+      ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.restore();
+
+      drawClip(x + w / 2, y);
+    }
+
+    /* 卡扣：56×32 的金属夹扣 + 两颗铆钉，一半露在卡片外（top -17），
+     * 所以读起来是「卡片被扣住」，不是「卡片上贴了个东西」。 */
+    function drawClip(cx, top) {
+      var w = 56, h = 32, x = cx - w / 2, y = top - 17;
+      /* 金属渐变每帧新建会拖慢稳态帧（验收里有「稳定帧不新建渐变」的门槛），
+       * 卡扣位置一关之内是定的，按取整坐标缓存一份就够 */
+      var ck = Math.round(x) + '_' + Math.round(y);
+      if (!drawClip._g || drawClip._k !== ck) {
+        var ng = ctx.createLinearGradient(0, y, 0, y + h);
+        ng.addColorStop(0, '#A7B2C0');
+        ng.addColorStop(0.52, '#6B7785');
+        ng.addColorStop(1, '#4F5B69');
+        drawClip._g = ng; drawClip._k = ck;
+      }
+      var g = drawClip._g;
+      ctx.save();
+      shadow(8, 4, 'rgba(44,58,75,0.32)');
+      rr(x, y, w, h, 12);
+      ctx.fillStyle = g;
+      ctx.fill();
+      noShadow();
+      ctx.restore();
+
+      ctx.save();
+      rr(x + 3, y + 2.5, w - 6, h * 0.40, 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.fillStyle = '#E9EFF7';
+      ctx.beginPath(); ctx.arc(x + 13, y + h / 2, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + w - 13, y + h / 2, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    /* 差异图：红 = 你多拼出去的，蓝 = 题目有而你没盖住的。
+     * 一张图胜过全部文案 —— 文字永远说不清「哪里不对」。 */
+    function drawFreeDiff() {
+      if (!state.free || state.diffT <= 0 || !state.diffRects || !state.diffRects.length) return;
+      var a = Math.min(1, state.diffT / 320);
+      ctx.save();
+      ctx.globalAlpha = a;
+      var i, r;
+      ctx.fillStyle = 'rgba(226,75,74,0.52)';
+      for (i = 0; i < state.diffRects.length; i++) {
+        r = state.diffRects[i];
+        if (r.k !== 1) continue;
+        ctx.fillRect(r.x, r.y, Math.max(r.w, 0.9), Math.max(r.h, 0.9));
+      }
+      ctx.fillStyle = 'rgba(52,132,214,0.40)';
+      for (i = 0; i < state.diffRects.length; i++) {
+        r = state.diffRects[i];
+        if (r.k !== 2) continue;
+        ctx.fillRect(r.x, r.y, Math.max(r.w, 0.9), Math.max(r.h, 0.9));
+      }
+      ctx.restore();
+    }
+
     function renderPlay() {
       var lv = LEVELS[state.levelIdx];
       drawBg(false);
@@ -5805,17 +6464,8 @@
       var by = hudAnchorY();
       /* 计时胶囊几何先算出来：关名截断要用它算可用宽度（写成 var 会因提升拿到 undefined） */
       var capW = 240, capH = 56, capCx = C.DESIGN.w / 2, capL = capCx - capW / 2;
-      /* v0.37：返回键下移方便单手操作 —— 中心 y 由 by(安全区+40) 挪到 1130，
-       * 落在卡纸底(1018)下方托盘带的左侧空白区；x 保持 70（左沿 32 与胶囊左沿对齐）。
-       * 顺带换成可爱风糖果按钮：tone 必须内联，下面 renderPlay 尾部的 TOOL_TONE
-       * 因 var 提升在此处拿到的是 undefined，不能引用。 */
-      var bb = { id: 'back_levels', x: 70, y: 1130, w: 76, h: 76, variant: 'tool', icon: 'back',
-        tone: { bg1: '#FFF3E6', bg2: '#FFE2C7', edge: '#FFC79E', ink: '#E07B3A' },
-        iconScale: 0.92 };
-      /* v0.38：夜间护眼下返回键也换深色糖，避免一颗奶白按钮在深色页里发亮 */
-      if (state.darkUi) bb.tone = { bg1: '#3A3229', bg2: '#2F2921', edge: '#241F19', ink: '#F0A76A' };
-      addHit(bb.x, bb.y, bb.w, bb.h, 'back_levels');
-      drawButton(bb);
+      /* v0.71：对局页不再单独挂返回键 —— 用户要求「去掉刷新，把返回放到刷新位」，
+       * 返回键现在由工具栏最后一格绘制（见下方 tools 数组）。 */
       /* v0.17：关号从顶栏让位到卡纸内左上角（见下方「关卡标题」）。
        * 原因：真机右上角是微信原生胶囊按钮，巧币/体力必须占住返回按钮右侧那一段，
        * 顶栏一行塞不下「返回 + 关号 + 居中的倒计时 + 双胶囊」四组东西。 */
@@ -5909,6 +6559,10 @@
         ctx.restore();
       }
 
+      /* v0.66：白纸模式 —— 纸面先铺一层淡点阵（只给尺度感，不含答案），
+       * 返回键因为纸是后画的，必须在这里补画。 */
+      if (state.free) drawDotGrid();
+
       /* 关卡标题（v0.17）：从顶栏挪进卡纸左上角，单行「第 N 关 · 关名」。
        * 只放一行是有依据的：所有关卡轮廓的最高点在屏幕上不低于 352
        * （七巧板第 2 关最靠上，而卡纸从 302 起），两行就会压上去。
@@ -5924,12 +6578,15 @@
       }
       ctx.restore();
       /* v0.28：关号画在浅色卡纸上，固定深色墨（深色特效下 COL.textSub 会变浅） */
-      text(headTxt, B.x + 26, B.y + 32, 22, inkOnCard(true), 'left', '600');
+      if (!state.free) text(headTxt, B.x + 26, B.y + 32, 22, inkOnCard(true), 'left', '600');
 
       /* 目标轮廓（v0.3.1 A2 样式，v0.10 起固定不变）
        * 档1 虚线轮廓(3px,[8,6])+淡填充 / 档2 细实线轮廓(1.5px)+淡填充 / 档3 纯剪影无描边。
        * v0.10：这三档是「关卡自带的显示难度」，不再由提示按钮改动
        * （旧版按提示会把轮廓越按越淡，等于提示越用越难，语义是反的）。 */
+      /* v0.66：白纸模式整段不画轮廓 —— 画面上任何形状的参照都是答案。
+       * 题目只存在于左上角那张挂着的剪影小卡里。 */
+      if (!state.free) {
       var hasTiersLv = !!(lv.splitLines && lv.splitLines.length);
       var drawTier = hasTiersLv ? (state.hintTier || 2) : 1;
       var outline = lv.outline.map(function (v) { return [w2d(v[0]), h2d(v[1])]; });
@@ -5962,8 +6619,9 @@
       }
       ctx.restore();
 
+      }
       /* v0.21 教学关：标准解彩色虚影（画在轮廓之上、板件之下） */
-      if (state.tut) drawTutGhost(lv);
+      if (!state.free && state.tut) drawTutGhost(lv);
 
       /* 已上板的板件（先画，被拖的那块最后画）。
        * v0.50：按叠放层次升序 —— 先放上去的在下面，后放的在上面（像叠图层）。 */
@@ -6001,10 +6659,13 @@
         }
       }
 
+      /* v0.66：自动判定失败后叠加差异图（红=多拼，蓝=没盖住） */
+      drawFreeDiff();
+
       /* 提示引导必须画在「已上板件」之上（v0.11 修复）：
        * 旧版画在板件之前，玩家一旦先摆了几块，落点高亮就被板压住——
        * 截图里只剩一句「提示 2/3」，棋盘上什么都看不见。 */
-      if (state.hint) drawHintGuide(lv);
+      if (!state.free && state.hint) drawHintGuide(lv);
 
       /* 托盘 v0.9：不再画整块槽位底框（那是「工具区太大」的主因）。
        * 板件按散放落点直接摆，互相压一点；绘制顺序 = pieceOrder，
@@ -6013,7 +6674,7 @@
         if (!state.pieces[t].onBoard) drawTrayPiece(state.pieces[t]);
       }
       /* v0.10 档2：把「托盘里的哪一块」标出来（画在托盘之上，压住叠放关系） */
-      if (state.hint) drawHintTray();
+      if (!state.free && state.hint) drawHintTray();
       /* v0.21 教学：把「这一步要用的是哪一块」圈出来（窗口里说"亮起来的这块"必须真有亮） */
       if (state.tut) drawTutFocus();
 
@@ -6036,6 +6697,9 @@
       /* 覆盖率进度条
        * v0.35：从「卡纸外独立一行」搬进卡纸页脚。页脚顶画一条极淡分隔线，
        * 让下半截读起来像卡片的"信息栏"，而不是一片没画完的白。 */
+      /* v0.66：白纸模式没有进度条 —— 板本来就都在纸上，「放了几块」既无意义，
+       * 又等于在提示「够了」。 */
+      if (!state.free) {
       var P = LAY.PROGRESS;
       ctx.save();
       ctx.strokeStyle = 'rgba(44,58,75,0.065)';
@@ -6067,6 +6731,7 @@
       /* v0.54：右侧数字从「百分比」改成「已就位块数 / 总块数」。
        * 百分比会让人以为还差 1% 没拼好；块数是离散的，7/7 就是拼完。 */
       text((state.fitN || 0) + '/' + DS.pieceOrder.length, C.DESIGN.w - 60, P.y + P.h / 2, 26, COL.text, 'right', '600');
+      }
 
       /* 提示文字（v0.9）：原来画在进度条下方，托盘上移后那里没位置了，
        * 改成棋盘下沿的轻量 toast（深底白字），压住作品也不碍事，1.5s 自己消失。 */
@@ -6087,6 +6752,15 @@
       /* v0.21 教学：指令行 + 跳过（画在板件/托盘之上，不吞拖动 —— 只有「跳过」挂热区） */
       if (state.tut) drawTutTip(lv);
 
+      /* v0.66：挂式题目卡画在最上层 —— 它物理上「挂在纸上」，
+       * 被板件压住反而不合直觉（原型就是这么定的）。
+       * 整张卡可点：不消耗道具，只放大看（消耗道具的是工具栏那颗灯泡）。 */
+      if (state.free) {
+        drawQCard(lv);
+        var QH = C.FREE.qcard || { dx: 16, dy: 30, w: 200, h: 230 };
+        addHit(LAY.BOARD.x + QH.dx + QH.w / 2, LAY.BOARD.y + QH.dy + QH.h / 2, QH.w, QH.h, 'qcard');
+      }
+
       /* 工具栏 */
       /* 工具栏（v0.35：五枚糖果按钮的配色表）
        * 底色两档渐变 + 一支深色"厚度边"，图标取同色系深一档；
@@ -6096,7 +6770,8 @@
         rot_cw:  { bg1: '#E9FBF3', bg2: '#D0F2E4', edge: '#B0E2CF', ink: '#33AC84' },
         flip:    { bg1: '#F5EFFF', bg2: '#E7DAFE', edge: '#D2BEF7', ink: '#8A68E0' },
         hint:    { bg1: '#FFF9E4', bg2: '#FFEDBC', edge: '#FFDA8C', ink: '#F2A73B' },
-        restart: { bg1: '#FFF1EE', bg2: '#FFE0DA', edge: '#FFC7BD', ink: '#EF6F5D' }
+        /* v0.71：刷新按钮下线，原位置改为返回（沿用 v0.37 的奶白糖果底） */
+        back_levels: { bg1: '#FFF3E6', bg2: '#FFE2C7', edge: '#FFC79E', ink: '#E07B3A' }
       };
       /* v0.38 夜间护眼：同色系的深色糖，图标 accent 提亮保持可辨（奶白底在深色页里最刺眼） */
       var TOOL_TONE_DARK = {
@@ -6104,7 +6779,7 @@
         rot_cw:  { bg1: '#26382F', bg2: '#1F2E27', edge: '#172420', ink: '#5FD3A6' },
         flip:    { bg1: '#302B40', bg2: '#272238', edge: '#1E1A2C', ink: '#A98BF0' },
         hint:    { bg1: '#3A3222', bg2: '#2F291C', edge: '#241F14', ink: '#FFC96B' },
-        restart: { bg1: '#3B2B28', bg2: '#302320', edge: '#251A18', ink: '#FF8A78' }
+        back_levels: { bg1: '#3A3229', bg2: '#2F2921', edge: '#241F19', ink: '#F0A76A' }
       };
       var sel = pieceOf(state.selId);
       var tools = [
@@ -6119,7 +6794,9 @@
          * v0.22：角标改成**查找道具余量**（用户要求）：有几个就直接显示几个，
          * 没有就不画。配合「点一下直接用」，玩家一眼知道还能免费用几次。 */
         { id: 'hint', icon: 'hint', badge: (state.save.hintItems || 0) },
-        { id: 'restart', icon: 'restart', disabled: false }
+        /* v0.71：原来这里是刷新（restart），用户要求删掉刷新、把返回放过来。
+         * 返回仍走 go('levels')，离开对局时 saveResume() 会把这一局暂存。 */
+        { id: 'back_levels', icon: 'back', disabled: false }
       ];
       for (var i2 = 0; i2 < tools.length; i2++) {
         var tb = {
@@ -7571,6 +8248,86 @@
      * 有道具时点工具栏是**直接使用**（core 的 'hint' 路由），不进这里；
      * 所以这一页的常态是两行按钮：花巧币买一次 / 看视频免费一次。
      * 道具按钮保留但只作为兜底（若被别处以编程方式打开且身上有道具）。 */
+    /* ================= v0.66 题目放大浮层 =================
+     * qhint.id 有值 = 花了查找道具，高亮「这块板盖图案的哪一块」；
+     * 为 null = 只是点题目卡放大看一眼（不消耗道具）。
+     * v0.70：两种情形都画 qpins 里已确认的位置，大图不再丢掉提示。
+     * 为什么提示要作用在题目上：白纸模式下画布上没有任何参照物，
+     * 「指个画布位置」对玩家毫无意义，只有「这块属于图案的哪一片」才有信息量。 */
+    function renderQHint() {
+      var lv = LEVELS[state.levelIdx];
+      var q = state.qhint || {};
+      var fres = state.fres;
+      var CW = 600, CH = 880;
+      var cx = (C.DESIGN.w - CW) / 2, cy = 316;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(44,32,22,0.66)';
+      ctx.fillRect(0, 0, C.DESIGN.w, C.DESIGN.h);
+      ctx.restore();
+
+      ctx.save();
+      shadow(30, 12, 'rgba(0,0,0,0.34)');
+      rr(cx, cy, CW, CH, 40);
+      ctx.fillStyle = COL.card || '#FFFFFF';
+      ctx.fill();
+      noShadow();
+      ctx.restore();
+
+      var head = '第 ' + (state.levelIdx + 1) + ' 关' + (lv.name ? ' · ' + lv.name : '');
+      text(head, C.DESIGN.w / 2, cy + 56, 30, inkOnCard(true), 'center', '600');
+      /* 副题不只是「这块盖哪里」—— 如果上一次判定已经知道整幅方向错了，
+       * 只指着某一块看会把人带偏（玩家会以为只有那一块不对）。
+       * 这里按上一次的判定结论改口，把「整幅的问题」先说出来。 */
+      var pinN = pinnedIds().length;
+      var sub = q.id ? '这块板要盖住图案的这里'
+        : (pinN ? '题目原大一览 · 已标出查过的 ' + pinN + ' 块' : '题目原大一览');
+      if (q.id && fres) {
+        if (fres.code === 'ROTATED') sub = '整幅方向转了 ' + fres.rot + '° · 校正后这块在这';
+        else if (fres.code === 'MIRRORED') sub = '整幅是反的 · 这块翻回来应该在这';
+        else if (fres.code === 'MIRRORED_ROT') sub = '整幅转了又翻面了 · 这块在这';
+        else if (fres.code === 'SPREAD' && fres.isolated && fres.isolated.length) {
+          sub = '有 ' + fres.isolated.length + ' 块还没拼进来 · 这块在图案的这里';
+        } else if (fres.code === 'OVERLAP') sub = '有两块压在一起了 · 这块在这';
+      }
+      text(sub, C.DESIGN.w / 2, cy + 98, 19, COL.textSub, 'center');
+
+      var ps = lv.solution.map(function (st) { return G.toWorld(LOCAL[st.id], st); });
+      if (ps.length) {
+        var b = G.bbox(ps), bw = b[2] - b[0], bh = b[3] - b[1];
+        var boxW = 470, boxH = 420;
+        var ccx = C.DESIGN.w / 2, ccy = cy + 330;
+        var sc = Math.min(boxW / bw, boxH / bh);
+        var mcx = (b[0] + b[2]) / 2, mcy = (b[1] + b[3]) / 2;
+        /* v0.70：大图和小图走同一条绘制路径。q.id=null（点题目卡放大）时
+         * 已查过的板照样画出来；q.id 有值时先铺已查过的，再把新查的那块
+         * 带脉冲盖在最上层。 */
+        paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, {
+          base: '#E6EDF7', strokeW: 3.5, highlight: q.id, pulse: true
+        });
+      }
+
+      var BW = 300, BH = 76;
+      var bx = (C.DESIGN.w - BW) / 2, byy = cy + CH - 152;
+      ctx.save();
+      shadow(8, 5, 'rgba(224,138,0,0.28)');
+      rr(bx, byy, BW, BH, BH / 2);
+      var bg = ctx.createLinearGradient(0, byy, 0, byy + BH);
+      bg.addColorStop(0, '#FFCB5C');
+      bg.addColorStop(1, '#FFB93D');
+      ctx.fillStyle = bg;
+      ctx.fill();
+      noShadow();
+      ctx.restore();
+      text('知道了', C.DESIGN.w / 2, byy + BH / 2, 28, '#7A4A00', 'center', '700');
+      addHit(C.DESIGN.w / 2, byy + BH / 2, BW, BH, 'qhint_ok');
+
+      text(q.id ? '查找道具 -1 · 关掉后题目小图上继续标着这一块'
+        : (pinN ? '彩色块是查过的位置 · 点灯泡看下一块'
+          : '点工具栏的灯泡，可以看「某一块盖在图案的哪里」'),
+        C.DESIGN.w / 2, cy + CH - 42, 18, COL.textSub, 'center');
+    }
+
     function renderHint() {
       var H = C.HINT, s = state.save;
       var busy = !!state.adSim || !!state.adWait;
@@ -8006,13 +8763,13 @@
       ctx.restore();
     }
 
-    /* 背景特效小样：底色 + 该特效的招牌粒子（泡泡 / 花瓣各画各的，其余用主题色点） */
+    /* 背景特效小样：底色 + 该特效的招牌粒子（泡泡 / 花瓣各画各的，其余用主题色点）
+     * v0.68：aurora / stars / rain / nebula 四套已删除，这里不再有对应的底色与点色。 */
     function drawBgSwatch(key, x, y, r) {
       var fx = C.BG_FX[key] || {}, mode = fx.mode || 'glow', i;
-      var bgCol = fx.dark ? '#1B2547'
-        : (state.darkUi ? 'rgba(255,255,255,0.12)'      // 深色皮肤：小样也别留一块亮底
-          : (mode === 'aurora' ? '#E8E2F7' : mode === 'snow' ? '#DCEBF5'
-            : mode === 'bubbles' ? '#E4F2FB' : '#FFF6E2'));
+      var bgCol = state.darkUi ? 'rgba(255,255,255,0.12)'      // 深色皮肤：小样也别留一块亮底
+          : (mode === 'snow' ? '#DCEBF5'
+            : mode === 'bubbles' ? '#E4F2FB' : '#FFF6E2');
       ctx.fillStyle = bgCol;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
       if (mode === 'bubbles') {
@@ -8034,12 +8791,10 @@
           ctx.restore();
         }
       } else {
+        /* v0.67：萤火的小样点跟着主图一起换成浅底可读的深色系 */
         var dots = mode === 'snow' ? '#FFFFFF'
-          : mode === 'rain' ? '#8FC4E8'
-          : mode === 'stars' ? '#FFF4C8'
-          : mode === 'firefly' ? '#F7E27A'
-          : mode === 'nebula' ? '#C9A8F5'
-          : (fx.dark ? '#FFE6A8' : '#F5B93D');
+          : mode === 'firefly' ? '#7FA83A'
+          : '#F5B93D';
         for (i = 0; i < 6; i++) {
           var dx = x - 10 + (i % 3) * 10, dy = y - 8 + Math.floor(i / 3) * 13;
           ctx.beginPath(); ctx.arc(dx, dy, i % 2 ? 2.2 : 1.5, 0, Math.PI * 2);
@@ -8221,7 +8976,9 @@
         : tab0 === 2 ? Object.keys(C.PIECE_STYLES).length
         : Object.keys(C.SFX_STYLES).length;
       var rows0 = Math.ceil(cnt0 / 3);
-      var CH = rows0 <= 2 ? 720 : (rows0 === 3 ? 860 : 1000);
+      /* v0.67：配色只剩 3 套（夜间护眼下线）→ 只有一行。原来 rows≤2 一律 720，
+       * 一行时下方会空出小半张卡，补一个 1 行的档位。 */
+      var CH = rows0 <= 1 ? 540 : (rows0 === 2 ? 720 : (rows0 === 3 ? 860 : 1000));
       var cy = sheetBg(660, CH);
       sheetTitle('皮肤', cy, CH);
       var top = cy - CH / 2;
@@ -8287,7 +9044,7 @@
           rr(x - 54, y - 44, 108, 78, 12);
           /* v0.40：泡泡改用淡蓝底 —— 白色气泡描边画在纯白卡片上等于没画 */
           ctx.fillStyle = C.BG_FX[k].dark ? '#141C36'
-            : (mode === 'aurora' ? '#E8E2F7' : mode === 'snow' ? '#DCEBF5'
+            : (mode === 'snow' ? '#DCEBF5'
               : mode === 'bubbles' ? '#E4F2FB' : COL.card);
           ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = COL.line; ctx.stroke();
           ctx.save(); rr(x - 54, y - 44, 108, 78, 12); ctx.clip();
@@ -8369,7 +9126,7 @@
         var mode = (C.BG_FX[it.key] || {}).mode || 'glow';
         rr(px - 90, py - 60, 180, 120, 16);
         ctx.fillStyle = C.BG_FX[it.key] && C.BG_FX[it.key].dark ? '#141C36'
-          : (mode === 'aurora' ? '#E8E2F7' : mode === 'snow' ? '#DCEBF5' : COL.card);
+          : (mode === 'snow' ? '#DCEBF5' : COL.card);
         ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = COL.line; ctx.stroke();
         ctx.save(); rr(px - 90, py - 60, 180, 120, 16); ctx.clip();
         drawFxPreview(mode, px, py);
@@ -8466,25 +9223,13 @@
       drawIcon('check', cx, cy, COL.btnText, 0.7);
     }
 
-    /* 背景特效的静态预览缩略图（用几笔静态图形示意，不跑粒子动画） */
+    /* 背景特效的静态预览缩略图（用几笔静态图形示意，不跑粒子动画）
+     * v0.68：aurora / stars / rain / nebula 四套已删除，对应分支一并去掉。 */
     function drawFxPreview(mode, x, y) {
       if (mode === 'glow') {
         var g = ctx.createRadialGradient(x, y, 4, x, y, 62);
         g.addColorStop(0, 'rgba(255,224,160,0.95)'); g.addColorStop(1, 'rgba(255,224,160,0)');
         ctx.fillStyle = g; ctx.fillRect(x - 60, y - 55, 120, 110);
-      } else if (mode === 'aurora') {
-        var cols2 = ['#FFB38A', '#8EC9F5', '#9BE3C4'];
-        for (var a = 0; a < 3; a++) {
-          var g2 = ctx.createRadialGradient(x - 30 + a * 30, y, 4, x - 30 + a * 30, y, 34);
-          g2.addColorStop(0, hexA(cols2[a], 0.65)); g2.addColorStop(1, hexA(cols2[a], 0));
-          ctx.fillStyle = g2; ctx.fillRect(x - 60, y - 55, 120, 110);
-        }
-      } else if (mode === 'stars') {
-        for (var s = 0; s < 12; s++) {
-          var sx = x - 48 + fxRnd(s * 3 + 1) * 96, sy = y - 42 + fxRnd(s * 3 + 2) * 84;
-          ctx.fillStyle = s % 3 ? '#FFFFFF' : '#FFF4C8';
-          ctx.beginPath(); ctx.arc(sx, sy, s % 4 === 0 ? 2.6 : 1.4, 0, Math.PI * 2); ctx.fill();
-        }
       } else if (mode === 'bubbles') {
         /* v0.40：原来清一色白色描边，在浅色卡片 / 淡蓝预览块上几乎看不见 ——
          * 改成三色描边 + 淡填充 + 左上高光点，缩略图里能一眼认出是气泡。 */
@@ -8519,27 +9264,14 @@
           ctx.beginPath(); ctx.arc(sxx, syy, 1.6 + fxRnd(si * 5 + 4) * 2.6, 0, Math.PI * 2); ctx.fill();
         }
         ctx.globalAlpha = 1;
-      } else if (mode === 'rain') {
-        ctx.strokeStyle = 'rgba(150,190,235,0.75)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-        for (var ri = 0; ri < 12; ri++) {
-          var rxx = x - 48 + fxRnd(ri * 4 + 1) * 96, ryy = y - 42 + fxRnd(ri * 4 + 2) * 84;
-          ctx.beginPath(); ctx.moveTo(rxx, ryy); ctx.lineTo(rxx - 5, ryy + 16 + fxRnd(ri * 4 + 3) * 10); ctx.stroke();
-        }
       } else if (mode === 'firefly') {
+        /* v0.68：预览小样原来还写着深底时代的荧光黄绿（#C8FF7A / #FFE98A）
+         * 并给每颗加 shadowBlur —— 浅底上既看不见又糊成白斑。跟着主图改成
+         * 深草绿 + 琥珀实心点（不再用 shadow）。 */
         for (var fi = 0; fi < 11; fi++) {
           var fxx = x - 46 + fxRnd(fi * 6 + 1) * 92, fyy = y - 40 + fxRnd(fi * 6 + 2) * 80;
-          ctx.fillStyle = fi % 2 ? '#C8FF7A' : '#FFE98A';
-          ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = qShadow(9);
+          ctx.fillStyle = fi % 2 ? '#7FA83A' : '#C9812A';
           ctx.beginPath(); ctx.arc(fxx, fyy, 2 + fxRnd(fi * 6 + 3) * 2, 0, Math.PI * 2); ctx.fill();
-        }
-        ctx.shadowBlur = qShadow(0);
-      } else if (mode === 'nebula') {
-        var nc = ['#7B5CE8', '#3E7FE0', '#C451D6', '#4BC6E8'];
-        for (var ni = 0; ni < 4; ni++) {
-          var nx = x - 28 + ni * 19, ny = y + Math.sin(ni * 2) * 16;
-          var ng = ctx.createRadialGradient(nx, ny, 2, nx, ny, 32);
-          ng.addColorStop(0, hexA(nc[ni], 0.7)); ng.addColorStop(1, hexA(nc[ni], 0));
-          ctx.fillStyle = ng; ctx.fillRect(nx - 32, ny - 32, 64, 64);
         }
       }
     }
@@ -8625,6 +9357,7 @@
       else if (state.overlay === 'settings') renderSettings();
       else if (state.overlay === 'fail') renderFail();
       else if (state.overlay === 'hint') renderHint();
+      else if (state.overlay === 'qhint') renderQHint();
       else if (state.overlay === 'energy') renderEnergy();
       else if (state.overlay === 'online') renderOnline();
       else if (state.overlay === 'invite') renderInvite();
@@ -8713,8 +9446,12 @@
     var lastT = 0;
     var fpsAvg = 0;
     var lastPaint = 0, lastScene = '';   // v0.62：静态浮层跳帧用
+    /* v0.66：改用 globalThis —— 旧写法里的 root 在 factory 作用域内并不存在，
+     * 只因为浏览器/微信一定有 requestAnimationFrame 短路掉它才没暴露；
+     * 在任何没有 rAF 的宿主（Node 自检脚本）里会直接 ReferenceError。 */
+    var rafHost = (typeof globalThis !== 'undefined' && globalThis) || null;
     var rafFn = (typeof requestAnimationFrame !== 'undefined' && requestAnimationFrame) ||
-      (root.requestAnimationFrame && root.requestAnimationFrame.bind(root)) ||
+      (rafHost && rafHost.requestAnimationFrame && rafHost.requestAnimationFrame.bind(rafHost)) ||
       function (cb) { return setTimeout(function () { cb(nowMs()); }, 16); };
 
     function frame(ts) {
@@ -8868,8 +9605,14 @@
         /* v0.55：拖动链路（软吸附 / 落位反馈）验收要直接驱动指针事件 */
         onDown: onDown, onMove: onMove, onUp: onUp,
         w2d: w2d, h2d: h2d, runJudge: runJudge,
+        /* v0.66：白纸模式的自动判定走 Date.now 冷却 + 600ms 静置，
+         * 无头验收没法真等，直接把这步暴露出来让脚本同步驱动（force=true 跳过冷却）。 */
+        autoJudge: function () { autoJudge(true); },
         /* v0.52：提示选块 / 槽位占用判断（同形状板互换的验收要直接驱动这两个） */
         pickHint: pickHintPiece, slotCovered: slotCovered, useHint: useHint,
+        /* v0.66：白纸模式的选块逻辑（按上次判定的 worstPiece / 摊着的板），
+         * 老的 pickHint 是「按空槽位挑」，自由拼里没有槽位 */
+        pickFreeHint: pickFreeHintPiece,
         handleAt: handleDesign,   // v0.3.2 B1：测试用，返回手柄圆心的设计坐标
         /* v0.5：经济/体力/倒计时/皮肤的工具函数，供 verify_v05 直接驱动 */
         fireBtn: fireBtn, syncEnergy: syncEnergy, onlineClaim: onlineClaim,

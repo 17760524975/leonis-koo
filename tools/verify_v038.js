@@ -94,45 +94,49 @@ function luma(c) {
 }
 
 /* ================= 1. 配色表 ================= */
-section('1. 配色表：落日 / 海岸下线，新增夜间护眼');
+section('1. 配色表：v0.67 只剩三套浅色皮肤');
 const skins = Object.keys(CFG.SKINS);
-check('配色共 4 套', skins.length === 4, skins.join(','));
-check('sunset / ocean 已下线', !CFG.SKINS.sunset && !CFG.SKINS.ocean);
-check('dusk 是深色皮肤（dark: true）', !!CFG.SKINS.dusk && CFG.SKINS.dusk.dark === true,
-  CFG.SKINS.dusk ? CFG.SKINS.dusk.name : 'missing');
-check('夜间护眼深底 + 浅字', luma(CFG.SKINS.dusk.bg) < 70 && luma(CFG.SKINS.dusk.text) > 190,
-  `bg=${CFG.SKINS.dusk.bg}(${luma(CFG.SKINS.dusk.bg)}) text=${CFG.SKINS.dusk.text}(${luma(CFG.SKINS.dusk.text)})`);
-/* 深色皮肤必须把「只在深色板里出现」的字段也补齐，否则会残留浅色 */
-const need = ['board', 'cardEdge', 'disabledBg', 'disabledIcon', 'targetFill', 'targetEdge',
-  'targetSilhouette', 'splitLine', 'track', 'starOff', 'slotBg', 'mask', 'snapRing', 'shadow', 'shadowPiece'];
-const missing = need.filter(k => CFG.SKINS.dusk[k] === undefined);
-check('深色皮肤补齐全部深色字段', missing.length === 0, missing.join(',') || 'all present');
+check('配色共 3 套（暖木 / 薄荷 / 夜空）', skins.length === 3, skins.join(','));
+check('sunset / ocean / dusk 全部下线',
+  !CFG.SKINS.sunset && !CFG.SKINS.ocean && !CFG.SKINS.dusk, skins.join(','));
+check('没有皮肤再带 dark:true（深色皮肤已整体下线）',
+  skins.every(k => !CFG.SKINS[k].dark), skins.filter(k => CFG.SKINS[k].dark).join(',') || 'none');
+/* 用户原话：「皮肤中把夜间护眼配色去掉」—— 三套都必须是浅底深字，
+ * 不允许再有一套反过来把整个界面拽进深色。 */
+check('三套皮肤全是浅底（bg 亮度 > 150）',
+  skins.every(k => luma(CFG.SKINS[k].bg) > 150),
+  skins.map(k => k + '=' + luma(CFG.SKINS[k].bg)).join(' '));
+check('深色调色板仍在（供将来深色模式复用，当前无入口）',
+  !!CFG.DARK_PAL && luma(CFG.DARK_PAL.bg) < 70, CFG.DARK_PAL && CFG.DARK_PAL.bg);
 
 /* ================= 2. 换肤生效 / 撤回不残留 ================= */
-section('2. 换肤：深色生效、切回浅色不残留');
+section('2. 换肤：三套浅色切换、切回不残留');
 D.applyBgFx('geometric');
-D.applySkin('dusk'); step(16);
+D.applySkin('night'); step(16);
 const COL = D.COLORS;
-check('切到夜间护眼：bg 用皮肤自己的深色（不是深色特效板）', COL.bg === CFG.SKINS.dusk.bg, COL.bg);
-check('卡纸 / 盘面 / 目标轮廓全部变深色',
-  COL.card === CFG.SKINS.dusk.card && COL.board === CFG.SKINS.dusk.board &&
-  COL.targetEdge === CFG.SKINS.dusk.targetEdge,
-  `${COL.card} / ${COL.board} / ${COL.targetEdge}`);
-check('深色皮肤标记已置位', S.darkSkin === true && S.darkFx === false, `darkSkin=${S.darkSkin} darkFx=${S.darkFx}`);
+check('切到夜空：bg / card / text 用皮肤自己的值',
+  COL.bg === CFG.SKINS.night.bg && COL.card === CFG.SKINS.night.card && COL.text === CFG.SKINS.night.text,
+  `${COL.bg} / ${COL.card} / ${COL.text}`);
+check('没有任何深色标记（darkSkin / darkFx 都是 false）',
+  !S.darkSkin && !S.darkFx && !S.darkUi, `darkSkin=${S.darkSkin} darkFx=${S.darkFx} darkUi=${S.darkUi}`);
 
 D.applySkin('warm'); step(16);
-/* board / targetEdge 只出现在深色板里，浅色皮肤并不覆盖它们 ——
- * 旧实现直接改 COL 不复位，切回浅色会残留深色。这里按亮度断言「已经变回浅色」。 */
-check('切回暖木：深色字段整体复位（board / targetEdge 回到浅色）',
-  (luma(COL.board) || 0) > 200 && (luma(COL.targetEdge) || 0) > 120 && (luma(COL.card) || 0) > 200,
-  `board=${COL.board}(${luma(COL.board)}) targetEdge=${COL.targetEdge}(${luma(COL.targetEdge)})`);
+check('切回暖木：bg / card / text 全部回来（没残留上一套颜色）',
+  COL.bg === CFG.SKINS.warm.bg && COL.card === CFG.SKINS.warm.card && COL.text === CFG.SKINS.warm.text,
+  `${COL.bg} / ${COL.card} / ${COL.text}`);
 check('浅色皮肤 darkSkin 标记复位', !S.darkSkin, String(S.darkSkin));
 
 /* ================= 3. 老存档兼容 ================= */
-section('3. 老存档：skin=sunset 静默回落');
+section('3. 老存档：已下线的皮肤一律静默回落暖木');
 S.save.skin = 'sunset';
 D.applyBgFx('geometric');            // 这一步会重刷调色板
 check('未知皮肤回落 warm', S.save.skin === 'warm' && COL.bg === CFG.SKINS.warm.bg, S.save.skin);
+/* v0.67：夜间护眼下线，老存档里存着 'dusk' 的玩家不能因为查不到皮肤就把界面卡在
+ * 上一套配色上，也不能一个高亮都没有 —— 必须和 sunset 一样静默回落。 */
+S.save.skin = 'dusk';
+D.applyBgFx('geometric');
+check('已下线的 dusk 同样回落 warm', S.save.skin === 'warm' && COL.bg === CFG.SKINS.warm.bg, S.save.skin);
+check('回落之后 darkUi 不会残留', !S.darkUi && !S.darkSkin, `darkUi=${S.darkUi} darkSkin=${S.darkSkin}`);
 
 /* ================= 4. 皮肤面板页签文字居中 ================= */
 section('4. 皮肤面板：页签文字垂直居中');
@@ -185,18 +189,25 @@ check('卡片热区宽高 = 408×100',
   `${hitOf('set_t4').w}×${hitOf('set_t4').h}`);
 
 /* ================= 6. 深色皮肤下的卡纸文字 ================= */
-section('6. 夜间护眼：卡纸文字改浅墨');
-D.applySkin('dusk');
-S.overlay = null;
-D.setupLevel(0);            // 用正常开局，才能拿到教学提示条（state.tut）
-S.page = 'play'; S.fade = 1;
-rec.texts.length = 0;
-step(16);
-const tipTexts = rec.texts.filter(t => t.s.indexOf('拖进来') >= 0 || t.s.indexOf('跳过教学') >= 0 ||
-  t.s.indexOf('第 1 关') === 0);
-check('采集到卡纸上的文字', tipTexts.length >= 2, tipTexts.map(t => t.s).join(' | ').slice(0, 60));
-check('卡纸文字全部是浅墨（亮度 > 120）', tipTexts.length >= 2 && tipTexts.every(t => (luma(t.fill) || 0) > 120),
-  tipTexts.map(t => t.fill).join(' / '));
+section('6. 纸面可读性：三套皮肤下关名都压得住纸');
+/* v0.67：夜间护眼下线，这里原本测的是「深色皮肤下纸面文字要改浅墨」。
+ * 现在三套都是浅纸，断言反过来：纸面上的关名必须是**深墨**，压在白纸上看得清。
+ * （v0.66 白纸模式后，原来那条"拖进来 / 跳过教学"的教学提示已经没了，
+ *   纸面上只剩题目卡的关名，所以采样对象就是它。） */
+['warm', 'mint', 'night'].forEach(function (skinKey) {
+  D.applySkin(skinKey);
+  S.overlay = null;
+  D.setupLevel(0);            // 用正常开局重画一遍
+  S.page = 'play'; S.fade = 1;
+  rec.texts.length = 0;
+  step(16);
+  const ti = rec.texts.filter(t => t.s.indexOf('第 1 关') === 0);
+  check('[' + skinKey + '] 采集到纸面关名', ti.length >= 1,
+    ti.map(t => t.s).join(' | ').slice(0, 40));
+  check('[' + skinKey + '] 关名是深墨（亮度 < 175）', ti.length >= 1 && ti.every(t => (luma(t.fill) || 0) < 175),
+    ti.map(t => t.fill).join(' / '));
+});
+D.applySkin('warm');
 
 /* ================= 7. 三端一致 ================= */
 section('7. 三端逐字节一致');

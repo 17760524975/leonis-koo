@@ -133,8 +133,16 @@ function makeCtx(surface) {
 
   const ctx = {
     canvas: null,
-    save() { stack.push(JSON.parse(JSON.stringify(st))); },
-    restore() { if (stack.length) Object.assign(st, stack.pop()); },
+    /* v0.71 修复：clip 也要进 save/restore 栈。
+     * 原来只存变形/样式，restore() 之后 clip 仍然生效 —— 关卡页给网格加了
+     * 「视口裁剪」再 restore，后面所有帧都被那个矩形裁着，截图看起来像没重画。 */
+    save() { stack.push({ st: JSON.parse(JSON.stringify(st)), clip: clip ? Object.assign({}, clip) : null }); },
+    restore() {
+      if (!stack.length) return;
+      const top = stack.pop();
+      Object.assign(st, top.st);
+      clip = top.clip;
+    },
     setTransform(a, b, c, d, e, f) { st.m = [a, b, c, d, e, f]; },
     translate(x, y) { const m = st.m; st.m = [m[0], m[1], m[2], m[3], m[4] + m[0] * x + m[2] * y, m[5] + m[1] * x + m[3] * y]; },
     scale(x, y) { const m = st.m; st.m = [m[0] * x, m[1] * x, m[2] * y, m[3] * y, m[4], m[5]]; },

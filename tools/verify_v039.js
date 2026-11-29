@@ -4,11 +4,12 @@
  * 用户这版需求原文（截图红框标注）：
  *   1. 板件第 2 行起 6 套「需要使用巧币购买，单个 100」：
  *      霓虹 / 马卡龙 / 水晶 / 金属 / 玉石 / 荧光（第一行经典 / 糖果 / 原木仍免费）；
- *   2. 背景 3 套「需要使用 150 巧币购买」：星夜流萤 / 花瓣飘落 / 初雪纷飞；
+ *   2. 背景 2 套「需要使用 150 巧币购买」：花瓣飘落 / 初雪纷飞；
+ *      （v0.68 删掉了星夜流萤 / 星云流转 / 流光溢彩 / 烟雨绵绵，150 那档从 3 套变 2 套）
  *   3. 在线奖励里的「体力 / 巧币 / 查找道具」汉字改成游戏内对应的图标。
  *
  * 断言口径：
- *   A. 配置价格：付费背景 3 套 ×150、付费板件 6 套 ×100，其余项无 price；
+ *   A. 配置价格：付费背景 2 套 ×150 + 2 套 ×100、付费板件 6 套 ×100，其余项无 price；
  *   B. 初始一律未解锁；点已锁项不进应用、只进确认页（overlay='buy'），且不扣币；
  *   C. 巧币足够 → 扣款 / 记入全局解锁表 / 立即应用 / 回到面板；再点不再收费；
  *   D. 巧币不足 → 不扣、不解锁、留在确认页，并给出差额提示；
@@ -80,11 +81,11 @@ const S = game.state, D = game._debug;
 section('1. 配置：谁收费、收多少');
 const paidBg = Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].price);
 const paidPs = Object.keys(CFG.PIECE_STYLES).filter(k => CFG.PIECE_STYLES[k].price);
-/* v0.40：用户追加「泡泡漂浮 + 萤火之森 各 100 巧币」→ 付费背景 5 套（3×150 + 2×100） */
-check('付费背景 5 套（v0.40 加入泡泡 / 萤火）',
-  paidBg.length === 5 && paidBg.join(',') === 'stars,bubbles,petals,snow,firefly', paidBg.join(','));
-check('背景单价：星夜/花瓣/初雪 150，泡泡/萤火 100',
-  CFG.BG_FX.stars.price === 150 && CFG.BG_FX.petals.price === 150 && CFG.BG_FX.snow.price === 150 &&
+/* v0.68：删掉四套背景（含原来 150 那档里的「星夜流萤」）→ 付费背景 4 套（2×150 + 2×100） */
+check('付费背景 4 套（花瓣 / 初雪 150，泡泡 / 萤火 100）',
+  paidBg.length === 4 && paidBg.join(',') === 'bubbles,petals,snow,firefly', paidBg.join(','));
+check('背景单价：花瓣/初雪 150，泡泡/萤火 100',
+  CFG.BG_FX.petals.price === 150 && CFG.BG_FX.snow.price === 150 &&
   CFG.BG_FX.bubbles.price === 100 && CFG.BG_FX.firefly.price === 100,
   paidBg.map(k => CFG.BG_FX[k].name + '=' + CFG.BG_FX[k].price).join(' '));
 check('付费板件 6 套', paidPs.length === 6 &&
@@ -101,9 +102,9 @@ delete store[D.shopKey];
 check('初始未拥有霓虹', !D.ownsItem('pstyle', 'neon'));
 check('霓虹 = 锁定 / 经典 = 未锁',
   D.itemLocked('pstyle', 'neon') === true && D.itemLocked('pstyle', 'classic') === false);
-check('星夜流萤锁定、单价 150',
-  D.itemLocked('bgfx', 'stars') === true && D.itemPrice('bgfx', 'stars') === 150,
-  String(D.itemPrice('bgfx', 'stars')));
+check('花瓣飘落锁定、单价 150',
+  D.itemLocked('bgfx', 'petals') === true && D.itemPrice('bgfx', 'petals') === 150,
+  String(D.itemPrice('bgfx', 'petals')));
 
 /* ================= 3. 点锁定项：只进确认页，不扣钱 ================= */
 section('3. 点已锁项 → 确认页');
@@ -139,11 +140,11 @@ check('不再扣钱', S.save.coin === coin1, String(S.save.coin));
 section('6. 巧币不足：不扣、不解锁、留在确认页');
 S.save.coin = 50;
 delete store[D.shopKey];
-D.pickSkinItem('bgfx', 'stars');
-check('进确认页', S.overlay === 'buy' && S.buyItem.key === 'stars');
+D.pickSkinItem('bgfx', 'petals');
+check('进确认页', S.overlay === 'buy' && S.buyItem.key === 'petals');
 D.buySkinItem();
 check('没扣币', S.save.coin === 50, String(S.save.coin));
-check('没解锁', !D.ownsItem('bgfx', 'stars'));
+check('没解锁', !D.ownsItem('bgfx', 'petals'));
 check('仍停在确认页', S.overlay === 'buy', String(S.overlay));
 check('提示里带差额 100', !!S.toast && /还需\s*100/.test(S.toast.text), S.toast ? S.toast.text : 'no toast');
 
@@ -173,7 +174,8 @@ S.skinTab = 1;
 rec.texts.length = 0;
 step(16);
 const bgTags = rec.texts.filter(t => t.s === '150');
-check('背景页 3 个 150 价签', bgTags.length === 3, String(bgTags.length));
+/* v0.68：150 档从 3 套（星夜 / 花瓣 / 初雪）变成 2 套（花瓣 / 初雪） */
+check('背景页 2 个 150 价签', bgTags.length === 2, String(bgTags.length));
 
 /* ================= 9. 在线奖励：图标化 ================= */
 section('9. 在线奖励：汉字换图标');

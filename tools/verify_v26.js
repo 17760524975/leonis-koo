@@ -170,20 +170,24 @@ function boot(tut) {
     const L2 = D.LEVELS[1];
     putSolved(S, L2, L2.solution[0].id);
     S.timeLeft = 42; S.elapsed = 12000; S.steps = 7;
+    /* v0.66：白纸模式没有托盘，7 块板一开始就都在纸面上 ——
+     * 快照记的不是"哪几块在台上"，而是"每块在哪"（位置就是全部状态）。 */
+    const before = S.pieces.map(p => [p.id, Math.round(p.x), Math.round(p.y)]);
     D.fireBtn('back_levels'); step(16);
 
     const r = S.save.resume;
     check('返回后写入快照', !!r && r.lv === 1, r ? JSON.stringify({ lv: r.lv, left: r.left, st: r.st }) : 'null');
     check('快照记住剩余 42 秒', !!r && Math.abs(r.left - 42) < 0.05, r && r.left);
-    check('快照记住已在板上的块', !!r && r.pc.length === 1, r && r.pc.length);
+    check('快照记住全部 7 块板的位置', !!r && r.pc.length === 7, r && r.pc.length);
     check('快照记住步数与用时', !!r && r.st === 7 && r.el === 12000, r && `${r.st} 步 / ${r.el}ms`);
 
     D.fireBtn('lvl_2'); step(16);
     check('续玩不再扣体力', S.save.energy === e1, e1 + '→' + S.save.energy);
     check('续玩时间从 42 秒继续（不是回满）',
       Math.abs(S.timeLeft - 42) < 0.6, S.timeLeft.toFixed(2) + 's');
-    check('续玩把板上的块摆回原位', S.pieces.filter(x => x.onBoard).length === 1,
-      S.pieces.map(x => x.onBoard ? 1 : 0).join(''));
+    check('续玩把每块板摆回原位', S.pieces.every((p, i) =>
+      Math.abs(p.x - before[i][1]) < 1 && Math.abs(p.y - before[i][2]) < 1),
+      S.pieces.map((p, i) => `${p.id}:${Math.round(p.x)},${Math.round(p.y)}`).join(' '));
     check('续玩保留步数', S.steps === 7, 'steps=' + S.steps);
     check('续玩保留已用用时', Math.abs(S.elapsed - 12000) < 20, 'elapsed=' + S.elapsed);
 
@@ -205,7 +209,7 @@ function boot(tut) {
     a.S.timeLeft = 60; a.S.save.resume = { lv: 1, left: 60, pc: [] };
     const L2 = a.D.LEVELS[1];
     L2.solution.forEach(s => putSolved(a.S, L2, s.id));
-    a.D.runJudge(true);               // putSolved 只挪坐标，判定要自己跑一次
+    a.D.autoJudge();                  // v0.66：白纸模式只认停手自动判定，没有确认键
     for (let k = 0; k < 6; k++) step(16);
     check('通关 → 快照清空', a.S.save.resume === null,
       'win=' + !!a.S.win + ' resume=' + JSON.stringify(a.S.save.resume));

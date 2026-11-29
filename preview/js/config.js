@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.65',
+version: 'v0.73',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -25,7 +25,7 @@ DESIGN: { w: 750, h: 1624 },
 SAFE: { top: 88, bottom: 100 },
 LAYOUT: {
 topBarH: 112,
-BOARD: { x: 8, y: 216, size: 734, h: 802, bottom: 1018 },
+BOARD: { x: 8, y: 216, size: 734, h: 1132, bottom: 1348 },
 PROGRESS: { x: 60, y: 954, w: 630, h: 16 },
 PILE: {
 cell: 8,
@@ -33,15 +33,15 @@ step: 12,
 pad: 10,
 jitter: 16,
 minVisible: 0.58,
-spanW: 470,
-spanH: 286
+spanW: 700,
+spanH: 348
 },
 TRAY: {
-top: 1034, bottom: 1348,
+top: 958, bottom: 1338,
 pad: 10
 },
 TRAY_OVERRIDE: {
-tangram7: { top: 1034, bottom: 1348 }
+tangram7: { top: 958, bottom: 1338 }
 },
 TOOLBAR: { y: 1372, w: 120, h: 100, gap: 16 },
 BTN_EDGE: 2,
@@ -193,6 +193,19 @@ missHintBelow: 0.99,
 fitTol: 3.0,
 minCoverage: 0.94,
 pairOverlapTol: 0.004
+},
+FREE: {
+on: true,
+passDiff: 0.04,
+nearDiff: 0.07,
+autoDelay: 600,
+cooldown: 2200,
+failPenaltySec: 3,
+diffHold: 1350,
+dotGrid: 48,
+dotAlpha: 0.10,
+qcard: { dx: 16, dy: 30, w: 200, h: 230 },
+hintZoom: true
 },
 STAR: { twoStarTimeFactor: 1.6, threeStarTimeFactor: 0.8 },
 WIN: {
@@ -410,11 +423,12 @@ skipW: 116,
 skipText: '跳过教学'
 },
 TIMER: {
-fixedSec: 150,
+fixedSec: 240,
 minSec: 90,
-maxSec: 150,
+maxSec: 240,
 parFactor: 2.5,
 hearts: 3,
+reviveSec: 120,
 warnSec: 20
 },
 FAIL_ANIM: {
@@ -446,56 +460,22 @@ bg: '#E2E8FA', bgDeep: '#CFD8F0', text: '#26304A', textSub: '#68728E',
 gold: '#8E7CEB', goldDeep: '#7A66DF', goldEdge: '#6350C4',
 card: '#FFFFFF', line: '#DEE4F7', lineDeep: '#C2CBEA',
 tint: 'rgba(112,98,205,0.24)'
-},
-dusk: {
-name: '夜间护眼',
-dark: true,
-bg: '#1E2530', bgDeep: '#171D26', bgTop: '#28313F',
-text: '#E8EDF4', textSub: '#A9B4C4', textOn: '#FFFFFF',
-gold: '#E9B16A', goldDeep: '#D99A4E', goldEdge: '#BE7F35',
-btnText: '#2A1D00',
-card: 'rgba(42,50,63,0.96)', cardEdge: 'rgba(140,152,170,0.30)',
-board: 'rgba(34,42,55,0.94)',
-line: 'rgba(150,164,184,0.26)', lineDeep: 'rgba(150,164,184,0.45)',
-slotBg: 'rgba(255,255,255,0.05)',
-disabledBg: 'rgba(255,255,255,0.07)', disabledIcon: 'rgba(190,200,215,0.35)',
-targetFill: 'rgba(190,205,230,0.16)', targetEdge: '#BFCDE4',
-targetSilhouette: 'rgba(190,205,230,0.28)',
-splitLine: 'rgba(200,212,232,0.60)', track: 'rgba(150,164,184,0.22)',
-starOff: 'rgba(150,164,184,0.30)',
-mask: 'rgba(8,12,20,0.68)', snapRing: 'rgba(255,255,255,0.95)',
-shadow: 'rgba(0,0,0,0.30)', shadowPiece: 'rgba(0,0,0,0.38)',
-tint: 'rgba(20,26,36,0.18)',
-surface: 'rgba(255,250,242,0.07)', surfaceHi: 'rgba(233,177,106,0.22)',
-chipOff: 'rgba(255,250,242,0.11)', disc: 'rgba(255,250,242,0.15)',
-accentText: '#FFCB9A', dangerText: '#FF9A9A',
-textOnSurface: '#F2F5FF', textOnSurfaceHi: '#FFD7A6',
-textOnChip: '#E8EDF4', inkOnLight: '#202A36',
-pillBg: 'rgba(16,21,30,0.66)', pillInk: '#E8EDF4'
 }
 },
 BG_FX: {
 classic: { name: '暖木微光', desc: '原版柔光', mode: 'glow' },
-aurora: { name: '流光溢彩', desc: '极光缓缓流动', mode: 'aurora' },
-stars: { name: '星夜流萤', desc: '深蓝夜空 + 流萤', mode: 'stars', dark: true, price: 150 },
 bubbles: { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 100 },
 petals: { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals', price: 150 },
 geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric' },
 snow: { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow', price: 150 },
-rain: { name: '烟雨绵绵', desc: '雨丝斜落带涟漪', mode: 'rain' },
-firefly: { name: '萤火之森', desc: '夜色 + 点点萤火', mode: 'firefly', dark: true, price: 100 },
-nebula: { name: '星云流转', desc: '深紫星云缓缓旋转', mode: 'nebula', dark: true }
+firefly: { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 100 }
 },
 BG_FX_PARTS: {
-aurora: { bands: 5, speed: 0.085 },
-stars: { count: 92, shootGap: 3200 },
 bubbles: { count: 32 },
 petals: { count: 28 },
 geometric: { count: 22 },
 snow: { count: 62 },
-rain: { count: 60 },
-firefly: { count: 40 },
-nebula: { clouds: 6 }
+firefly: { count: 40 }
 },
 PIECE_STYLES: {
 classic: { name: '经典', desc: '纯色白边' },

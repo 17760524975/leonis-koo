@@ -128,17 +128,19 @@ check('图标不越出胶囊左沿', M.iconInset - 15.5 * M.coinScale - M.border
   `左沿余量=${(M.iconInset - 15.5 * M.coinScale - M.border).toFixed(1)}`);
 check('文字起点避开图标右沿', M.padL > M.iconInset + 15.5 * M.coinScale,
   `${M.padL} > ${(M.iconInset + 15.5 * M.coinScale).toFixed(1)}`);
-check('卡纸顶 176 → 216、h → 802、底边仍是 1018（设计基准下 nudge=0）',
-  BASE.y === 216 && BASE.h === 802 && (LAY.BOARD.bottom || 0) === 1018 &&
-  LAY.BOARD.y === BASE.y && LAY.BOARD.y + LAY.BOARD.h === 1018,
+/* v0.66 白纸模式：纸从 802 加高到 1132（底边从 1018 下探到 1348），
+ * 为的是把摊放带装进纸内；盘面仍是 734×734，拼图区一点没缩。 */
+check('卡纸顶 216、h → 1132、底边 1348（设计基准下 nudge=0）',
+  BASE.y === 216 && BASE.h === 1132 && (LAY.BOARD.bottom || 0) === 1348 &&
+  LAY.BOARD.y === BASE.y && LAY.BOARD.y + LAY.BOARD.h === 1348,
   `y=${LAY.BOARD.y} h=${LAY.BOARD.h} bottom=${LAY.BOARD.y + LAY.BOARD.h}`);
 check('盘面 size 不变（拼图区没被缩小）', LAY.BOARD.size === 734, 'size=' + LAY.BOARD.size);
-check('进度条 / 托盘 / 工具栏一个都没动',
-  LAY.PROGRESS.y === 954 && LAY.TRAY.top === 1034 && LAY.TRAY.bottom === 1348 &&
-  LAY.TOOLBAR.y === 1372,
-  `progress=${LAY.PROGRESS.y} tray=${LAY.TRAY.top}~${LAY.TRAY.bottom} toolbar=${LAY.TOOLBAR.y}`);
-check('卡纸底仍在托盘带之上（纸没有压到托盘）', LAY.BOARD.y + LAY.BOARD.h <= LAY.TRAY.top,
-  `${LAY.BOARD.y + LAY.BOARD.h} ≤ ${LAY.TRAY.top}`);
+check('摊放带已挪进纸内 / 工具栏未动',
+  LAY.TRAY.top === 958 && LAY.TRAY.bottom === 1338 && LAY.TOOLBAR.y === 1372,
+  `tray=${LAY.TRAY.top}~${LAY.TRAY.bottom} toolbar=${LAY.TOOLBAR.y}`);
+check('摊放带整条在纸内（板不会再摊到纸外面）',
+  LAY.TRAY.top >= LAY.BOARD.y && LAY.TRAY.bottom <= LAY.BOARD.y + LAY.BOARD.h,
+  `${LAY.TRAY.top}~${LAY.TRAY.bottom} ⊂ ${LAY.BOARD.y}~${LAY.BOARD.y + LAY.BOARD.h}`);
 
 /* ================= B. 多机型安全区自适应 ================= */
 section('B. 5 种机型：卡纸顶按 safeTop 自适应下移，底边钉死');
@@ -159,7 +161,7 @@ for (const d of DEVS) {
   const pillBot = st + (M.topPad || 0) + M.rowGap + M.pillH;
   const capBot = anchorY() + 56 / 2;
   const ok = Math.abs(LAY.BOARD.y - (216 + nudge)) < 0.01 &&
-    Math.abs(LAY.BOARD.y + LAY.BOARD.h - 1018) < 0.01 &&
+    Math.abs(LAY.BOARD.y + LAY.BOARD.h - 1348) < 0.01 &&
     pillBot < LAY.BOARD.y && capBot < LAY.BOARD.y;
   if (!ok) fail++;
   total++;
@@ -171,8 +173,8 @@ for (const d of DEVS) {
 check('每条机型都满足「胶囊底 < 卡纸顶」且留白 ≥ gapToCard−0.5',
   rows.every(r => r.y - r.pillBot >= (M.gapToCard || 0) - 0.5),
   rows.map(r => (r.y - r.pillBot).toFixed(1)).join(' / '));
-check('每条机型卡纸底都恒为 1018（进度条/托盘不被推动）',
-  rows.every(r => Math.abs(r.y + r.h - 1018) < 0.01),
+check('每条机型卡纸底都恒为 1348（纸高固定，只有顶边随安全区下移）',
+  rows.every(r => Math.abs(r.y + r.h - 1348) < 0.01),
   rows.map(r => (r.y + r.h).toFixed(0)).join(' / '));
 check('旧版（v0.45）在 iPhone 17 上确实会重叠 —— 反证修复有效',
   rows[0].st + 72 > 176 && rows[0].st > 88,

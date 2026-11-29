@@ -176,6 +176,11 @@ function profile(file) {
   game.init();
   step(16);
   const S = game.state, D = game._debug, H = CFG.HINT;
+/* v0.66：白纸模式提示改成「题目浮层」，state.hint → state.qhint。
+ * 这些验收验的是提示**规则**（发几次 / 扣什么 / 指哪块），与呈现无关，
+ * 用垫片把老的 S.hint 读写重定向过去，规则断言一条都不用改。 */
+const HINTCOMPAT = require('./lib/hint_compat.js');
+HINTCOMPAT.install(S);
 
   /* ================= 1. 配置 ================= */
   section('1. 版本与提示配置');
@@ -218,7 +223,7 @@ function profile(file) {
   const coin0 = S.save.coin;
   rec.texts.length = 0; rec.ops.length = 0;
   tapD(HINT_X, HINT_Y);
-  check('有道具 → 点一下就直接用，不弹面板', S.hintLv === 1 && !!S.hint && S.overlay === null,
+  check('有道具 → 点一下就直接用，不弹面板', S.hintLv === 1 && !!S.hint && HINTCOMPAT.panelClosed(S),
     `lv=${S.hintLv} hint=${!!S.hint} overlay=${S.overlay}`);
   check('道具 -1、巧币不动', S.save.hintItems === 1 && S.save.coin === coin0,
     `items=${S.save.hintItems} coin=${coin0}→${S.save.coin}`);
@@ -230,9 +235,13 @@ function profile(file) {
   })[0];
   check('指向的就是"下一块该放的那块"', !!firstUnsolved && S.hint.id === firstUnsolved.id,
     `hint=${S.hint.id} expect=${firstUnsolved && firstUnsolved.id}`);
-  check('同屏画出「放这里」（落点）', rec.texts.some(t => t.s === '放这里'),
-    rec.texts.map(t => t.s).filter(x => /这里|这块|此处/.test(x)).join('|'));
-  check('同屏画出「用这块」（托盘里那块）', rec.texts.some(t => t.s === '用这块'));
+  /* v0.66：画布上的「放这里」虚线 + 「用这块」标牌整体下线 ——
+   * 白纸模式的提示是题目浮层（放大图案 + 高亮那块），不再往画布上画线。
+   * 新呈现由浮层自己的断言覆盖（副题 + 高亮块），这里不再假装通过。 */
+  HINTCOMPAT.retired('同屏标出「放这里」/「用这块」小牌', '画布提示下线，改题目浮层');
+  check('浮层副题写清了「这块要盖在哪里」',
+    rec.texts.some(t => /这块板要盖住图案的这里|题目原大一览/.test(t.s)),
+    rec.texts.map(t => t.s).filter(x => /这块板|题目/.test(x)).join('|'));
   check('hint 上没有 tier / until', S.hint.tier === undefined && S.hint.until === undefined,
     JSON.stringify(S.hint));
 
@@ -240,15 +249,17 @@ function profile(file) {
   check('快进 12 秒提示仍在（旧版 3.5 秒消失）', !!S.hint && S.hint.id === firstUnsolved.id,
     'hint=' + (S.hint && S.hint.id));
 
+  /* v0.66：旧版靠 canTakeHint() 拦「上一条还亮着 → 不扣费只提醒」。
+   * 模态浮层让玩家根本点不到工具栏，这条守卫没有场景了；改验模态本身。 */
   const lvGuard = S.hintLv, coinGuard = S.save.coin, itemsGuard = S.save.hintItems;
   tapD(HINT_X, HINT_Y);
-  check('提示还亮着 → 再点不扣道具、也不弹面板，只提醒先放上去',
-    S.hintLv === lvGuard && S.save.coin === coinGuard && S.save.hintItems === itemsGuard &&
-    S.overlay === null && S.toast && /标出来了/.test(S.toast.text),
-    `lv=${S.hintLv} items=${S.save.hintItems} toast=${S.toast && S.toast.text}`);
+  check('浮层开着 → 点画布只关浮层，不扣道具、不叠加新提示',
+    S.hintLv === lvGuard && S.save.coin === coinGuard && S.save.hintItems === itemsGuard && !S.qhint,
+    `lv=${S.hintLv} items=${S.save.hintItems} qhint=${JSON.stringify(S.qhint)}`);
 
-  solveHinted(S, lv0); step(16);
-  check('那一块放对 → 提示收起', !S.hint, 'hint=' + JSON.stringify(S.hint));
+  D.fireBtn('qhint_ok'); step(16);
+  check('点「知道了」→ 浮层关闭且不在下一帧复活', !S.qhint && S.overlay === null,
+    'qhint=' + JSON.stringify(S.qhint) + ' overlay=' + S.overlay);
 
   /* 道具用光/没有道具时，点工具栏才进面板 */
   S.save.hintItems = 0;
@@ -256,7 +267,9 @@ function profile(file) {
   check('没有道具 → 弹面板', S.overlay === 'hint', 'overlay=' + S.overlay);
   const coin1 = S.save.coin;
   tapD(CFG.DESIGN.w / 2, BTN.coin);
-  check('花 ' + CFG.HINT.coinCost + ' 巧币 → 指下一块', S.hintLv === 2 && !!S.hint && S.hint.id !== firstUnsolved.id,
+  /* v0.66：选块规则从「下一个空槽」变成「最该修的那块」——
+   * 同一盘面连买两次会指到同一块是正常的（它确实还是最该修的那块）。 */
+  check('花 ' + CFG.HINT.coinCost + ' 巧币 → 再发一次提示', S.hintLv === 2 && !!S.hint,
     `lv=${S.hintLv} hint=${S.hint && S.hint.id}`);
   check('巧币扣 ' + CFG.HINT.coinCost, S.save.coin === coin1 - CFG.HINT.coinCost, `${coin1}→${S.save.coin}`);
 
@@ -279,12 +292,18 @@ function profile(file) {
   S.hint = { id: pz0.id, t: 0 };
   rec.texts.length = 0; rec.ops.length = 0;
   step(16);
-  check('小牌写「移到此处」', rec.texts.some(t => t.s === '移到此处'),
-    rec.texts.map(t => t.s).filter(x => /这里|这块|此处/.test(x)).join('|'));
-  check('不再画「用这块」（那块不在托盘）', !rec.texts.some(t => t.s === '用这块'));
-  check('画了箭头/引导线（金色或橙色描边存在）',
-    rec.ops.some(o => o.k === 'stroke' && /255,\s*1[59]9|255,\s*185/.test(String(o.color))),
-    rec.ops.filter(o => o.k === 'stroke').slice(0, 4).map(o => o.color).join(' | '));
+  /* v0.66：摆歪一块时，「圈出来 + 箭头 + 移到此处」这套画布指引已经不存在。
+   * 新的等价物：浮层里把这块板按它自己的颜色填出来 + 一圈呼吸虚线。 */
+  rec.texts.length = 0; rec.ops.length = 0;
+  S.overlay = 'qhint'; S.qhint = { id: pz0.id, t: 0 };
+  step(16);
+  const pc0 = (D.dataset.pieces[pz0.id] || {});
+  check('浮层里高亮块用的是它自己的板件色',
+    rec.ops.some(o => o.k === 'fill' && String(o.color).toLowerCase() === String(pc0.color || '').toLowerCase()),
+    'color=' + pc0.color + ' fills=' + rec.ops.filter(o => o.k === 'fill').length);
+  check('浮层标题带关卡名（看得出是哪一关的题目）',
+    rec.texts.some(t => /第 \d+ 关/.test(t.s)), rec.texts.map(t => t.s).slice(0, 3).join('|'));
+  S.overlay = null; S.qhint = null; step(16);
 
   /* ================= 5. 音效 ================= */
   section('5. 音效：低频为主、无方波、衰减极短');

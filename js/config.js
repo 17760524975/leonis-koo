@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.65',
+    version: 'v0.73',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -69,7 +69,10 @@
        * 盘面 size 不变 —— y 只是原点，轮廓/板件都按 w2d/h2d 映射，
        * 所以卡纸下移不会缩小拼图区，只是纸的上沿变低、纸变矮。
        * h = BOARD_BOTTOM(1018) − y(216) = 802。 */
-      BOARD: { x: 8, y: 216, size: 734, h: 802, bottom: 1018 },
+      /* v0.66：白纸模式把托盘那 330px 并进纸面 —— 板件开场就摊在纸内下半部，
+       * 于是「托盘」这个概念消失，纸 = 734×1132（拼图区仍是顶上 734 正方形）。
+       * 纸底 1348 紧接工具栏 1372，中间 24px 呼吸。 */
+      BOARD: { x: 8, y: 216, size: 734, h: 1132, bottom: 1348 },
       /* v0.35：进度条从「卡纸外的独立一行」挪进卡纸页脚（卡纸底 1018 − 64）。
        * 左右留白与卡纸内距对齐（x 8+52=60），百分比右端仍贴设计宽 −60。 */
       PROGRESS: { x: 60, y: 954, w: 630, h: 16 },
@@ -103,14 +106,14 @@
          * spanW 把候选质心限制在以带子中线为轴、宽 spanW 的居中区里：
          * 板件必须相互叠着挤进来，不再摊满 706 宽整条带子。
          * 放不下时 pilePack 会自动放宽到整条带子（兜底，绝不丢板）。 */
-        spanW: 470,
-        spanH: 286     // v0.35：带子 314 高，簇再压到 286（旧 300），托盘那一块更矮
+        spanW: 700,    // v0.66：板件摊在纸面下半部，铺满整宽（不再挤在中间 470 里）
+        spanH: 348
       },
       TRAY: {
         /* v0.35：卡纸吃掉页脚后托盘整体上收 —— top 962→1034，bottom 1348 不动。
          * 带子 386→314：板件簇本身只有 ~292 高（PILE.spanH），314 仍留 11px 呼吸；
          * 再往下压就得让 7 块叠到看不清，手感会崩。 */
-        top: 1034, bottom: 1348,
+        top: 958, bottom: 1338,   // v0.66：从盘面底（950）往下就是摊放区
         pad: 10
       },
       /* v0.3.4 A1：七巧板托盘「绘制间距」修正。levels.js 数据集一个字节不动，
@@ -120,7 +123,7 @@
        * 修后：首行顶 926.8（距进度条 16.8）、行间 10、末行底 1409.2（工具栏 1420）。
        * 小板 bbox 75.1 < minH 76，仍完整落在自己槽内。 */
       TRAY_OVERRIDE: {
-        tangram7: { top: 1034, bottom: 1348 }   // v0.35：与 TRAY 同步上收（卡纸吃掉 120px 空白带）
+        tangram7: { top: 958, bottom: 1338 }    // v0.66：与 TRAY 同步（摊放区带子）
       },
       // v0.34：工具栏仍锚定底部（拇指区），不跟着托盘上移 —— 上移会在屏幕底部留大片空白。
       TOOLBAR: { y: 1372, w: 120, h: 100, gap: 16 },
@@ -247,6 +250,8 @@
        * 原来都是 core.js 里**写死的浅米色**。深色皮肤（夜间护眼 / 深色背景特效）
        * 下正文色 COL.text 变成 #F2F5FF 的近白，白字压在浅米底上直接看不见 ——
        * 用户截图里「排行榜只看得见名次和关卡数，昵称整行消失」就是这个。
+       * （v0.67 深色皮肤与深色特效都已下线，这段历史问题不会复现，
+       *   但 token 化本身是对的，将来加深色模式仍然靠它。）
        *
        * 现在这些面统一走 token：浅色皮肤是一层浮起来的米白（观感不变），
        * 深色皮肤是一层半透明白（比卡片亮一点点，层级仍然读得出来），
@@ -257,7 +262,7 @@
        *   disc       卡片外那枚圆形关闭钮（浮在遮罩上，两套皮肤都要比遮罩亮）
        *   accentText 高亮数值字（自己那一行的名次/关卡数）
        *   dangerText 错误提示字（设置页「云端存档：失败」那种）
-       * DARK_PAL 与 dusk 皮肤里各自覆盖一份。 */
+       * DARK_PAL 里覆盖一份深色值（当前未启用）。 */
       surface: 'rgba(247,243,236,0.95)',
       surfaceHi: '#FDE7DF',
       chipOff: 'rgba(240,235,226,0.95)',
@@ -385,6 +390,29 @@
        * 阈值下面，于是显示绿色（放得下），实际根本放不下。
        * 0.4% ≈ 74 单位²（8×8 三角），只有接缝级的亚像素接触才会漏过。 */
       pairOverlapTol: 0.004
+    },
+
+    /* ---------- v0.66 自由拼（白纸）----------
+     * 玩法：题目只给一张挂着的剪影小卡，玩家自己在白纸上拼；板件开场就摊在
+     * 纸面下半部，没有托盘、没有虚影、没有确认按钮 —— 停手后系统自动判定。
+     *
+     * 判定不看逐块位姿，只看「整体轮廓对称差面积 / 目标面积」这一个标量。
+     * 阈值来自 103 关（四巧 36 + 七巧 67）实测：
+     *   标准解 0.00% / 整体平移 0.00% / ±2 手抖 1.14~2.45%
+     *   单块错位 1u ≥14.65% / 单块转 45° ≥8.93%
+     * 4% 落在两者之间，上下各约 1.6 倍余量。见 tools/verify_free.js。 */
+    FREE: {
+      on: true,             // 总开关（关掉回到旧的「对虚影」玩法）
+      passDiff: 0.04,       // ≤ 4% 判过
+      nearDiff: 0.07,       // 4%~7% 给「已经很接近了」
+      autoDelay: 600,       // 松手后多久自动判（ms）—— 拖拽中绝不判，避免实时泄露位置
+      cooldown: 2200,       // 两次判定之间的最小间隔（防「微调一下看一次答案」）
+      failPenaltySec: 3,    // 判不过扣几秒
+      diffHold: 1350,       // 差异图停留时长（不留常驻，避免截图抄答案）
+      dotGrid: 48,          // 纸面淡点阵间距（世界单位）
+      dotAlpha: 0.10,
+      qcard: { dx: 16, dy: 30, w: 200, h: 230 },   // 挂式题目卡（纸内左上角）
+      hintZoom: true        // 查找道具改为「放大题目 + 高亮某一块」
     },
 
     /* ---------- 星级（策划 5.7） ---------- */
@@ -837,11 +865,16 @@
      * v0.59：用户反馈「倒计时有点短」，统一再加 30 秒 → 2 分 30 秒。
      * parTime 仍然保留，但只用于星级判定（3★ 要求用时 ≤ parTime）。 */
     TIMER: {
-      fixedSec: 150,        // v0.59：全部关卡统一 2 分 30 秒（设为 0 则回落到 parTime×parFactor）
+      /* v0.69：白纸自由拼比照虚影描图难得多，用户反馈「2 分 30 秒不够」，
+       * 全关统一放宽到 4 分钟（设为 0 则回落到 parTime×parFactor）。 */
+      fixedSec: 240,
       minSec: 90,
-      maxSec: 150,
+      maxSec: 240,
       parFactor: 2.5,
       hearts: 3,
+      /* v0.69：复活固定补 2 分钟（旧口径是 timeLimit/3 = 80 秒），
+       * 与心数脱钩 —— 心数只是「剩余时间分成三档」的显示，不该决定补偿量。 */
+      reviveSec: 120,
       warnSec: 20
     },
 
@@ -881,40 +914,11 @@
         gold: '#8E7CEB', goldDeep: '#7A66DF', goldEdge: '#6350C4',
         card: '#FFFFFF', line: '#DEE4F7', lineDeep: '#C2CBEA',
         tint: 'rgba(112,98,205,0.24)'   // 夜空：叠淡紫罩
-      },
-      /* v0.38：用户要求下线「落日 / 海岸」，换成**一套深色调配色**专供夜晚护眼。
-       * dark:true 表示这是一套深色皮肤 —— refreshPalette 会先铺 DARK_PAL 打底
-       * （保证 cardEdge / board / targetFill / mask 等冷门字段也一整套深色，
-       *  不会残留上一套浅色值），再用这里的字段覆盖成更暖、对比更低的夜间色：
-       * 背景偏暖石墨灰（少蓝光）、主色换成柔和琥珀金，避免纯白大面积刺眼。 */
-      dusk: {
-        name: '夜间护眼',
-        dark: true,
-        bg: '#1E2530', bgDeep: '#171D26', bgTop: '#28313F',
-        text: '#E8EDF4', textSub: '#A9B4C4', textOn: '#FFFFFF',
-        gold: '#E9B16A', goldDeep: '#D99A4E', goldEdge: '#BE7F35',
-        btnText: '#2A1D00',
-        card: 'rgba(42,50,63,0.96)', cardEdge: 'rgba(140,152,170,0.30)',
-        board: 'rgba(34,42,55,0.94)',
-        line: 'rgba(150,164,184,0.26)', lineDeep: 'rgba(150,164,184,0.45)',
-        slotBg: 'rgba(255,255,255,0.05)',
-        disabledBg: 'rgba(255,255,255,0.07)', disabledIcon: 'rgba(190,200,215,0.35)',
-        targetFill: 'rgba(190,205,230,0.16)', targetEdge: '#BFCDE4',
-        targetSilhouette: 'rgba(190,205,230,0.28)',
-        splitLine: 'rgba(200,212,232,0.60)', track: 'rgba(150,164,184,0.22)',
-        starOff: 'rgba(150,164,184,0.30)',
-        mask: 'rgba(8,12,20,0.68)', snapRing: 'rgba(255,255,255,0.95)',
-        shadow: 'rgba(0,0,0,0.30)', shadowPiece: 'rgba(0,0,0,0.38)',
-        tint: 'rgba(20,26,36,0.18)',
-        /* v0.47：夜间护眼自己的「内容面」——比 DARK_PAL 更暖一档（石墨灰底上
-         * 一团纯白纱会发青），高亮块用琥珀，和这套皮肤的 gold 同源。 */
-        surface: 'rgba(255,250,242,0.07)', surfaceHi: 'rgba(233,177,106,0.22)',
-        chipOff: 'rgba(255,250,242,0.11)', disc: 'rgba(255,250,242,0.15)',
-        accentText: '#FFCB9A', dangerText: '#FF9A9A',
-        textOnSurface: '#F2F5FF', textOnSurfaceHi: '#FFD7A6',
-        textOnChip: '#E8EDF4', inkOnLight: '#202A36',
-        pillBg: 'rgba(16,21,30,0.66)', pillInk: '#E8EDF4'
       }
+      /* v0.67：皮肤只留三套浅色（暖木 / 薄荷 / 夜空）。
+       * 「夜间护眼」（dusk）是 v0.38 加的深色皮肤，用户反馈整套黑色界面不喜欢，
+       * 已下线 —— 老存档里的 skin:'dusk' 由 refreshPalette 静默回落暖木。
+       * 深色打底机制（DARK_PAL / state.darkSkin）保留但当前无任何入口触发。 */
     },
 
     /* ===== v0.27 视觉升级 · 皮肤功能扩展 =====
@@ -927,34 +931,29 @@
      * 低帧率自动减半粒子（state.lowFps），reduceMotion 全停。
      *
      * v0.39 付费皮肤：带 price 的项需要花巧币解锁（一次买断、全游戏通用）。
-     *   · 背景 3 套 × 150 巧币：星夜流萤 / 花瓣飘落 / 初雪纷飞（用户指定）
-     *   · 不带 price 的一律免费（默认 0）
+     *   · 背景 2 套 × 150 巧币：花瓣飘落 / 初雪纷飞（原「星夜流萤」150 那档已被 v0.68 删除）
+     *   · 泡泡漂浮 / 萤火之森 各 100 巧币，其余不带 price 的一律免费（默认 0）
      * 解锁记录不进单份存档，统一存全局键 tangram_shop_v1（见 core.js），
      * 四巧板 / 七巧板共用一份，不会一边买了另一边还要再买。 */
+    /* v0.68：用户要求「直接把星夜流萤、星云流转、流光溢彩、烟雨绵绵背景直接删除掉」。
+     * 这四套（stars / nebula / aurora / rain）连同它们的粒子参数、生成分支、
+     * 绘制分支、商店小样一并删除，不是隐藏也不是下架。
+     * 剩下的 6 套都是「浅底上看得见」的粒子：暖木微光为纯柔光不撒粒子。
+     * 老存档里存了被删的 key 时，读档校验查不到就回落到默认的 geometric（见 core.js）。 */
     BG_FX: {
       classic:   { name: '暖木微光', desc: '原版柔光',     mode: 'glow' },
-      aurora:    { name: '流光溢彩', desc: '极光缓缓流动', mode: 'aurora' },
-      /* v0.28：星夜流萤 / 星云流转改为深色夜空底，粒子才看得清（dark:true 由 drawFxLayer 铺深底） */
-      stars:     { name: '星夜流萤', desc: '深蓝夜空 + 流萤', mode: 'stars',   dark: true, price: 150 },
       bubbles:   { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 100 },
       petals:    { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals',  price: 150 },
       geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric' },
-      /* v0.28 新增 4 套：粒子更密、对比更强，主页 / 关卡 / 对局三处共用 */
       snow:      { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow',    price: 150 },
-      rain:      { name: '烟雨绵绵', desc: '雨丝斜落带涟漪', mode: 'rain' },
-      firefly:   { name: '萤火之森', desc: '夜色 + 点点萤火', mode: 'firefly', dark: true, price: 100 },
-      nebula:    { name: '星云流转', desc: '深紫星云缓缓旋转', mode: 'nebula',  dark: true }
+      firefly:   { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 100 }
     },
     BG_FX_PARTS: {
-      aurora:    { bands: 5, speed: 0.085 },
-      stars:     { count: 92, shootGap: 3200 },
       bubbles:   { count: 32 },
       petals:    { count: 28 },
       geometric: { count: 22 },
       snow:      { count: 62 },
-      rain:      { count: 60 },
-      firefly:   { count: 40 },
-      nebula:    { clouds: 6 }
+      firefly:   { count: 40 }
     },
 
     /* ---------- 七巧板 / 四巧板 板件样式（只改绘制，不动几何/判定/热区） ----------
@@ -989,9 +988,14 @@
       synth:  { name: '合成器', desc: '滤波锯齿', wave: 'sawtooth', pitch: 0.86, decay: 0.92, bell: false }
     },
 
-    /* ---------- v0.28：深色背景特效自动切换的暗色调色板 ----------
-     * 当 bgFx 带 dark:true（星夜流萤 / 萤火之森 / 星云流转）时叠加在皮肤配色之上，
-     * 保证深色夜空里文字 / 卡片仍清晰。切换皮肤或背景时统一由 refreshPalette() 重算。 */
+    /* ---------- v0.28：深色搭配的调色板 ----------
+     * v0.67：**当前无任何入口触发它** —— 深色背景特效都去掉了深色底，
+     * SKINS 里也没有深色皮肤，所以 state.darkSkin / state.darkFx 恒为 false，
+     * 整套 darkUi 分支都走不到。v0.68 连三套深色特效本身也删了，更不会有入口。
+     * 保留而不删，是因为这套 token 覆盖了 cardEdge / board / targetFill / mask
+     * 等一批只在深色板里出现的字段，删掉要连带改 refreshPalette 的两处铺底、
+     * 以及 core.js 里 40 余处 state.darkUi 判断；以后要加「深色模式」时
+     * 只要给某套皮肤带上 dark:true 就能整套复现。 */
     DARK_PAL: {
       bg: '#101733', bgDeep: '#080D20', bgTop: '#1B2450',
       text: '#F2F5FF', textSub: '#B9C6E6', textOn: '#FFFFFF', btnText: '#241700',
