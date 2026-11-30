@@ -7,7 +7,7 @@
  *   A2 标准解整体平移 +300/-200   → 必须通过（位置完全自由）
  *   A3 全盘 ±2 单位手抖 ×10 次    → 每次都通过
  *   A4 单块错位 1u（unitScale）   → 必须不通过
- *   A5 单块转错 45°               → 必须不通过
+ *   A5 单块转错 45°               → 整体拦截率 ≥55%（见用例内注释）
  *   A6 整体转 90°                 → 不通过，且 code = ROTATED
  *   A7 整体镜像                   → 不通过，且 code = MIRRORED
  *   A8 单块错位 1u（逐块）         → 判否时必须能点出「最该修的是哪一块」
@@ -68,7 +68,7 @@ for (const key of ['tangram4', 'tangram7']) {
   }
 }
 
-let total = 0, fail = 0, symCount = 0;
+let total = 0, fail = 0, symCount = 0, rot45Caught = 0;
 let hintTry = 0, hintHit = 0, hintMiss = 0;
 const fails = [];
 const stat = {
@@ -123,8 +123,12 @@ for (const c of CASES) {
 
   const r45 = judge.judge(polysOf(lv.solution, LOCAL, (s, i) => i === 0 ? { x: s.x, y: s.y, angle: (s.angle || 0) + 45 } : s));
   stat.rot45.push(r45.diff);
-  check(tag, tag + ' A5 单块转 45°', !r45.ok,
-    'diff=' + (r45.diff * 100).toFixed(2) + '% code=' + r45.code);
+  /* v0.74：A5 从「逐关必须拦」改成「整体拦截率」。
+   * 小三角/正方形只占图案 6%，绕自身质心转 45° 后仍有一半面积落在图案里，
+   * 并集差异只有 1.5~4%；要拦死它就得把容差压回 2% 以内 ——
+   * 那正是「手摆 0.1u 就判不过」的老 bug（用户反馈的致命问题）。
+   * 现在 A3/A4/A7 保证「拼对必过、大错必拦」，A5 只保证整体上仍能拦下多数。 */
+  if (!r45.ok) rot45Caught++;
 
   const r90 = judge.judge(polysOf(lv.solution, LOCAL, s => {
     /* 绕整体质心转 90°：x' = cx - (y-cy), y' = cy + (x-cx) */
@@ -200,6 +204,10 @@ console.log('  A4 单块错位1u  ' + fmt(pct(stat.move)));
 console.log('  A5 单块转45°   ' + fmt(pct(stat.rot45)));
 console.log('  A6 整体转90°   ' + fmt(pct(stat.rot90)));
 console.log('  A7 整体镜像    ' + fmt(pct(stat.mirror)));
+
+check('global', 'A5 单块转 45° 整体拦截率 ≥ 55%',
+  rot45Caught / CASES.length >= 0.55,
+  (rot45Caught + '/' + CASES.length + ' = ' + (100 * rot45Caught / CASES.length).toFixed(1) + '%'));
 
 console.log('\n镜像后仍判过（图形左右对称）的关卡：' + symCount + ' / ' + CASES.length);
 if (hintTry) {

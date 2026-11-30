@@ -229,15 +229,42 @@ out[i] = q;
 }
 return out;
 }
+function dilateMask(src, r) {
+var out = new Uint8Array(CELLS * CELLS);
+var tmp = new Uint8Array(CELLS * CELLS);
+var x, y, k, m, x0, x1, y0, y1;
+for (y = 0; y < CELLS; y++) {
+var row = y * CELLS;
+for (x = 0; x < CELLS; x++) {
+m = 0; x0 = x - r; if (x0 < 0) x0 = 0; x1 = x + r; if (x1 > CELLS - 1) x1 = CELLS - 1;
+for (k = x0; k <= x1; k++) if (src[row + k]) { m = 1; break; }
+tmp[row + x] = m;
+}
+}
+for (y = 0; y < CELLS; y++) {
+y0 = y - r; if (y0 < 0) y0 = 0; y1 = y + r; if (y1 > CELLS - 1) y1 = CELLS - 1;
+for (x = 0; x < CELLS; x++) {
+m = 0;
+for (k = y0; k <= y1; k++) if (tmp[k * CELLS + x]) { m = 1; break; }
+out[y * CELLS + x] = m;
+}
+}
+return out;
+}
 function FreeJudge() {
 this.targ = new Uint8Array(CELLS * CELLS);
 this.cand = new Uint8Array(CELLS * CELLS);
 this.one = new Uint8Array(CELLS * CELLS);
 this.mask = new Uint8Array(CELLS * CELLS);
+this.targDil = null;
+this.candDil = new Uint8Array(CELLS * CELLS);
 this.targTotal = 0;
 this.targPolys = [];
-this.pass = 0.04;
-this.near = 0.07;
+this.bandCells = 2;
+this.rawCapDiff = 0.25;
+this.pass = 0.05;
+this.near = 0.09;
+this.rawDiff = 0;
 this.last = null;
 }
 FreeJudge.prototype.setPieces = function (polys) {
@@ -247,6 +274,8 @@ var c = faceCentroid(good);
 this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
 rasterUnion(this.targPolys, this.targ);
 this.targTotal = sumBuf(this.targ);
+this.targDil = null;
+this._tdR = -1;
 this.last = null;
 };
 FreeJudge.prototype.judge = function (polys, opt) {
@@ -277,7 +306,9 @@ var d0 = this._diff();
 res.diff = d0.diff;
 res.extra = d0.extra;
 res.miss = d0.miss;
-res.ok = d0.diff <= pass;
+res.rawDiff = this.rawDiff;
+var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
+res.ok = d0.diff <= pass && this.rawDiff <= cap;
 if (!res.ok && opt.tryRotate !== false) {
 var rots = [90, 180, 270];
 var hit = null, k2;
@@ -305,6 +336,30 @@ this.last = res;
 return res;
 };
 FreeJudge.prototype._diff = function () {
+var c = this.cand, t = this.targ, tot = this.targTotal;
+if (!tot) { this.rawDiff = 1; return { diff: 1, extra: 1, miss: 1 }; }
+var r = this.bandCells || 0, i;
+var re = 0, rm = 0;
+for (i = 0; i < c.length; i++) {
+var a0 = c[i], b0 = t[i];
+if (a0 > b0) re += a0 - b0; else if (b0 > a0) rm += b0 - a0;
+}
+this.rawDiff = Math.max(re, rm) / tot;
+if (!r) return { diff: this.rawDiff, extra: re / tot, miss: rm / tot };
+if (this._tdR !== r || !this.targDil) {
+this.targDil = dilateMask(t, r);
+this._tdR = r;
+}
+var cd = dilateMask(c, r);
+var e = 0, m = 0;
+for (i = 0; i < c.length; i++) {
+var a = c[i], b = t[i];
+if (a > b) { if (!this.targDil[i]) e += a - b; }
+else if (b > a) { if (!cd[i]) m += b - a; }
+}
+return { diff: Math.max(e, m) / tot, extra: e / tot, miss: m / tot };
+};
+FreeJudge.prototype._diffRaw = function () {
 var c = this.cand, t = this.targ, tot = this.targTotal;
 var e = 0, m = 0;
 for (var i = 0; i < c.length; i++) {

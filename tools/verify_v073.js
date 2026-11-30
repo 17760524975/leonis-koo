@@ -208,7 +208,7 @@ check('胶囊宽度放得下「待解锁」三个字', hitLockedTab && hitLocked
 
 /* ================= D. 版本与三端一致 ================= */
 section('D. 版本 / 三端同步');
-check('version = v0.73', CFG.version === 'v0.73', String(CFG.version));
+check('version ≥ v0.73（不锁死具体小版本）', parseFloat(String(CFG.version).slice(1)) >= 0.73, String(CFG.version));
 const strip = require(path.join(ROOT, 'tools/lib/pack.js')).strip;
 const raw = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8').replace(/\r\n/g, '\n');
 const files = ['preview/js/core.js', 'miniprogram/js/core.js'];

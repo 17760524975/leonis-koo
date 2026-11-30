@@ -2356,6 +2356,8 @@
         var FJ = new J.FreeJudge();
         FJ.pass = C.FREE.passDiff;
         FJ.near = C.FREE.nearDiff;
+        FJ.bandCells = C.FREE.bandCells == null ? 2 : C.FREE.bandCells;
+        FJ.rawCapDiff = C.FREE.rawCapDiff == null ? 0.22 : C.FREE.rawCapDiff;
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));
@@ -2683,6 +2685,26 @@
     function scheduleAutoJudge() {
       if (!state.free || state.win || !state.running) return;
       state.autoT = C.FREE.autoDelay;
+    }
+
+    /* v0.74：**旋转/翻转结束也要重新吸附 + 重新判定**。
+     * 用户反馈「明明拼好了却不判通关」，探针查出来的场景是：
+     *   最后一步不是拖动，而是按 ↺ / ↻ / 翻转 按钮（或双击翻转）。
+     * 这三条路径以前只改角度、连 snapPiece 都不调，于是
+     *   ① 板子停在离正确位置差半格的地方（按钮旋转不会吸到邻板上）；
+     *   ② 没有任何地方排期判定 —— 上一次判定还是「不对」，之后永远不再判。
+     * 表现就是玩家看着图案已经对了，游戏一声不吭。
+     * 现在统一在这里收口：动画结束（角度/翻面真正落定）→ 吸附 → 排期判定。 */
+    function afterTransform(p) {
+      if (!state.free || state.win || !state.running || !p || !p.onBoard) return;
+      state.lastSnap = null;
+      var sn = snapPiece(p, false);
+      if (sn) {
+        p.pulse = 1; p.ring = 1;
+        env.audio.play('sfx_snap');
+        env.vibrate(C.SNAP.vibrateMs);
+      }
+      scheduleAutoJudge();
     }
 
     /* 失败理由：一句话说清「下一步该干什么」，不笼统说「不对」 */
@@ -3952,12 +3974,12 @@
           p.rot.t = Math.min(1, p.rot.t + dt / (p.rot.dur || C.ANIM.rotate));
           var e2 = G.easeOutQuint(p.rot.t);
           p.dAngle = p.rot.from + (p.rot.to - p.rot.from) * e2;
-          if (p.rot.t >= 1) { p.dAngle = p.rot.to; p.rot = null; }
+          if (p.rot.t >= 1) { p.dAngle = p.rot.to; p.rot = null; afterTransform(p); }
         }
         if (p.flip) {
           p.flip.t = Math.min(1, p.flip.t + dt / C.ANIM.flip);
           if (p.flip.t >= 0.5 && p.flipped === p.dFlipped) p.dFlipped = !p.dFlipped;
-          if (p.flip.t >= 1) { p.flipped = p.dFlipped; p.flip = null; }
+          if (p.flip.t >= 1) { p.flipped = p.dFlipped; p.flip = null; afterTransform(p); }
         }
         if (p.pulse > 0) p.pulse = Math.max(0, p.pulse - dt / C.SNAP.pulseMs);
         if (p.ring > 0) p.ring = Math.max(0, p.ring - dt / C.SNAP.ringMs);

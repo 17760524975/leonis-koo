@@ -301,15 +301,49 @@
     return out;
   }
 
+  /* 二值掩码的方形膨胀（可分离：先横后纵），r 以格为单位。
+   * 用途见 _diff —— 把「差几条边」和「真拼错」分开。 */
+  function dilateMask(src, r) {
+    var out = new Uint8Array(CELLS * CELLS);
+    var tmp = new Uint8Array(CELLS * CELLS);
+    var x, y, k, m, x0, x1, y0, y1;
+    for (y = 0; y < CELLS; y++) {
+      var row = y * CELLS;
+      for (x = 0; x < CELLS; x++) {
+        m = 0; x0 = x - r; if (x0 < 0) x0 = 0; x1 = x + r; if (x1 > CELLS - 1) x1 = CELLS - 1;
+        for (k = x0; k <= x1; k++) if (src[row + k]) { m = 1; break; }
+        tmp[row + x] = m;
+      }
+    }
+    for (y = 0; y < CELLS; y++) {
+      y0 = y - r; if (y0 < 0) y0 = 0; y1 = y + r; if (y1 > CELLS - 1) y1 = CELLS - 1;
+      for (x = 0; x < CELLS; x++) {
+        m = 0;
+        for (k = y0; k <= y1; k++) if (tmp[k * CELLS + x]) { m = 1; break; }
+        out[y * CELLS + x] = m;
+      }
+    }
+    return out;
+  }
+
   function FreeJudge() {
     this.targ = new Uint8Array(CELLS * CELLS);
     this.cand = new Uint8Array(CELLS * CELLS);
     this.one = new Uint8Array(CELLS * CELLS);
     this.mask = new Uint8Array(CELLS * CELLS);
+    this.targDil = null;
+    this.candDil = new Uint8Array(CELLS * CELLS);
     this.targTotal = 0;
     this.targPolys = [];
-    this.pass = 0.04;
-    this.near = 0.07;
+    /* v0.74：容差带（格）。见 _diff 注释 —— 手摆误差是「沿边的一条细缝」，
+     * 不是「多出来一块」，用带子把它忽略掉，才不会把拼对的判成没拼对。
+     * 1 格 = 4 世界单位（config.FREE.bandCells 会覆盖这里）。 */
+    this.bandCells = 2;
+    /* 原始对称差的上限：带子只管细缝，形状整体不对时必须还判错 */
+    this.rawCapDiff = 0.25;
+    this.pass = 0.05;
+    this.near = 0.09;
+    this.rawDiff = 0;
     this.last = null;
   }
 
@@ -321,6 +355,8 @@
     this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
     rasterUnion(this.targPolys, this.targ);
     this.targTotal = sumBuf(this.targ);
+    this.targDil = null;
+    this._tdR = -1;
     this.last = null;
   };
 
@@ -361,9 +397,11 @@
     res.diff = d0.diff;
     res.extra = d0.extra;
     res.miss = d0.miss;
+    res.rawDiff = this.rawDiff;
     /* 通过只看**原朝向**：题目要的是那个朝向的图案，整体转 90° 拼对了也不算过
      *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。 */
-    res.ok = d0.diff <= pass;
+    var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
+    res.ok = d0.diff <= pass && this.rawDiff <= cap;
 
     if (!res.ok && opt.tryRotate !== false) {
       /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
@@ -397,7 +435,50 @@
     return res;
   };
 
+  /* v0.74 判定量：**带容差的对称差**
+   *
+   * 为什么不能直接用对称差（旧版 diff = max(extra, miss)）：
+   * 玩家把七块板一块块拖到位，每块与邻块之间总有零点几格到半格的误差。
+   * 这种误差在几何上表现为「沿接缝的一条细缝」，面积很小但遍布每条边 ——
+   * 实测 103 关标准解每块随机偏 0.1u（≈屏幕 3.5px，肉眼完全看不出），
+   * 对称差就有 6.5%，于是 99.8% 的「拼对了」被判成没拼对。
+   * 用户反馈的「明明拼出来了却不给过」就是这个。
+   *
+   * 做法：目标与候选各膨胀 r 格，只有「落在对方膨胀区之外」的面积才算差。
+   * 细缝（宽度 < 2r）被整条吃掉；真正的错位（≥ 0.3u）仍然留下大片差异。
+   * 再加一道 rawCapDiff：原始对称差超过上限直接判错，
+   * 防止带子把「整体形状就不对」也一起放过。
+   */
   FreeJudge.prototype._diff = function () {
+    var c = this.cand, t = this.targ, tot = this.targTotal;
+    if (!tot) { this.rawDiff = 1; return { diff: 1, extra: 1, miss: 1 }; }
+    var r = this.bandCells || 0, i;
+    /* 原始对称差：只作安全阈值，不给玩家看 */
+    var re = 0, rm = 0;
+    for (i = 0; i < c.length; i++) {
+      var a0 = c[i], b0 = t[i];
+      if (a0 > b0) re += a0 - b0; else if (b0 > a0) rm += b0 - a0;
+    }
+    this.rawDiff = Math.max(re, rm) / tot;
+    if (!r) return { diff: this.rawDiff, extra: re / tot, miss: rm / tot };
+
+    if (this._tdR !== r || !this.targDil) {
+      this.targDil = dilateMask(t, r);
+      this._tdR = r;
+    }
+    /* 候选的膨胀只算一次，rotate 试探里 cand 每轮都变，所以每次重算 */
+    var cd = dilateMask(c, r);
+    var e = 0, m = 0;
+    for (i = 0; i < c.length; i++) {
+      var a = c[i], b = t[i];
+      if (a > b) { if (!this.targDil[i]) e += a - b; }
+      else if (b > a) { if (!cd[i]) m += b - a; }
+    }
+    return { diff: Math.max(e, m) / tot, extra: e / tot, miss: m / tot };
+  };
+
+  /* 原始对称差（不带容差），差异图与诊断用 */
+  FreeJudge.prototype._diffRaw = function () {
     var c = this.cand, t = this.targ, tot = this.targTotal;
     var e = 0, m = 0;
     for (var i = 0; i < c.length; i++) {

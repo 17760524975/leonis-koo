@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.73',
+version: 'v0.74',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -196,8 +196,10 @@ pairOverlapTol: 0.004
 },
 FREE: {
 on: true,
-passDiff: 0.04,
-nearDiff: 0.07,
+passDiff: 0.03,
+nearDiff: 0.06,
+bandCells: 2,
+rawCapDiff: 0.25,
 autoDelay: 600,
 cooldown: 2200,
 failPenaltySec: 3,
