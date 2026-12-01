@@ -254,8 +254,17 @@
   })();
   var TOOL_Y = LAY.TOOLBAR.y + LAY.TOOLBAR.h / 2;
 
-  var FONT = '-apple-system, "PingFang SC", "Helvetica Neue", sans-serif';
-  function font(size, weight) { return (weight ? weight + ' ' : '') + size + 'px ' + FONT; }
+  /* v0.76：字体分两档 —— 正文留圆体回退栈（可读性优先），标题/按钮/大数字走展示字体。
+   * 展示字体由平台层 loadFont 注入（见 config.FONT）；没注入成功时 family 名解析不到，
+   * 浏览器/小游戏会自动落到后面的圆体与系统黑体，不会画成豆腐块。 */
+  var FONT = C.FONT.body;
+  var FONT_DISPLAY = C.FONT.display;
+  function font(size, weight, disp) {
+    /* 展示字体族每次现取 —— 平台层的 loadFont 可能在 core 加载之后才成功，
+     * 写死在闭包里就永远等不到那一次替换。 */
+    var fam = disp ? (C.FONT.display || FONT_DISPLAY) : FONT;
+    return (weight ? weight + ' ' : '') + size + 'px ' + fam;
+  }
 
   /* ==================================================================== */
   return function createGame(env) {
@@ -4132,11 +4141,27 @@
         [main, sub ? COL.textSub : COL.text, COL.inkOnLight || '#202A36']);
     }
 
-    function text(str, x, y, size, color, align, weight) {
-      ctx.font = font(size, weight);
+    function text(str, x, y, size, color, align, weight, disp) {
+      ctx.font = font(size, weight, disp);
       ctx.fillStyle = color;
       ctx.textAlign = align || 'left';
       ctx.textBaseline = 'middle';
+      ctx.fillText(str, x, y);
+    }
+    /* v0.76：带描边的展示字（木牌标题 / 大号关卡名）。
+     * 先描一圈深色再填字，压在木纹或暖色底上都能立住 —— 参考图的标题就是这种「印上去」的质感。 */
+    function textOutlined(str, x, y, size, color, outline, lw, align, weight) {
+      ctx.font = font(size, weight || '700', true);
+      ctx.textAlign = align || 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.miterLimit = 2;
+      if (outline && lw) {
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = outline;
+        ctx.strokeText(str, x, y);
+      }
+      ctx.fillStyle = color;
       ctx.fillText(str, x, y);
     }
     /* v0.14：按最大宽度截断（昵称最长 12 字，长名字不能压到右边的「改昵称」） */
@@ -4559,47 +4584,81 @@
     }
 
     /* 主按钮 / 次按钮 / 工具按钮 */
+    /* v0.76 高光胶囊：投影 → 竖向渐变主体 → 底部厚边 → 顶部椭圆高光 → 内侧奶油描边。
+     * 五层都是纯 Canvas，不带图；按下时整体 dy=2，厚边跟着缩，手感仍然是「按下去一档」。 */
+    function glossBtn(x, y, w, h, tone, pressed, disabled) {
+      var rad = h / 2, rim = C.BTN.rimW | 0, eh = C.BTN.edgeH | 0;
+      var A = disabled ? '#F1E6D2' : tone.a,
+        B = disabled ? '#E6D8BE' : tone.b,
+        E = disabled ? '#D6C4A6' : tone.edge;
+      ctx.save();
+      if (!disabled) shadow(C.BTN.shadowBlur, C.BTN.shadowDy + (pressed ? -3 : 0), 'rgba(96,64,32,0.26)');
+      rr(x, y, w, h, rad);
+      ctx.fillStyle = B; ctx.fill();
+      noShadow();
+      ctx.save(); rr(x, y, w, h, rad); ctx.clip();
+      ctx.fillStyle = grad('gb|' + Math.round(y) + '|' + Math.round(h) + '|' + A + B, function () {
+        var g = ctx.createLinearGradient(0, y, 0, y + h);
+        g.addColorStop(0, A); g.addColorStop(1, B);
+        return g;
+      });
+      ctx.fillRect(x, y, w, h);
+      /* 底部厚边：也是按下去的视觉锚 */
+      ctx.fillStyle = E;
+      ctx.fillRect(x, y + h - eh, w, eh + 2);
+      /* 顶部玻璃光：竖向渐变，边缘自然消散（硬边椭圆放大后像贴了一块灰片） */
+      ctx.fillStyle = grad('gl|' + Math.round(y) + '|' + Math.round(h) + A, function () {
+        var g2 = ctx.createLinearGradient(0, y, 0, y + h * 0.66);
+        g2.addColorStop(0, 'rgba(255,255,255,' + (C.BTN.glossA + 0.30) + ')');
+        g2.addColorStop(0.52, 'rgba(255,255,255,' + (C.BTN.glossA * 0.42) + ')');
+        g2.addColorStop(1, 'rgba(255,255,255,0)');
+        return g2;
+      });
+      ctx.fillRect(x, y, w, h * 0.66);
+      ctx.restore();
+      /* 内侧奶油描边 */
+      ctx.lineWidth = rim;
+      ctx.strokeStyle = disabled ? 'rgba(255,255,255,0.5)' : tone.rim;
+      rr(x + rim / 2, y + rim / 2, w - rim, h - rim, Math.max(2, rad - rim / 2));
+      ctx.stroke();
+      ctx.restore();
+    }
+    /* 按钮字：展示字体 + 深色字给一圈极淡亮边（像压印），浅色字给一圈深边（贴纸） */
+    function btnText(str, x, y, size, ink, align, dark) {
+      if (dark) {
+        text(str, x, y, size, ink, align, '700', true);
+      } else {
+        textOutlined(str, x, y, size, ink, 'rgba(48,26,10,0.42)', 3, align, '700');
+      }
+    }
     function drawButton(b) {
       var pressed = state.press === b.id;
       var dy = pressed ? 2 : 0;
       var x = b.x - b.w / 2, y = b.y - b.h / 2 + dy;
       ctx.save();
-      if (b.variant === 'primary' || b.variant === 'danger') {
+      if (b.variant === 'primary' || b.variant === 'danger' || b.variant === 'ok' || b.variant === 'info') {
         var isDanger = b.variant === 'danger';
-        shadow(10, 4, COL.shadow);
-        rr(x, y, b.w, b.h, b.h / 2);
-        /* v0.62：渐变按「色 + 位置 + 高度」缓存，按下时 dy=2 只是换一条缓存 */
-        ctx.fillStyle = grad('btn|' + (isDanger ? 'd' : 'p') + '|' + Math.round(y) + '|' +
-          Math.round(b.h) + '|' + COL.gold + '|' + COL.goldDeep, function () {
-          var gr = ctx.createLinearGradient(0, y, 0, y + b.h);
-          if (isDanger) { gr.addColorStop(0, '#FF7A63'); gr.addColorStop(1, '#F2543F'); }
-          else { gr.addColorStop(0, COL.gold); gr.addColorStop(1, COL.goldDeep); }
-          return gr;
-        });
-        ctx.fill();
-        noShadow();
-        ctx.save(); rr(x, y, b.w, b.h, b.h / 2); ctx.clip();
-        ctx.fillStyle = isDanger ? '#C93A28' : COL.goldEdge;
-        ctx.fillRect(x, y + b.h - C.LAYOUT.BTN_EDGE + (pressed ? 2 : 0), b.w, C.LAYOUT.BTN_EDGE * 2);
-        ctx.restore();
-        var fg = isDanger ? '#FFFFFF' : COL.btnText;
-        if (b.disabled) fg = isDanger ? 'rgba(255,255,255,0.55)' : 'rgba(122,74,0,0.45)';
+        var toneKey = b.variant === 'primary' ? 'primary' : b.variant;
+        var tn = (C.BTN.tones && C.BTN.tones[toneKey]) || C.BTN.tones.primary;
+        glossBtn(x, y, b.w, b.h, tn, pressed, !!b.disabled);
+        var fg = b.disabled ? 'rgba(122,96,60,0.55)' : tn.ink;
+        var darkInk = b.variant === 'primary' || b.variant === 'secondary';
         /* v0.59：b.iconInline —— 图标与文字测宽后**整体居中**。
          * 结算页 / 提示面板的「看视频」按钮宽 265~480，旧的「图标钉在左边 56px、
          * 文字居中」会在中间拉出一条空档，像两个不相干的东西。 */
         if (b.icon && b.iconInline) {
           var isz = 34, igap = 9;
-          ctx.save(); ctx.font = font(b.size || 32, '600');
+          ctx.save(); ctx.font = font(b.size || 32, '700', true);
           var tw = ctx.measureText ? meas(String(b.label)) : 0;
           ctx.restore();
           var x0 = b.x - (isz + igap + tw) / 2;
           drawIcon(b.icon, x0 + isz / 2, b.y + dy, fg, b.iconScale || 0.95);
-          text(b.label, x0 + isz + igap, b.y + dy, b.size || 32, fg, 'left', '600');
+          btnText(b.label, x0 + isz + igap, b.y + dy, b.size || 32, fg, 'left', darkInk);
         } else if (b.icon) {
           drawIcon(b.icon, b.x - b.w / 2 + 56, b.y + dy, fg, 0.95);
-          text(b.label, b.x + 18, b.y + dy, b.size || 32, fg, 'center', '600');
+          btnText(b.label, b.x + 18, b.y + dy, b.size || 32, fg, 'center', darkInk);
         } else {
-          text(b.label, b.x, b.y + dy, b.size || 32, fg, 'center', '600');
+          btnText(b.label, b.x, b.y + dy, b.size || 32, fg, 'center', darkInk);
         }
       } else if (b.variant === 'tool') {
         var dis = !!b.disabled;
@@ -4620,15 +4679,15 @@
           ctx.fillStyle = grad('tone|' + Math.round(cy0) + '|' + Math.round(b.h) + '|' +
             (dis ? 'x' : 'n') + (dkT ? 'd' : 'l') + tn.bg1 + tn.bg2, function () {
             var tg = ctx.createLinearGradient(0, cy0, 0, cy0 + b.h);
-            tg.addColorStop(0, dis ? (dkT ? '#2A313D' : '#F8FAFD') : tn.bg1);
-            tg.addColorStop(1, dis ? (dkT ? '#232A35' : '#EEF2F7') : tn.bg2);
+            tg.addColorStop(0, dis ? (dkT ? '#2A313D' : '#F3E8D4') : tn.bg1);
+            tg.addColorStop(1, dis ? (dkT ? '#232A35' : '#E8DAC2') : tn.bg2);
             return tg;
           });
           ctx.fill();
           noShadow();
           ctx.save(); rr(cx0, cy0, b.w, b.h, 30); ctx.clip();
           /* 底部厚边：糖果的"厚度"，也是按下的视觉锚 */
-          ctx.fillStyle = dis ? (dkT ? '#1C222C' : '#E4EAF1') : tn.edge;
+          ctx.fillStyle = dis ? (dkT ? '#1C222C' : '#DCCCAD') : tn.edge;
           ctx.fillRect(cx0, cy0 + b.h - 6, b.w, 9);
           /* 左上柔光 */
           if (ctx.ellipse) {
@@ -4637,14 +4696,27 @@
             ctx.fillStyle = dkT ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.6)'; ctx.fill();
           }
           ctx.restore();
+          /* v0.76：糖果外套一圈深棕细描边 + 内侧奶油高光，和贴纸图标同一套语言 */
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = dis ? 'rgba(150,128,98,0.30)' : 'rgba(104,72,40,0.30)';
+          rr(cx0, cy0, b.w, b.h, 30); ctx.stroke();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = dkT ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.55)';
+          rr(cx0 + 3.5, cy0 + 3.5, b.w - 7, b.h - 7, 26.5); ctx.stroke();
           drawIcon(b.icon, b.x, b.y + dy - 3,
             dis ? COL.disabledIcon : tn.ink, b.iconScale || 1.16);
           ctx.restore();
         } else {
-          rr(x, y, b.w, b.h, 24);
-          ctx.fillStyle = dis ? COL.disabledBg : COL.card;
+          /* 导航类白卡（主页入口 / 返回）：奶油纸面 + 暖棕描边，与卡片同一套材质 */
+          rr(x, y, b.w, b.h, 26);
+          ctx.fillStyle = dis ? COL.disabledBg : COL.rim;
           ctx.fill();
-          ctx.lineWidth = 1.5; ctx.strokeStyle = dis ? COL.disabledBg : COL.cardEdge;
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = dis ? COL.disabledBg : COL.cardEdge;
+          ctx.stroke();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+          rr(x + 3.5, y + 3.5, b.w - 7, b.h - 7, 23);
           ctx.stroke();
           noShadow();
           // v0.4 A3：翻转按钮 tip 汉字已删除，图标恢复满尺寸居中（v0.3.2 布局）
@@ -4659,19 +4731,23 @@
           var bt = String(b.badge);
           if (b.badge > 99) bt = '99+';
           ctx.save();
-          ctx.font = font(16, '700');
+          ctx.font = font(17, '700', true);
           var tw = ctx.measureText ? meas(bt) : 20;
-          var bw2 = Math.max(30, tw + 14), bh2 = 30;
+          var bw2 = Math.max(32, tw + 16), bh2 = 32;
           var bcy = b.y - b.h / 2 + 6 + bh2 / 2 + (pressed ? 2 : 0);
           var bcx = b.x + b.w / 2 - 6 - bw2 / 2;
-          rr(bcx - bw2 / 2, bcy - bh2 / 2, bw2, bh2, bh2 / 2);
-          ctx.fillStyle = COL.gold;
+          /* v0.76：红盘 + 奶油外环 —— 参考图的角标都是这个做法，压在暖棕底上也不糊 */
+          rr(bcx - bw2 / 2 - 2.5, bcy - bh2 / 2 - 2.5, bw2 + 5, bh2 + 5, (bh2 + 5) / 2);
+          ctx.fillStyle = COL.rim;
           ctx.fill();
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+          rr(bcx - bw2 / 2, bcy - bh2 / 2, bw2, bh2, bh2 / 2);
+          ctx.fillStyle = COL.danger || '#D2553C';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = COL.dangerEdge || '#8C2A1B';
           ctx.stroke();
           ctx.restore();
-          text(bt, bcx, bcy + 1, 16, COL.btnText, 'center', '700');
+          textOutlined(bt, bcx, bcy + 1, 17, '#FFF6E4', 'rgba(120,32,18,0.55)', 3, 'center', '700');
         }
       } else if (b.variant === 'ghost') {
         /* v0.8：结算页第三排「重玩 / 回列表」用的无底文字按钮，只保留点击热区 */
@@ -4681,28 +4757,23 @@
         /* v0.65：b.pill —— 与主按钮同款胶囊半径（h/2）。
          * 复活弹窗的「巧币复活」要和上面的橙红「看视频复活」并排成一对，
          * 半径 20 的方胶囊 + h/2 的圆胶囊摆在一起，高度一样也像两种控件。 */
-        var srad = b.pill ? b.h / 2 : 20;
-        rr(x, y, b.w, b.h, srad);
-        ctx.fillStyle = b.disabled ? COL.disabledBg : COL.card; ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = b.disabled ? COL.disabledBg : COL.cardEdge; ctx.stroke();
-        ctx.save(); rr(x, y, b.w, b.h, srad); ctx.clip();
-        ctx.fillStyle = b.disabled ? COL.disabledBg : COL.cardEdge;
-        ctx.fillRect(x, y + b.h - C.LAYOUT.BTN_EDGE + (pressed ? 2 : 0), b.w, C.LAYOUT.BTN_EDGE * 2);
-        ctx.restore();
+        var srad = b.h / 2;
+        var secTone = (C.BTN.tones && C.BTN.tones.secondary) || C.BTN.tones.primary;
+        glossBtn(x, y, b.w, b.h, secTone, pressed, !!b.disabled);
         // v0.8：secondary 也支持左侧图标（分享 / 排行榜），文字随之右移，避免压图标
         // v0.59：iconInline 与主按钮同口径 —— 图标 + 文字整体居中（提示面板的巧币按钮）
-        var sfg = b.disabled ? COL.disabledIcon : COL.text;
+        var sfg = b.disabled ? COL.disabledIcon : secTone.ink;
         if (b.icon && b.iconInline) {
           var isz2 = 34, igap2 = 9;
-          ctx.save(); ctx.font = font(b.size || 30, '500');
+          ctx.save(); ctx.font = font(b.size || 30, '700', true);
           var tw2 = ctx.measureText ? meas(String(b.label)) : 0;
           ctx.restore();
           var x2 = b.x - (isz2 + igap2 + tw2) / 2;
           drawIcon(b.icon, x2 + isz2 / 2, b.y + dy, sfg, b.iconScale || 0.95);
-          text(b.label, x2 + isz2 + igap2, b.y + dy, b.size || 30, sfg, 'left', '500');
+          btnText(b.label, x2 + isz2 + igap2, b.y + dy, b.size || 30, sfg, 'left', true);
         } else {
-          if (b.icon) drawIcon(b.icon, x + 46, b.y + dy, COL.text, 0.86);
-          text(b.label, b.x + (b.icon ? 20 : 0), b.y + dy, b.size || 30,
+          if (b.icon) drawIcon(b.icon, x + 46, b.y + dy, sfg, 0.86);
+          btnText(b.label, b.x + (b.icon ? 20 : 0), b.y + dy, b.size || 30,
             sfg, 'center', '500');
         }
       }
@@ -4725,13 +4796,61 @@
       ctx.beginPath(); ctx.arc(-rad * 0.28, -rad * 0.32, rad * 0.34, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(255,255,255,0.42)'; ctx.fill();
     }
+    /* v0.76 贴纸描边：每个图标先画一遍「深棕描边层」，再画一遍「上色层」。
+     * 22 个分支的形状一行都没改 —— 靠临时接管 ctx 的 stroke/fill：
+     *   描边层：stroke 加宽后涂深棕；fill 改成「沿路径描一圈粗边」再涂深棕
+     *   上色层：原样
+     * 个别宿主不允许改写 ctx 方法时（赋值静默失败），stickerOK=false，
+     * 直接退化成单遍上色 —— 只是没有描边，绝不会画错或画空。 */
+    var iconPhase = 0;
+    var stickerOK = null;
+    function stickerPatch() {
+      if (stickerOK !== null) return stickerOK;
+      var oStroke = ctx.stroke, oFill = ctx.fill;
+      var ST_OUT = (C.ICON && C.ICON.out) || 2.8;
+      var ST_COLOR = (C.ICON && C.ICON.color) || 'rgba(74,46,26,0.92)';
+      var pStroke = function () {
+        if (iconPhase === 1) {
+          var lw = ctx.lineWidth, ss = ctx.strokeStyle;
+          ctx.lineWidth = (lw || 3) + ST_OUT * 2;
+          ctx.strokeStyle = ST_COLOR;
+          oStroke.call(ctx);
+          ctx.lineWidth = lw; ctx.strokeStyle = ss;
+          return;
+        }
+        oStroke.call(ctx);
+      };
+      var pFill = function () {
+        if (iconPhase === 1) {
+          var lw = ctx.lineWidth, ss = ctx.strokeStyle;
+          ctx.lineWidth = ST_OUT * 2;
+          ctx.strokeStyle = ST_COLOR;
+          oStroke.call(ctx);
+          ctx.lineWidth = lw; ctx.strokeStyle = ss;
+          return;
+        }
+        oFill.call(ctx);
+      };
+      try {
+        ctx.stroke = pStroke;
+        ctx.fill = pFill;
+        stickerOK = (ctx.stroke === pStroke && ctx.fill === pFill);
+      } catch (e) { stickerOK = false; }
+      return stickerOK;
+    }
     function drawIcon(name, cx, cy, color, s) {
       s = s || 1;
+      /* 低端机（quality.tier=0）不跑描边层：双遍绘制会把 stroke/fill 的调用数翻一倍，
+       * 对填充率吃紧的机型不划算，宁可少一层描边也要稳帧。 */
+      var stickerOn = !!(C.ICON && C.ICON.sticker) && !(state.quality && state.quality.tier === 0);
+      var useSticker = stickerOn && stickerPatch();
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(s, s);
-      ctx.strokeStyle = color; ctx.fillStyle = color;
-      ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      for (var pass = useSticker ? 1 : 2; pass <= 2; pass++) {
+        iconPhase = pass;
+        ctx.strokeStyle = color; ctx.fillStyle = color;
+        ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       /* v0.37：旧 back 分支用的 r=22 已随细 chevron 一起删掉，这里不再留无用局部量。 */
 
       /* ---------- 彩色徽章系：巧币 / 体力 / 查找 / 排行榜 / 在线奖励 / 礼物 ---------- */
@@ -4995,6 +5114,8 @@
         ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 9); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.stroke();
       }
+      }
+      iconPhase = 0;
       ctx.restore();
     }
 
@@ -5347,18 +5468,18 @@
         ctx.shadowColor = V.titleGlowColor || 'rgba(255,255,255,0.55)';
         ctx.shadowBlur = qShadow(22);
       }
-      /* v0.28：标题换成「华文彩云」字体 + 黑色描边 + 白色填充（用户指定）。
-       * 描边画两遍：先粗黑边，再内收一档提亮边缘，字体再花哨也压得住动态背景。 */
-      ctx.font = '700 78px ' + (V.titleFontFamily || '"STCaiyun","华文彩云",serif');
+      /* v0.76：品牌名跟着「奶油木盒」走 —— 展示字体（站酷快乐体子集）+ 奶油字 + 深棕描边，
+       * 像一块刻在木牌上的字，不再用华文彩云的镂空花体（与温馨木盒完全两套气质）。 */
+      ctx.font = V.titleFontFamily ? ('700 78px ' + V.titleFontFamily) : font(78, '700', true);
       ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
       ctx.lineJoin = 'round';
       if (V.titleStroke) {
         ctx.lineWidth = V.titleStroke;
-        ctx.strokeStyle = V.titleStrokeColor || '#141821';
+        ctx.strokeStyle = V.titleStrokeColor || COL.woodDark || '#6B4223';
         ctx.strokeText(C.BRAND.name, 0, 0);
       }
       ctx.shadowBlur = qShadow(0);
-      ctx.fillStyle = V.titleFill || '#FFFFFF';
+      ctx.fillStyle = V.titleFill || COL.cream || '#FFF4D8';
       ctx.fillText(C.BRAND.name, 0, 0);
       ctx.restore();
       text(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26, COL.textSub, 'center');
@@ -5399,7 +5520,7 @@
           else ctx.lineTo(d.pts[k][0], d.pts[k][1]);
         }
         ctx.closePath();
-        shadow(12, 4, 'rgba(44,58,75,0.13)');
+        shadow(12, 4, 'rgba(96,64,32,0.13)');
         ctx.fillStyle = d.c;
         ctx.fill();
         noShadow();
@@ -5434,7 +5555,7 @@
         var pw = pillW;
         var ph = HU.pillH;
         ctx.save();
-        shadow(10, 4, 'rgba(44,58,75,0.22)');
+        shadow(10, 4, 'rgba(96,64,32,0.24)');
         rr(px, rowY - ph / 2, pw, ph, ph / 2);
         /* v0.38：夜间护眼（深底）下用半透明白底，深底深胶囊会糊在一起 */
         ctx.fillStyle = (state.darkUi && HU.pillFillDark) ? HU.pillFillDark : HU.pillFill;
@@ -5590,13 +5711,13 @@
       function setEntryLabel(label, x, y, sel, size) {
         var dark = state.darkUi || state.darkFx;
         ctx.save();
-        ctx.font = '700 ' + (size || 38) + 'px ' + (V.titleFontFamily || '"STCaiyun","华文彩云",serif');
+        ctx.font = V.titleFontFamily ? ('700 ' + (size || 38) + 'px ' + V.titleFontFamily) : font(size || 38, '700', true);
         ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.lineWidth = 3; ctx.lineJoin = 'round';
-        ctx.strokeStyle = dark ? 'rgba(18,24,34,0.55)' : 'rgba(255,255,255,0.9)';
+        ctx.strokeStyle = dark ? 'rgba(18,24,34,0.55)' : 'rgba(255,250,238,0.9)';
         ctx.strokeText(label, x, y);
         /* 夜间护眼是深卡片：选中用暖金、未选中用浅墨，否则深底深字看不见 */
-        ctx.fillStyle = dark ? (sel ? '#F3C87E' : '#DCE6F5') : (sel ? '#7A4A00' : '#3E4C60');
+        ctx.fillStyle = dark ? (sel ? '#F3C87E' : '#DCE6F5') : (sel ? '#7A4A00' : '#4A3220');
         ctx.fillText(label, x, y);
         ctx.restore();
       }
@@ -5608,14 +5729,15 @@
         addHit(x, yy, w, h, id);
         ctx.save();
         /* 底部投影 + 选中态外发光 */
-        ctx.shadowColor = sel ? hexA(COL.gold || '#FFB93D', dark ? 0.34 : 0.5) : (dark ? 'rgba(0,0,0,0.34)' : 'rgba(40,50,80,0.20)');
+        ctx.shadowColor = sel ? hexA(COL.gold || '#FFB93D', dark ? 0.34 : 0.5) : (dark ? 'rgba(0,0,0,0.34)' : 'rgba(96,64,32,0.22)');
         ctx.shadowBlur = qShadow(sel ? 26 : 14); ctx.shadowOffsetY = 5;
         var g = ctx.createLinearGradient(x - w / 2, yy - h / 2, x + w / 2, yy + h / 2);
         if (dark) {
           if (sel) { g.addColorStop(0, '#4A4334'); g.addColorStop(1, '#3A3427'); }
           else { g.addColorStop(0, '#323B4A'); g.addColorStop(1, '#28303D'); }
-        } else if (sel) { g.addColorStop(0, '#FFFDF6'); g.addColorStop(1, '#FFE9C4'); }
-        else { g.addColorStop(0, '#FFFFFF'); g.addColorStop(1, '#EDF1FA'); }
+        } else if (sel) { g.addColorStop(0, '#FFFDF6'); g.addColorStop(1, '#FFE4B8'); }
+        /* v0.76：未选中也要是纸，不能是白+淡蓝（整页暖色里唯一的冷块） */
+        else { g.addColorStop(0, '#FFFCF2'); g.addColorStop(1, '#F6E7CD'); }
         rr(x - w / 2, yy - h / 2, w, h, 24); ctx.fillStyle = g; ctx.fill();
         ctx.shadowBlur = qShadow(0); ctx.shadowOffsetY = 0;
         /* 顶部高光条：玻璃质感（深色皮肤上压到很淡，避免整块发白） */
@@ -5634,7 +5756,7 @@
         rr(x - w / 2, yy - h / 2, w, h, 24);
         ctx.lineWidth = sel ? 4 : 2;
         ctx.strokeStyle = sel ? (COL.goldEdge || '#E5962D')
-          : (dark ? 'rgba(160,178,205,0.42)' : 'rgba(150,168,205,0.55)');
+          : (dark ? 'rgba(160,178,205,0.42)' : 'rgba(201,168,118,0.9)');
         ctx.stroke();
         ctx.restore();
         /* 徽章 + 华文彩云汉字：卡片缩小后整体左收、字号降一档，右侧给勾选灯留位 */
@@ -5757,7 +5879,8 @@
       var bb = { id: 'back_home', x: 70, y: by + 8, w: 76, h: 76, variant: 'tool', icon: 'back' };
       addHit(bb.x, bb.y, bb.w, bb.h, 'back_home');
       drawButton(bb);
-      text('关卡', C.DESIGN.w / 2, by + 8, 40, COL.text, 'center', '600');
+      /* v0.76：关卡页顶栏也用同一块木牌（原来是浮在背景上的一行字） */
+      titlePlate('关卡', C.DESIGN.w / 2, by + 8, 206, 76, 36);
 
       var nCh = chapterCount();
       var page = Math.max(0, Math.min(state.lvPage || 0, nCh - 1));
@@ -5896,10 +6019,10 @@
         var ty = trackY + (trackH - th) * (sc / (contentH - viewH || 1));
         ctx.save();
         rr(trackX - 3, trackY, 6, trackH, 3);
-        ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.10)' : 'rgba(44,58,75,0.06)';
+        ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.10)' : 'rgba(96,64,32,0.06)';
         ctx.fill();
         rr(trackX - 3, ty, 6, th, 3);
-        ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.34)' : 'rgba(44,58,75,0.22)';
+        ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.34)' : 'rgba(96,64,32,0.22)';
         ctx.fill();
         ctx.restore();
       }
@@ -5982,7 +6105,7 @@
       for (var k = 0; k < rows.length; k++) {
         var r = rows[k], rowY = cy - (M.topShift || 0) + (k - 0.5) * M.rowGap;
         ctx.save();
-        shadow(8, 3, 'rgba(44,58,75,0.20)');
+        shadow(8, 3, 'rgba(96,64,32,0.20)');
         rr(x, rowY - ph / 2, wEach, ph, ph / 2);
         /* v0.38：与主页 HUD 一致 —— 夜间护眼深底改用半透明白胶囊 */
         ctx.fillStyle = (state.darkUi && M.pillFillDark) ? M.pillFillDark : M.pillFill;
@@ -6262,7 +6385,7 @@
       var bottom = B.y + (B.h || B.size);
       var r = 1.2;
       ctx.save();
-      ctx.fillStyle = 'rgba(44,58,75,' + (F.dotAlpha || 0.1) + ')';
+      ctx.fillStyle = 'rgba(96,64,32,' + (F.dotAlpha || 0.1) + ')';
       /* 360 多个点如果每个都 fillRect，就是每帧 360 次绘制调用（稳态帧总调用数会翻倍）。
        * 合成一条路径再 fill 一次：机器上看是 1 次绘制，人眼看完全一样。 */
       ctx.beginPath();
@@ -6354,9 +6477,9 @@
       var x = B.x + Q.dx, y = B.y + Q.dy, w = Q.w, h = Q.h;
 
       ctx.save();
-      shadow(14, 5, 'rgba(86,108,140,0.22)');
+      shadow(14, 5, 'rgba(96,64,32,0.22)');
       rr(x, y, w, h, 20);
-      ctx.fillStyle = '#FCFDFF';
+      ctx.fillStyle = COL.rim;
       ctx.fill();
       noShadow();
       ctx.restore();
@@ -6364,7 +6487,7 @@
       ctx.save();
       rr(x, y, w, h, 20);
       ctx.lineWidth = 2;
-      ctx.strokeStyle = '#E9EFF7';
+      ctx.strokeStyle = COL.cardEdge;
       ctx.stroke();
       ctx.restore();
 
@@ -6379,7 +6502,7 @@
         var sc = Math.min(tw / bw, th / bh);
         var ccx = x + w / 2, ccy = y + topPad + th / 2;
         var mcx = (b[0] + b[2]) / 2, mcy = (b[1] + b[3]) / 2;
-        paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, { base: '#D9E3F0', strokeW: 2.5 });
+        paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, { base: '#E3CFAE', strokeW: 2.5 });
       }
 
       /* 关名（截断兜底）：右下角让位给放大镜角标 */
@@ -6392,7 +6515,7 @@
         nm += '…';
       }
       ctx.restore();
-      text(nm, x + w / 2, y + h - 22, 16, '#8A97A8', 'center', '500');
+      text(nm, x + w / 2, y + h - 22, 16, COL.textSub, 'center', '500');
 
       /* 放大镜角标：提示「点这里看大图」。
        * v0.69：从卡片右上挪到底部关名行的右端 —— 原位置正压在剪影的右上块上
@@ -6400,10 +6523,10 @@
       var zx = x + w - 26, zy = y + h - 22;
       ctx.save();
       ctx.beginPath(); ctx.arc(zx, zy, 13, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(242,246,252,0.96)'; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = '#FFFFFF'; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,252,242,0.96)'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#FFF6E4'; ctx.stroke();
       ctx.beginPath(); ctx.arc(zx - 1.5, zy - 1.5, 4.5, 0, Math.PI * 2);
-      ctx.lineWidth = 2; ctx.strokeStyle = '#8FA2B8'; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = COL.textSub; ctx.stroke();
       ctx.beginPath(); ctx.moveTo(zx + 2, zy + 2); ctx.lineTo(zx + 6, zy + 6);
       ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.stroke();
       ctx.restore();
@@ -6420,14 +6543,14 @@
       var ck = Math.round(x) + '_' + Math.round(y);
       if (!drawClip._g || drawClip._k !== ck) {
         var ng = ctx.createLinearGradient(0, y, 0, y + h);
-        ng.addColorStop(0, '#A7B2C0');
-        ng.addColorStop(0.52, '#6B7785');
-        ng.addColorStop(1, '#4F5B69');
+        ng.addColorStop(0, '#F3DCB0');
+        ng.addColorStop(0.52, '#B98C4A');
+        ng.addColorStop(1, '#8A5F28');
         drawClip._g = ng; drawClip._k = ck;
       }
       var g = drawClip._g;
       ctx.save();
-      shadow(8, 4, 'rgba(44,58,75,0.32)');
+      shadow(8, 4, 'rgba(96,64,32,0.32)');
       rr(x, y, w, h, 12);
       ctx.fillStyle = g;
       ctx.fill();
@@ -6572,7 +6695,7 @@
         /* v0.38：深色皮肤无纸质图时也铺深色纸面，纹路改成极淡白色 */
         var dkPaper = !!state.darkUi;
         if (dkPaper) { ctx.fillStyle = COL.board; ctx.fillRect(B.x, B.y, B.size, BH); }
-        ctx.strokeStyle = dkPaper ? 'rgba(255,255,255,0.035)' : 'rgba(44,58,75,0.022)'; ctx.lineWidth = 1;
+        ctx.strokeStyle = dkPaper ? 'rgba(255,255,255,0.035)' : 'rgba(96,64,32,0.022)'; ctx.lineWidth = 1;
         var rows = Math.round(BH / 27);
         for (var i = 0; i < rows; i++) {
           var yy = B.y + 20 + i * 27;
@@ -6724,7 +6847,7 @@
       if (!state.free) {
       var P = LAY.PROGRESS;
       ctx.save();
-      ctx.strokeStyle = 'rgba(44,58,75,0.065)';
+      ctx.strokeStyle = 'rgba(96,64,32,0.065)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(B.x + 26, B.y + B.size + 24);
@@ -6765,7 +6888,7 @@
         var mw = (ctx.measureText ? meas(state.msg) : 200) + 52;
         var my = LAY.BOARD.y + LAY.BOARD.size - 60;
         rr(C.DESIGN.w / 2 - mw / 2, my - 27, mw, 54, 27);
-        ctx.fillStyle = 'rgba(44,58,75,0.82)';
+        ctx.fillStyle = 'rgba(96,64,32,0.82)';
         ctx.fill();
         text(state.msg, C.DESIGN.w / 2, my, 26, '#FFFFFF', 'center', '500');
         ctx.restore();
@@ -6788,12 +6911,15 @@
        * 底色两档渐变 + 一支深色"厚度边"，图标取同色系深一档；
        * 提示按钮固定黄色（用户指定：黄色灯泡）。 */
       var TOOL_TONE = {
-        rot_ccw: { bg1: '#EAF6FF', bg2: '#D2EAFB', edge: '#AED6F2', ink: '#3E9BD8' },
-        rot_cw:  { bg1: '#E9FBF3', bg2: '#D0F2E4', edge: '#B0E2CF', ink: '#33AC84' },
-        flip:    { bg1: '#F5EFFF', bg2: '#E7DAFE', edge: '#D2BEF7', ink: '#8A68E0' },
-        hint:    { bg1: '#FFF9E4', bg2: '#FFEDBC', edge: '#FFDA8C', ink: '#F2A73B' },
+        /* v0.76：五枚全部改成「同一张奶油卡 + 各自一支 accent 图标色」。
+         * 原来那套冷蓝 / 薄荷 / 淡紫在白卡上像糖果，压在奶油纸上就是三种不同的塑料；
+         * 参考图的做法也是这样：卡片只有一种材质，颜色全部交给图标。 */
+        rot_ccw: { bg1: '#FFFCF3', bg2: '#F8EAD2', edge: '#E2C79B', ink: '#3E8E86' },
+        rot_cw:  { bg1: '#FFFCF3', bg2: '#F8EAD2', edge: '#E2C79B', ink: '#5C8F35' },
+        flip:    { bg1: '#FFFCF3', bg2: '#F8EAD2', edge: '#E2C79B', ink: '#A2662F' },
+        hint:    { bg1: '#FFF7DE', bg2: '#FFE7AE', edge: '#E5C687', ink: '#C2840F' },
         /* v0.71：刷新按钮下线，原位置改为返回（沿用 v0.37 的奶白糖果底） */
-        back_levels: { bg1: '#FFF3E6', bg2: '#FFE2C7', edge: '#FFC79E', ink: '#E07B3A' }
+        back_levels: { bg1: '#FFFCF3', bg2: '#F8EAD2', edge: '#E2C79B', ink: '#B25C34' }
       };
       /* v0.38 夜间护眼：同色系的深色糖，图标 accent 提亮保持可辨（奶白底在深色页里最刺眼） */
       var TOOL_TONE_DARK = {
@@ -7042,7 +7168,7 @@
      *   否则又会出现「浅纸配浅墨」或「深纸配深墨」。 */
     function inkOnCard(sub) {
       if (state.darkUi) return sub ? (COL.textSub || '#B9C6E6') : (COL.text || '#E4EBF8');
-      return sub ? '#5A687C' : '#2C3A4B';
+      return sub ? '#5A687C' : COL.text;
     }
 
     /* 颜色明暗调整：pct>0 提亮、pct<0 压暗（板件霓虹样式用） */
@@ -7357,7 +7483,7 @@
       lx = Math.max(bL, Math.min(bR, lx));
       ly = Math.max(bTop, Math.min(bBot, ly));
       rr(lx - lw / 2, ly - lh / 2, lw, lh, lh / 2);
-      ctx.fillStyle = 'rgba(44,58,75,0.86)';
+      ctx.fillStyle = 'rgba(96,64,32,0.86)';
       ctx.fill();
       text(label, lx, ly + 1, 21, '#FFFFFF', 'center', '600');
 
@@ -7405,7 +7531,7 @@
       if (py < C.LAYOUT.PROGRESS.y + 40) py = maxY + 34;
       var pw = 132, ph = 46;
       rr(sp.x - pw / 2, py - ph / 2, pw, ph, ph / 2);
-      ctx.fillStyle = 'rgba(44,58,75,0.88)';
+      ctx.fillStyle = 'rgba(96,64,32,0.88)';
       ctx.fill();
       text(C.HINT.labels.use, sp.x, py + 1, 24, '#FFFFFF', 'center', '600');
       ctx.restore();
@@ -7430,28 +7556,108 @@
 
     /* 白卡纸盒：底 #FFFFFF + 1px 边 + 顶部暖色渐变 + 外投影
      * 策划 6.5.1；零图片（原 panel_card.png 已取消），结算/设置/关卡格复用 */
+    /* v0.76 奶油纸卡：外圈奶油亮边 + 内层纸面 + 双描边 + 投影。
+     * 参考图的卡片不是一个「白圆角块」，而是四层：
+     *   ① 外投影（大、散、暖棕）
+     *   ② 外圈：比纸面更亮的奶油色，宽 rimW，形成"卡纸卷边"
+     *   ③ 内纸面：略深一档的奶油，四角半径收一圈
+     *   ④ 两圈细线：外圈暖棕描边（3px）+ 内圈极淡棕线（1.5px）
+     * 调用签名不变（x,y,w,h,r,opts），opts.fill 改的是内纸面颜色。 */
     function cardBox(x, y, w, h, r, opts) {
       opts = opts || {};
+      var rimW = opts.rimW == null ? (C.CARD.rimW || 7) : opts.rimW;
+      var rad = Math.min(r, w / 2, h / 2);
+
+      /* ①+② 外投影 + 外圈 */
       ctx.save();
-      shadow(C.CARD.shadowBlur, C.CARD.shadowDy, C.CARD.shadow);
-      rr(x, y, w, h, r);
-      ctx.fillStyle = opts.fill || COL.card;
+      shadow(C.CARD.shadowBlur, C.CARD.shadowDy, opts.shadow || C.CARD.shadow);
+      rr(x, y, w, h, rad);
+      ctx.fillStyle = opts.rim || COL.rim || '#FFFAEE';
       ctx.fill();
       noShadow();
+      ctx.restore();
+
+      /* ③ 内纸面 */
+      var ix = x + rimW, iy = y + rimW, iw = w - rimW * 2, ih = h - rimW * 2;
+      var irad = Math.max(2, rad - rimW * 0.8);
+      rr(ix, iy, iw, ih, irad);
+      ctx.fillStyle = opts.fill || COL.face || COL.card;
+      ctx.fill();
+
+      /* 内纸面顶部一道柔光，让它不是一块死平色 */
+      ctx.save();
+      rr(ix, iy, iw, ih, irad);
+      ctx.clip();
+      var gh = ih * (C.CARD.topGlowH || 0.22);
+      var g = grad('card|glow|' + Math.round(y) + '|' + Math.round(h), function () {
+        var gg = ctx.createLinearGradient(0, iy, 0, iy + gh);
+        gg.addColorStop(0, C.CARD.topGlow);
+        gg.addColorStop(1, 'rgba(255,255,255,0)');
+        return gg;
+      });
+      ctx.fillStyle = g;
+      ctx.fillRect(ix, iy, iw, gh);
+      ctx.restore();
+
+      /* ④ 双描边 */
+      ctx.save();
       ctx.lineWidth = C.CARD.edgeW;
       ctx.strokeStyle = opts.edge || C.CARD.edge;
+      rr(x + C.CARD.edgeW / 2, y + C.CARD.edgeW / 2, w - C.CARD.edgeW, h - C.CARD.edgeW, rad - 1);
+      ctx.stroke();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(201,168,118,0.55)';
+      rr(ix, iy, iw, ih, irad);
       ctx.stroke();
       ctx.restore();
-      // 顶部一道极淡暖色渐变，高度约卡片高度的 30%
+    }
+
+    /* v0.76 木牌标题：深木渐变 + 顶部一条木纹高光 + 两端黄铜铆钉。
+     * 弹窗标题原来是一枚白胶囊，压在奶油卡上几乎看不见；
+     * 换成木牌后与木盒主题咬合，也是参考图里最显眼的那一件。 */
+    function woodPlaque(cx, cy, w, h) {
+      var x = cx - w / 2, y = cy - h / 2, rad = Math.min(h / 2, 26);
       ctx.save();
-      rr(x, y, w, h, r);
-      ctx.clip();
-      var gh = h * C.CARD.topGlowH;
-      var g = ctx.createLinearGradient(0, y, 0, y + gh);
-      g.addColorStop(0, C.CARD.topGlow);
-      g.addColorStop(1, 'rgba(255,185,61,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x, y, w, gh);
+      shadow(12, 5, 'rgba(76,48,24,0.28)');
+      rr(x, y, w, h, rad);
+      ctx.fillStyle = grad('wood|' + Math.round(w) + '|' + Math.round(h), function () {
+        var gg = ctx.createLinearGradient(0, y, 0, y + h);
+        gg.addColorStop(0, '#A97A49');
+        gg.addColorStop(0.42, '#8A5A33');
+        gg.addColorStop(1, '#6B4223');
+        return gg;
+      });
+      ctx.fill();
+      noShadow();
+      /* 顶部木纹高光 */
+      ctx.save();
+      rr(x, y, w, h, rad); ctx.clip();
+      ctx.fillStyle = 'rgba(255,236,200,0.20)';
+      ctx.fillRect(x, y + 3, w, h * 0.26);
+      ctx.restore();
+      /* 外描边 */
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#553317';
+      rr(x, y, w, h, rad);
+      ctx.stroke();
+      /* 内侧亮边 */
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255,226,180,0.28)';
+      rr(x + 5, y + 5, w - 10, h - 10, Math.max(2, rad - 5));
+      ctx.stroke();
+      /* 两端铆钉 */
+      if (w > 150) {
+        rivet(x + 26, cy); rivet(x + w - 26, cy);
+      }
+      ctx.restore();
+    }
+    function rivet(cx, cy) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, 5.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#E8C88F'; ctx.fill();
+      ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(92,58,26,0.65)'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx - 1.4, cy - 1.6, 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,248,226,0.9)'; ctx.fill();
       ctx.restore();
     }
 
@@ -7487,7 +7693,7 @@
         }
         ctx.closePath();
         ctx.save();
-        shadow(10, 3, 'rgba(44,58,75,0.18)');
+        shadow(10, 3, 'rgba(96,64,32,0.18)');
         ctx.fillStyle = pc.color || COL.gold;
         ctx.fill();
         noShadow();
@@ -7597,7 +7803,7 @@
       /* ---- 成品图案：白底框 + 四块板原色，进场缩放弹出 ---- */
       var boxW = W.shapeBox, boxH = W.shapeBox, bx = C.DESIGN.w / 2, byc = W.shapeY + dy;
       ctx.save();
-      shadow(16, 6, 'rgba(44,58,75,0.10)');
+      shadow(16, 6, 'rgba(96,64,32,0.10)');
       rr(bx - boxW / 2, byc - boxH / 2, boxW, boxH, 26);
       ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.fill();
       noShadow(); ctx.restore();
@@ -8025,7 +8231,8 @@
        * 排行榜是静态页，没有任何信息要靠滑入表达。 */
       var dy = 0;
       drawCard(C.DESIGN.w / 2, cy + dy, W, H, 34);
-      text('排行榜', C.DESIGN.w / 2, R.title.y + dy, R.title.size, COL.text, 'center', '700');
+      /* v0.76：标题改木牌，压在卡片顶边 */
+      titlePlate('排行榜', C.DESIGN.w / 2, cy - H / 2 + dy, 236, 84, 40);
 
       /* 页签：3×176，gap 10，y=495（v0.65 只改文案与单位，位置不动） */
       var tw = 176, gap = 10, tx0 = C.DESIGN.w / 2 - (tw * 3 + gap * 2) / 2;
@@ -8138,7 +8345,8 @@
        * 设计稿 1624 高，卡片上下各留 406，仍不会压到安全区。 */
       drawCard(C.DESIGN.w / 2, DH() / 2, 588, 812, 32);
       var cy = DH() / 2;
-      text('设置', C.DESIGN.w / 2, cy - 352, 44, COL.text, 'center', '600');
+      /* v0.76：标题搬到卡顶做成木牌，卡内原来那行 44px 大字的位置让给资料卡 */
+      titlePlate('设置', C.DESIGN.w / 2, cy - 406, 214, 84, 40);
 
       /* ---- 玩家资料卡：头像 + 昵称 + 一行状态 ---- */
       var cw = P.card.w, ch = P.card.h, ccy = cy + P.card.dy;
@@ -8219,24 +8427,36 @@
       drawCard(C.DESIGN.w / 2, cy, w, h, 32);
       return cy;
     }
-    /* 胶囊标题（参考图：白底圆角小牌叠在卡片顶边） */
-    function sheetTitle(txt, cy, cardH) {
-      var tw = 220, th = 84, ty = cy - cardH / 2;
+    /* v0.76 木牌标题：不再是白胶囊，改成压住卡片顶边的木牌（见 woodPlaque） */
+    function titlePlate(txt, cx, cy, w, h, size) {
       ctx.save();
-      shadow(10, 3, COL.shadow);
-      rr(C.DESIGN.w / 2 - tw / 2, ty - th / 2, tw, th, th / 2);
-      ctx.fillStyle = COL.card; ctx.fill();
-      noShadow(); ctx.restore();
-      text(txt, C.DESIGN.w / 2, ty, 40, COL.text, 'center', '700');
-    }
-    /* 圆形关闭按钮（卡片底部） */
-    function sheetClose(vy, id) {
-      ctx.save();
-      ctx.beginPath(); ctx.arc(C.DESIGN.w / 2, vy, 40, 0, Math.PI * 2);
-      ctx.fillStyle = COL.card; ctx.fill();
+      ctx.font = font(size || 38, '700', true);
+      var need = (ctx.measureText ? meas(txt) : 0) + 96;
       ctx.restore();
-      drawIcon('close', C.DESIGN.w / 2, vy, COL.textSub, 1.15);
-      addHit(C.DESIGN.w / 2, vy, 100, 100, id || 'close_sheet');
+      woodPlaque(cx, cy, Math.max(w || 0, need), h || 84);
+      textOutlined(txt, cx, cy + 1, size || 38, COL.cream, 'rgba(58,34,14,0.55)', 5, 'center', '700');
+    }
+    function sheetTitle(txt, cy, cardH) {
+      titlePlate(txt, C.DESIGN.w / 2, cy - cardH / 2, 220, 88, 40);
+    }
+    /* 圆形关闭按钮（卡片底部）：奶油外圈 + 红盘 + 白叉，压在木牌同一套语言里 */
+    function sheetClose(vy, id) {
+      var cx = C.DESIGN.w / 2;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, vy, 40, 0, Math.PI * 2);
+      ctx.fillStyle = COL.rim; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(201,168,118,0.75)'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, vy, 33, 0, Math.PI * 2);
+      ctx.fillStyle = grad('close|' + Math.round(vy), function () {
+        var g = ctx.createLinearGradient(0, vy - 33, 0, vy + 33);
+        g.addColorStop(0, '#E4705A'); g.addColorStop(1, '#C3402B');
+        return g;
+      });
+      ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#8C2A1B'; ctx.stroke();
+      ctx.restore();
+      drawIcon('close', cx, vy, '#FFF6E4', 1.15);
+      addHit(cx, vy, 100, 100, id || 'close_sheet');
     }
     /* 模拟广告进度层（挡住弹窗按钮，结束后自动发奖） */
     function adLayer() {
@@ -8772,7 +8992,7 @@
       var r = box / 2;
       ctx.save();
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.10)' : 'rgba(44,58,75,0.05)';
+      ctx.fillStyle = state.darkUi ? 'rgba(255,255,255,0.10)' : 'rgba(96,64,32,0.05)';
       ctx.fill();
       ctx.lineWidth = 1.6; ctx.strokeStyle = hexA(COL.gold, 0.55); ctx.stroke();
       ctx.clip();
@@ -9237,7 +9457,7 @@
       var cx = x + (boxW || 170) / 2 - 22;
       var cy = y - (boxH || 168) / 2 + 20;
       ctx.save();
-      shadow(4, 2, 'rgba(44,58,75,0.25)');
+      shadow(4, 2, 'rgba(96,64,32,0.25)');
       ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2);
       ctx.fillStyle = COL.gold; ctx.fill();
       noShadow();
@@ -9351,7 +9571,7 @@
       ctx.globalAlpha = a;
       var tw = Math.min(560, 40 + state.toast.text.length * 26);
       rr(C.DESIGN.w / 2 - tw / 2, DH() - 300, tw, 68, 34);
-      ctx.fillStyle = 'rgba(44,58,75,0.90)'; ctx.fill();
+      ctx.fillStyle = 'rgba(96,64,32,0.90)'; ctx.fill();
       text(state.toast.text, C.DESIGN.w / 2, DH() - 266, 26, '#FFFFFF', 'center', '600');
       ctx.restore();
     }

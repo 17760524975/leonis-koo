@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>shot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./css/style.css">
+<script>
+/* v0.76 UI 截图用临时页（不进包）：加载同一套脚本，然后按 ?s= 把游戏切到指定画面。
+ * 只读 __game 的公开字段与 _debug，不改产品代码。 */
+window.__errs = [];
+window.onerror = function (m) { window.__errs.push(String(m)); };
+</script>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+  <div id="safe-probe" aria-hidden="true"></div>
+</div>
+<script src="./js/config.js"></script>
+<script src="./js/geom.js"></script>
+<script src="./js/judge.js"></script>
+<script src="./js/levels.js"></script>
+<script src="./js/core.js"></script>
+<script src="./js/cloud.js"></script>
+<script src="./js/ad.js"></script>
+<script src="./js/game.js"></script>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var want = q.get('s') || 'home';
+  var tries = 0;
+  var iv = setInterval(function () {
+    if (!window.__game || ++tries > 80) { clearInterval(iv); return; }
+    clearInterval(iv);
+    /* 等 boot 真正跑完再切画面：boot 里会 go('home')，太早设置会被它覆盖 */
+    setTimeout(function () {
+      try {
+        var g = window.__game, s = g.state, D = g._debug;
+        if (want === 'home') { s.page = 'home'; s.overlay = null; }
+        else if (want === 'settings') { s.page = 'home'; D.fireBtn('settings'); }
+        else if (want === 'shop') { s.page = 'home'; D.fireBtn('entry_skin'); }
+        else if (want === 'online') { s.page = 'home'; D.fireBtn('online_claim'); }
+        else if (want === 'levels') { s.page = 'levels'; s.overlay = null; }
+        else if (want === 'play') { D.setupLevel(2); s.page = 'play'; s.overlay = null; }
+        else if (want === 'hint') { D.setupLevel(2); s.page = 'play'; s.overlay = 'hint'; }
+        else if (want === 'result') { D.setupLevel(0); s.page = 'play'; setTimeout(function () { try { D.win(); } catch (e) {} }, 200); }
+        document.title = 'ok:' + want + '/' + (s.overlay || s.page);
+      } catch (e) {
+        document.title = 'err:' + want + ':' + e.message;
+      }
+    }, 500);
+  }, 60);
+})();
+</script>
+</body>
+</html>

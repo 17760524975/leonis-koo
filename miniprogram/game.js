@@ -1035,6 +1035,17 @@ try {
   if (wx.onShow) wx.onShow(function () { if (unlocked && enabled.bgm) loadBgmPkg(); });
 } catch (e) {}
 
+/* ---------------- v0.76 展示字体 ----------------
+ * 站酷快乐体子集（assets/fonts/qiao-display.ttf，约 244KB，SIL OFL 1.1）。
+ * wx.loadFont 是同步注册、返回可用的字体族名；拿到后写回 CONFIG.FONT.display，
+ * core 的 font() 每次都现取这个字符串，所以下一帧就是新字体。
+ * 失败（基础库不支持 / 文件缺失）就保持圆体回退栈，不会画成豆腐块。 */
+try {
+  var _fontFile = (CONFIG.FONT && CONFIG.FONT.file) || 'assets/fonts/qiao-display.ttf';
+  var _fontFam = wx.loadFont ? wx.loadFont(_fontFile) : '';
+  if (_fontFam) CONFIG.FONT.display = '"' + _fontFam + '",' + CONFIG.FONT.displayFallback;
+} catch (e) {}
+
 /* ---------------- 启动 ---------------- */
 function boot() {
   var game = core({

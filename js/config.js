@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.75',
+    version: 'v0.76',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -153,12 +153,14 @@
         pillH: 56, pillDx: 6,             // 胶囊高 / 左端相对图标中心的偏移
         padL: 34, padR: 26,               // 胶囊内左右留白（左侧要容下压在端头的图标）
         fontSize: 30, fontWeight: '700',  // 两行同字号同字重（v0.6 是 32 与 26）
-        textColor: '#FFFFFF',
-        pillFill: 'rgba(30,40,52,0.72)',  // 深底（换肤后仍压在浅色底上）：白字对比度约 7:1
-        pillFillDark: 'rgba(10,14,22,0.58)',   // v0.38：夜间护眼深底上比背景更暗一档，白字对比才够（半透明白底会把白字吞掉）
-        pillStroke: 'rgba(255,255,255,0.62)',
+        textColor: '#4A3220',
+        /* v0.76：深底白字 → 奶油底深棕字。参考图里所有信息胶囊都是「纸 + 木框」，
+         * 深灰胶囊在整页暖色里是唯一的冷色块，一眼出戏。 */
+        pillFill: 'rgba(255,250,238,0.95)',
+        pillFillDark: 'rgba(255,250,238,0.95)',
+        pillStroke: 'rgba(201,168,118,0.95)',
         border: 2.5,
-        plusR: 24, plusInset: 6, plusHit: 76, plusFill: '#46C46B', plusPad: 34,
+        plusR: 24, plusInset: 6, plusHit: 76, plusFill: '#5AA84A', plusPad: 34,
         /* v0.7.1：两行胶囊等长——实际宽度取「两行文字所需宽度的较大值」与
          * pillMinW 的最大值，巧币行与体力行永远同长（用户反馈一长一短）。
          * pillMinW 兜住数字位数少的场景，避免胶囊短到图标压字。 */
@@ -195,10 +197,10 @@
         minFontSize: 20,                  // 降字号兜底的下限
         fontWeight: '700',
         maxW: 146,                        // 单枚胶囊宽度上限（32 + 146 = 178 < 倒计时左沿 255，留 77 净空）
-        textColor: '#FFFFFF',
-        pillFill: 'rgba(30,40,52,0.72)',  // 与主页 HUD 同款深底，白字对比度约 7:1
-        pillFillDark: 'rgba(10,14,22,0.58)',   // v0.38：夜间护眼深底上的反色底（比背景更暗，白字才压得住）
-        pillStroke: 'rgba(255,255,255,0.62)',
+        textColor: '#4A3220',
+        pillFill: 'rgba(255,250,238,0.95)',
+        pillFillDark: 'rgba(255,250,238,0.95)',
+        pillStroke: 'rgba(201,168,118,0.95)',
         /* 图标直径 = 33×scale（徽章半径 15.5+描边），口径仍是「≈ 胶囊高的 0.7」：
          * 0.90×33 = 29.7 / 42 = 0.71，能量珠比金币略小一号保持从属感。 */
         coinScale: 0.90, energyScale: 0.82,
@@ -212,38 +214,58 @@
 
     /* ---------- 配色（策划 6.5.1，v1.1 明亮版） ---------- */
     COLORS: {
-      bg: '#F6E9D4',
-      bgDeep: '#EFDFC6',
-      woodLine: 'rgba(199,164,120,0.18)',   // 极淡木纹
-      card: '#FFFFFF',
-      cardEdge: '#E3E9F2',
-      board: '#FFFFFF',
-      text: '#2C3A4B',
-      textSub: '#7A8A9C',
-      textOn: '#FFFFFF',
-      btnText: '#7A4A00',            // 主按钮深棕字：橙底白字仅 1.9:1，会糊
-      gold: '#FFB93D',
-      goldDeep: '#FF9F1C',
-      goldEdge: '#E08A00',
-      line: '#E3E9F2',
-      lineDeep: '#C3CDD9',
-      slotBg: 'rgba(74,51,39,0.045)',   // 托盘槽位底框：极浅暖棕，让板"落在槽里"而不是浮着
-      disabledBg: '#F4F6F9',
-      disabledIcon: '#C3CDD9',
-      targetFill: '#E8EEF7',
-      targetEdge: '#9FB6D0',        // 旧值 #B9CBE0 对白卡只有 1.66:1，看不清
-      targetSilhouette: '#DCE5F1',  // v0.3 提示档 3「纯剪影」：无描边时加深一档保持可读
-      splitLine: 'rgba(84,110,140,0.55)',  // 提示档 1 内部分割线
-      track: '#E8EEF7',
-      progressA: '#63C88B',
-      progressB: '#4FB87A',
-      starOn: '#FFB93D',
-      starOff: '#E3E9F2',
-      mask: 'rgba(60,45,35,0.24)',   // 暖棕，冷墨蓝盖暖木会发灰绿
-      snapRing: 'rgba(255,255,255,0.95)',
-      overlapFlash: '#FF6B6B',
-      shadow: 'rgba(44,58,75,0.10)',
-      shadowPiece: 'rgba(44,58,75,0.14)',
+      bg: '#F7EBD7',
+      bgDeep: '#EFDDC2',
+      woodLine: 'rgba(176,132,86,0.14)',    // 极淡木纹
+      /* v0.76「奶油木盒」：卡片不再纯白 —— 参考图的纸面是奶油色，
+       * 白卡放在暖木背景上会像一张没上色的打印纸。 */
+      card: '#FBF0DC',
+      cardEdge: '#D9B98A',                  // 外框暖棕线（3px）
+      rim: '#FFFAEE',                       // 内侧亮边（卡片外圈那一层奶油）
+      face: '#F8E9CE',                      // 内纸面（比外圈略深，形成「凹进去」的层次）
+      board: '#FFFBF2',
+      text: '#4A3220',
+      textSub: '#8A7050',
+      textOn: '#FFF8EA',
+      btnText: '#5A3510',            // 主按钮深棕字：橙底白字仅 1.9:1，会糊
+      gold: '#F5BE4E',
+      goldDeep: '#E29320',
+      goldEdge: '#B06F0C',
+      line: '#E4CCA6',
+      lineDeep: '#C9A876',
+      slotBg: 'rgba(122,88,52,0.07)',   // 托盘槽位底框：极浅暖棕，让板"落在槽里"而不是浮着
+      disabledBg: '#EFE3CE',
+      disabledIcon: '#C4AE8C',
+      targetFill: '#F2E4CB',
+      targetEdge: '#B98F5E',
+      targetSilhouette: '#E6D3B4',  // v0.3 提示档 3「纯剪影」：无描边时加深一档保持可读
+      splitLine: 'rgba(120,90,56,0.45)',  // 提示档 1 内部分割线
+      track: '#EADCC2',
+      progressA: '#6FBF5A',
+      progressB: '#4E9E3C',
+      starOn: '#F5BE4E',
+      starOff: '#E4D2B2',
+      mask: 'rgba(58,38,22,0.46)',   // 暖棕，冷墨蓝盖暖木会发灰绿
+      snapRing: 'rgba(255,252,240,0.95)',
+      overlapFlash: '#E0574A',
+      shadow: 'rgba(96,64,32,0.18)',
+      shadowPiece: 'rgba(96,64,32,0.20)',
+
+      /* ---------- v0.76 木盒 / 黄铜 / 功能色 ----------
+       * 木牌标题、铆钉、危险/成功/信息按钮都从这里取，不再在 core 里写死十六进制。 */
+      wood: '#8A5A33',
+      woodDark: '#6B4223',
+      woodLite: '#AC7C4C',
+      brass: '#E8C88F',
+      danger: '#D2553C',
+      dangerDeep: '#B23B28',
+      dangerEdge: '#8C2A1B',
+      ok: '#5AA84A',
+      okDeep: '#3F8A33',
+      info: '#4B85C4',
+      infoDeep: '#356CA6',
+      cream: '#FFF4D8',              // 按钮内侧亮边 / 木牌上的字
+      iconLine: 'rgba(74,46,26,0.92)',  // 图标贴纸描边色
 
       /* ---------- v0.47：浮层「内容面」语义色 ----------
        * 问题：排行榜每一行、页签底、设置页资料卡、卡片外那枚关闭圆钮，
@@ -263,39 +285,79 @@
        *   accentText 高亮数值字（自己那一行的名次/关卡数）
        *   dangerText 错误提示字（设置页「云端存档：失败」那种）
        * DARK_PAL 里覆盖一份深色值（当前未启用）。 */
-      surface: 'rgba(247,243,236,0.95)',
-      surfaceHi: '#FDE7DF',
-      chipOff: 'rgba(240,235,226,0.95)',
-      disc: 'rgba(255,255,255,0.92)',
-      accentText: '#E2624A',
-      dangerText: '#E5484D',
+      surface: 'rgba(255,250,238,0.97)',
+      surfaceHi: '#FFE9C4',
+      chipOff: 'rgba(246,232,208,0.97)',
+      disc: 'rgba(255,252,242,0.97)',
+      accentText: '#B4462C',
+      dangerText: '#C0392B',
       /* v0.49：内容面上的「配对字色」。排行榜/资料卡不能再直接拿 COL.text，
        * 因为 COL.text 会随皮肤变白，而 surface 是另一套面；两者必须成对出现。
        * 另留 inkOnLight 作为运行时兜底：万一面色仍是浅色（旧包、第三方皮肤、
        * 深色背景特效切换的中间帧），bestInk() 会自动改回深墨字。 */
-      textOnSurface: '#2C3A4B',
-      textOnSurfaceHi: '#8F3A26',
-      textOnChip: '#4E5E72',
-      inkOnLight: '#202A36',
+      textOnSurface: '#4A3220',
+      textOnSurfaceHi: '#8C3B22',
+      textOnChip: '#6B5233',
+      inkOnLight: '#3A2612',
 
       /* v0.47：倒计时胶囊。浅色皮肤下是一枚白胶囊 + 深棕数字（原样保留）；
        * 深色皮肤下必须翻过来，否则它会是整个深色页面里**最亮的一块**，
        * 而且与左边两枚深色余量胶囊并排，一眼就是两套风格。 */
-      pillBg: 'rgba(255,255,255,0.86)',
-      pillInk: '#7A4A00'
+      pillBg: 'rgba(255,250,238,0.94)',
+      pillInk: '#5A3510'
     },
 
     /* ---------- 白卡纸卡片（策划 6.5.1；零图片，纯 Canvas 绘制） ----------
      * 结算面板 / 设置面板 / 关卡格 复用同一套。 */
     CARD: {
-      radius: 32,
-      edgeW: 1,
-      edge: '#E3E9F2',
-      topGlow: 'rgba(255,185,61,0.06)',
-      topGlowH: 0.30,                    // 渐变高度占卡片高度的比例
-      shadowBlur: 16,
-      shadowDy: 4,
-      shadow: 'rgba(44,58,75,0.10)'
+      radius: 34,
+      edgeW: 3,
+      edge: '#D9B98A',
+      rimW: 7,                           // 内侧亮边宽度（卡片外圈那一层奶油）
+      topGlow: 'rgba(255,255,255,0.55)',
+      topGlowH: 0.22,                    // 渐变高度占卡片高度的比例
+      shadowBlur: 22,
+      shadowDy: 8,                       // 参考图卡片浮得比较起，投影更深更散
+      shadow: 'rgba(96,64,32,0.20)'
+    },
+
+    /* ---------- v0.76 按钮 ----------
+     * 参考图的按钮＝高光胶囊 + 内侧奶油描边 + 底部一道深色厚边。
+     * 三档色只在 BTN 里配，core 的 drawButton 不再写死颜色。 */
+    BTN: {
+      rimW: 3,           // 内描边宽度
+      edgeH: 7,          // 底部厚边高度
+      glossA: 0.30,      // 顶部椭圆高光透明度
+      shadowBlur: 14,
+      shadowDy: 6,
+      tones: {
+        primary: { a: '#FFD873', b: '#F0A32B', edge: '#C27B12', ink: '#5A3510', rim: '#FFF6DC' },
+        danger: { a: '#E9714F', b: '#C7402B', edge: '#93291A', ink: '#FFF6E2', rim: '#FFE7CF' },
+        ok: { a: '#7CC766', b: '#4A9D3C', edge: '#357329', ink: '#FFF8E6', rim: '#E8F6D8' },
+        info: { a: '#77AFE2', b: '#3E7CBE', edge: '#2A5D93', ink: '#F6FAFF', rim: '#E1F0FF' },
+        secondary: { a: '#FFFCF3', b: '#F7E7C8', edge: '#E0C69A', ink: '#4A3220', rim: '#FFFFFF' }
+      }
+    },
+
+    /* ---------- v0.76 图标 ----------
+     * 贴纸风：每个图标先画一遍深棕粗描边（外扩 OUT），再画一遍上色层。
+     * 双遍绘制在 drawIcon 里用一个循环包起来，22 个分支的形状一行没动。 */
+    ICON: {
+      sticker: true,
+      out: 2.8,                        // 描边外扩（设计 px，会跟着 s 缩放）
+      color: 'rgba(74,46,26,0.92)'
+    },
+
+    /* ---------- v0.76 字体 ----------
+     * 正文：圆体优先（iOS 圆体 / Windows 幼圆），没有就落回系统黑体 —— 不额外带字重包。
+     * 标题：站酷快乐体子集（assets/fonts/，OFL 授权），由平台层 loadFont 注入；
+     *       没加载成功时自动落到 displayFallback，不会出现豆腐块。 */
+    FONT: {
+      body: '"Yuanti SC","YouYuan","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+      display: '"QiaoDisplay","ZCOOL KuaiLe","Yuanti SC","YouYuan","PingFang SC",sans-serif',
+      displayFallback: '"Yuanti SC","YouYuan","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
+      file: 'assets/fonts/qiao-display.ttf',
+      family: 'QiaoDisplay'
     },
 
     /* ---------- 板件绘制 ---------- */

@@ -940,5 +940,21 @@ var sfxStyleKey = 'wood';
     window.addEventListener('scroll', function () { window.scrollTo(0, 0); });
   }
 
-  loadArt(boot);
+  /* v0.76 展示字体：站酷快乐体子集（assets/fonts/，约 244KB，SIL OFL 授权）。
+   * FontFace 是异步的：最多等 800ms，字体没到也照常进入游戏（自动回退圆体 / 系统黑体）。 */
+  function loadFont(done) {
+    var fam = (C.FONT && C.FONT.family) || 'QiaoDisplay';
+    var file = (C.FONT && C.FONT.file) || 'assets/fonts/qiao-display.ttf';
+    var settled = false;
+    var fin = function () { if (!settled) { settled = true; done(); } };
+    try {
+      if (window.FontFace && document.fonts && document.fonts.add) {
+        var ff = new FontFace(fam, 'url(' + file + ')');
+        ff.load().then(function (f) { document.fonts.add(f); fin(); }, fin);
+      } else { fin(); }
+    } catch (e) { fin(); }
+    setTimeout(fin, 800);
+  }
+
+  loadFont(function () { loadArt(boot); });
 })();
