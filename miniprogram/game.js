@@ -970,19 +970,21 @@ function vibrate(ms) {
 
 /* ---------------- 图片（素材未到位则跳过） ---------------- */
 var images = {};
-function loadArt(done) {
+/* v0.77：加进度回调 —— 启动页按「已到几张 / 共几张」推进度条 */
+function loadArt(done, onp) {
   if (!CONFIG.ART.enabled) { done(); return; }
   var keys = Object.keys(CONFIG.ART.files);
-  var left = keys.length, finished = false;
+  var left = keys.length, total = keys.length, finished = false;
+  function tick() { if (onp) { try { onp((total - left) / total); } catch (e) {} } }
   function finish() { if (finished) return; finished = true; done(); }
   if (!left) { done(); return; }
   keys.forEach(function (k) {
     try {
       var img = wx.createImage();
-      img.onload = function () { images[k] = img; if (--left === 0) finish(); };
-      img.onerror = function () { if (--left === 0) finish(); };
+      img.onload = function () { images[k] = img; left--; tick(); if (!left) finish(); };
+      img.onerror = function () { left--; tick(); if (!left) finish(); };
       img.src = (CONFIG.ART.base + CONFIG.ART.files[k]).replace(/^\.\//, '');
-    } catch (e) { if (--left === 0) finish(); }
+    } catch (e) { left--; tick(); if (!left) finish(); }
   });
   setTimeout(finish, 2000);
 }
@@ -1062,6 +1064,8 @@ function boot() {
     audio: audio,
     vibrate: vibrate,
     images: images,
+    /* v0.77：先停在启动页，等图片就绪再进主页 */
+    boot: true,
     cloud: cloudLib.createCloud(),           // 没配 CLOUD.envId 时 enabled() 返回 false
     profile: profileLib.createProfile(),     // v0.14：微信昵称/头像（不可用时 core 自动降级）
     friend: friendLib.createFriend(),        // v0.18：好友榜（开放数据域，不可用时降级文案）
@@ -1106,4 +1110,13 @@ function boot() {
   } catch (e) {}
 }
 
-loadArt(boot);
+/* v0.77 启动顺序：先起引擎（启动页立刻可见，不再是白屏），
+ * 再加载图片 —— 旧版是图片全到才 init，冷启动先看到 1~2 秒空白。 */
+boot();
+var _g0 = globalThis.__game;
+if (_g0 && _g0.setBoot) _g0.setBoot(0.10, '正在加载材质…');
+loadArt(function () {
+  if (_g0 && _g0.bootDone) _g0.bootDone();
+}, function (p) {
+  if (_g0 && _g0.setBoot) _g0.setBoot(0.10 + 0.90 * p, '正在加载材质…');
+});

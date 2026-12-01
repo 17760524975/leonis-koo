@@ -96,9 +96,12 @@ check('FAIL_ANIM 节奏齐全且卡片延迟进场',
 check('横幅在卡片落位前退场（bannerMs < cardDelay + enterMs）',
   A.bannerMs < A.cardDelay + A.enterMs,
   `banner=${A.bannerMs} card=${A.cardDelay + A.enterMs}`);
-check('sfx_timeup 已配增益（纯合成，不进 files）',
-  CFG.AUDIO.sfxGain.sfx_timeup === 0.95 && !CFG.AUDIO.files.sfx_timeup,
-  'gain=' + CFG.AUDIO.sfxGain.sfx_timeup);
+/* v0.77：失败乐句从「纯合成」改成「素材优先 + 合成兜底」——
+ * 合成版是 v0.48 的方波/正弦拼出来的，与新音效包的木质音色完全两回事；
+ * 现在有 sfx_timeup.wav（44.1kHz/1.62s），file 必须在册，合成只做兜底。 */
+check('sfx_timeup 已配增益且已进 files（素材优先）',
+  CFG.AUDIO.sfxGain.sfx_timeup === 0.95 && CFG.AUDIO.files.sfx_timeup === 'sfx_timeup.wav',
+  'gain=' + CFG.AUDIO.sfxGain.sfx_timeup + ' file=' + CFG.AUDIO.files.sfx_timeup);
 
 /* ================= B. 超时触发 ================= */
 section('B. 倒计时归零 → 停背景曲 + 播失败乐句');

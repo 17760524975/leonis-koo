@@ -38,14 +38,37 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
     setTimeout(function () {
       try {
         var g = window.__game, s = g.state, D = g._debug;
-        if (want === 'home') { s.page = 'home'; s.overlay = null; }
+        if (want === 'boot') {
+          /* 启动页：冻在 62%，别让 bootDone 把它推进主页 */
+          s.page = 'boot'; s.boot.p = 0.62; s.boot.view = 0.62;
+          s.boot.ended = false; s.boot.real = 0; g.bootDone = function () {};
+        }
+        else if (want === 'home') { s.page = 'home'; s.overlay = null; }
         else if (want === 'settings') { s.page = 'home'; D.fireBtn('settings'); }
         else if (want === 'shop') { s.page = 'home'; D.fireBtn('entry_skin'); }
+        else if (want === 'skinboard') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 3; }
         else if (want === 'online') { s.page = 'home'; D.fireBtn('online_claim'); }
         else if (want === 'levels') { s.page = 'levels'; s.overlay = null; }
-        else if (want === 'play') { D.setupLevel(2); s.page = 'play'; s.overlay = null; }
+        else if (want === 'play') {
+          D.setupLevel(2); s.page = 'play'; s.overlay = null;
+          var bg = q.get('bg');
+          if (bg) { s.save.boardBg = bg; }
+        }
         else if (want === 'hint') { D.setupLevel(2); s.page = 'play'; s.overlay = 'hint'; }
-        else if (want === 'result') { D.setupLevel(0); s.page = 'play'; setTimeout(function () { try { D.win(); } catch (e) {} }, 200); }
+        else if (want === 'result') {
+          /* 结算页：win() 之后 win.t 要先跑满 winShrink+winDelay(900ms) 才挂 overlay，
+           * 无头环境 rAF 时间不准，所以直接把时钟推到位再补一次 resT 让三颗星全亮。 */
+          D.setupLevel(0); s.page = 'play'; s.overlay = null;
+          setTimeout(function () {
+            try {
+              D.win();
+              s.win.t = 1000;
+              setTimeout(function () {
+                s.overlay = 'result'; s.resT = 2000; s.starShown = 3;
+              }, 250);
+            } catch (e) {}
+          }, 200);
+        }
         document.title = 'ok:' + want + '/' + (s.overlay || s.page);
       } catch (e) {
         document.title = 'err:' + want + ':' + e.message;

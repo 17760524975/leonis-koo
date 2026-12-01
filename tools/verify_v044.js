@@ -203,10 +203,12 @@ console.log('\n==== G. 三端一致 / 包体 ====');
   const b = h(path.join(ROOT, 'miniprogram', 'js', 'levels.js'));
   const c = h(path.join(ROOT, 'preview', 'js', 'levels.js'));
   check('levels.js 三端一致', a === b && b === c, a);
+  /* v0.77：跳过云函数与依赖目录（单独上传，不计入小游戏主包） */
   function dirSize(d) {
     let t = 0;
     for (const f of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, f.name);
+      if (f.isDirectory() && /^(cloudfunctions|node_modules|\.git)$/.test(f.name)) continue;
       t += f.isDirectory() ? dirSize(p) : fs.statSync(p).size;
     }
     return t;

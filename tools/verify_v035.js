@@ -113,11 +113,15 @@ const toolIds = ['rot_ccw', 'rot_cw', 'flip', 'hint', 'back_levels'];
 check('五个工具热区齐全', toolIds.every(id => hits.some(h => h.id === id)),
   hits.map(h => h.id).filter(id => toolIds.indexOf(id) >= 0).join(','));
 check('刷新按钮已从工具栏移除', !hits.some(h => h.id === 'restart'));
-/* 糖果底色：渐变 + 厚边都走 fillRect / fill，检查这一帧确实画了五种柔和底色 */
-const candy = ['#EAF6FF', '#E9FBF3', '#F5EFFF', '#FFF9E4', '#FFF3E6'];
-const missCandy = candy.filter(c => rec.stops.indexOf(c) < 0);
-check('五格各自用了糖果底色（蓝/绿/紫/黄/暖橙）',
-  missCandy.length === 0, missCandy.join(',') || 'all');
+/* v0.76：五格从「蓝/绿/紫/黄/暖橙」的糖果底改成同一套奶油底 + 各自 accent
+ * （青瓷 / 橄榄 / 陶土 / 蜜金 / 赤陶）。渐变起色仍必须是五种可区分的暖色。 */
+/* 现在四枚操作键共用同一张奶油卡（#FFFCF3），只有提示键是蜜金（#FFF7DE）；
+ * 冷色糖果（蓝/绿/紫）必须一个都不剩 —— 那才是这条断言真正要守的东西。 */
+const cream = '#FFFCF3', honey = '#FFF7DE';
+const coldCandy = ['#EAF6FF', '#E9FBF3', '#F5EFFF'].filter(c => rec.stops.indexOf(c) >= 0);
+check('五格用同一套奶油底 + 蜜金提示键，旧冷色糖果已清干净',
+  rec.stops.indexOf(cream) >= 0 && rec.stops.indexOf(honey) >= 0 && coldCandy.length === 0,
+  `cream=${rec.stops.indexOf(cream) >= 0} honey=${rec.stops.indexOf(honey) >= 0} 残留冷色=${coldCandy.join(',') || 'none'}`);
 /* 灯泡：玻璃球的高光点是白色圆，横向居中偏左（hint 按钮中心 511） */
 check('查找道具图标是灯泡（黄色玻璃球 + 螺纹底座的两道横线）',
   rec.strokes.filter(s => String(s.c).toUpperCase() === '#C57C16').length >= 2,

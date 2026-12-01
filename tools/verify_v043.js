@@ -253,10 +253,14 @@ function md5(p) { var __s = p; return require('crypto').createHash('md5').update
   check(`${f} 三端逐字节一致`, a1 === p1 && a1 === m1,
     a1.slice(0, 8) + '/' + p1.slice(0, 8) + '/' + m1.slice(0, 8));
 });
+/* v0.77：云函数目录（含 node_modules）是单独上传的，不进小游戏包，
+ * 以前这台机器上没装依赖所以碰巧算得对；装了之后会把主包算成 68MB。
+ * 这里跳过 cloudfunctions / node_modules，口径与 tools/audit_package.js 对齐。 */
 function dirSize(d) {
   let t = 0;
   for (const f of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, f.name);
+    if (f.isDirectory() && /^(cloudfunctions|node_modules|\.git)$/.test(f.name)) continue;
     t += f.isDirectory() ? dirSize(p) : fs.statSync(p).size;
   }
   return t;

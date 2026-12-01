@@ -193,7 +193,8 @@ return (weight ? weight + ' ' : '') + size + 'px ' + fam;
 return function createGame(env) {
 var ctx = env.ctx;
 var state = {
-page: 'home',
+page: (env && env.boot) ? 'boot' : 'home',
+boot: { p: 0, view: 0, t: 0, real: 0, ended: false, label: '正在准备木盒…' },
 setKey: DEFAULT_SET,
 free: false,
 qhint: null,
@@ -280,7 +281,7 @@ onlineSaveT: 0
 var hits = [];
 var view = { scale: 1, ox: 0, oy: 0, w: 0, h: 0, dh: C.DESIGN.h, dpr: 1, safeTop: C.SAFE.top, safeBottom: C.SAFE.bottom };
 var VIS_KEY = 'tangram_visual_v1';
-var VIS_FIELDS = ['skin', 'bgFx', 'pieceStyle', 'sfxStyle'];
+var VIS_FIELDS = ['skin', 'bgFx', 'pieceStyle', 'sfxStyle', 'boardBg'];
 function loadVisual() {
 var raw = null;
 try { raw = env.storage.get(VIS_KEY); } catch (e) { raw = null; }
@@ -302,6 +303,7 @@ if (v.skin && C.SKINS && C.SKINS[v.skin]) s.skin = v.skin;
 if (v.bgFx && C.BG_FX && C.BG_FX[v.bgFx]) s.bgFx = v.bgFx;
 if (v.pieceStyle && C.PIECE_STYLES && C.PIECE_STYLES[v.pieceStyle]) s.pieceStyle = v.pieceStyle;
 if (v.sfxStyle && C.SFX_STYLES && C.SFX_STYLES[v.sfxStyle]) s.sfxStyle = v.sfxStyle;
+if (v.boardBg && C.BOARD_BG && C.BOARD_BG[v.boardBg]) s.boardBg = v.boardBg;
 return true;
 }
 var AUDIO_KEY = 'tangram_audio_v1';
@@ -459,6 +461,7 @@ skin: 'warm',
 bgFx: 'geometric',
 pieceStyle: 'classic',
 sfxStyle: 'wood',
+boardBg: 'cream',
 bgmIdx: 0,
 streak: 0,
 bestStreak: 0,
@@ -505,6 +508,7 @@ s.skin = o.skin || 'warm';
 s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
 s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
 s.sfxStyle = (C.SFX_STYLES && C.SFX_STYLES[o.sfxStyle]) ? o.sfxStyle : 'wood';
+s.boardBg = (C.BOARD_BG && C.BOARD_BG[o.boardBg]) ? o.boardBg : 'cream';
 s.bgmIdx = (typeof o.bgmIdx === 'number') ? o.bgmIdx : 0;
 s.streak = (typeof o.streak === 'number') ? o.streak : 0;
 s.bestStreak = (typeof o.bestStreak === 'number')
@@ -1255,7 +1259,8 @@ var STATIC_OVERLAY = { rank: 1, skin: 1, buy: 1, energy: 1, online: 1, invite: 1
 function initSkin() {
 refreshPalette();
 state.fxParts = null;
-if (env.audio && env.audio.setSfxStyle) env.audio.setSfxStyle(state.save.sfxStyle || 'wood');
+state.save.sfxStyle = 'wood';
+if (env.audio && env.audio.setSfxStyle) env.audio.setSfxStyle('wood');
 }
 function applyBgFx(key) {
 if (!C.BG_FX || !C.BG_FX[key]) return;
@@ -1272,6 +1277,14 @@ state.save.pieceStyle = key;
 saveVisual();
 persist();
 toast('板件：' + C.PIECE_STYLES[key].name);
+}
+function applyBoardBg(key) {
+if (!C.BOARD_BG || !C.BOARD_BG[key]) return;
+state.save.boardBg = key;
+saveVisual();
+persist();
+env.audio.play('sfx_tap');
+toast('底图：' + C.BOARD_BG[key].name);
 }
 function applySfxStyle(key) {
 if (!C.SFX_STYLES || !C.SFX_STYLES[key]) return;
@@ -1545,6 +1558,20 @@ return arr[Math.floor(state.levelIdx / per) % arr.length];
 }
 function setLevelScene() {
 if (env.audio && env.audio.setScene) env.audio.setScene(bgmSceneKey());
+}
+function setBoot(p, label) {
+var bt = state.boot;
+if (!bt) return;
+if (typeof p === 'number' && p > bt.p) bt.p = Math.min(1, p);
+if (label) bt.label = label;
+state.dirty = true;
+}
+function bootDone() {
+var bt = state.boot;
+if (!bt || bt.ended) return;
+bt.p = 1;
+bt.ended = true;
+state.dirty = true;
 }
 function go(page) {
 if (state.page === 'play' && page !== 'play') saveResume();
@@ -2618,9 +2645,9 @@ if (rCl.tiers.length) toast('邀请奖励到账 ' + rCl.tiers.length + ' 档');
 break;
 }
 if (id.indexOf('skin_tab_') === 0) { state.skinTab = +id.slice(9) || 0; break; }
+if (id.indexOf('boardbg_') === 0) { applyBoardBg(id.slice(8)); break; }
 if (id.indexOf('bgfx_') === 0) { pickSkinItem('bgfx', id.slice(5)); break; }
 if (id.indexOf('pstyle_') === 0) { pickSkinItem('pstyle', id.slice(7)); break; }
-if (id.indexOf('sfx_') === 0) { applySfxStyle(id.slice(4)); break; }
 if (id.indexOf('online_o') === 0) { onlineClaim(id.slice(7)); break; }
 if (id.indexOf('lvpage_') === 0) {
 state.lvPage = +id.slice(7);
@@ -2862,6 +2889,16 @@ function nowMs() { return Date.now(); }
 function update(dt) {
 state.time += dt;
 state.dt = dt;
+if (state.page === 'boot') {
+var bt = state.boot;
+bt.t += dt;
+bt.real += dt;
+bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
+if (bt.ended && bt.real >= 900 && bt.view >= 0.985) {
+bt.view = 1;
+go('home');
+}
+}
 if (state.overlay === 'fail') state.failT = (state.failT || 0) + dt;
 onlineTick(dt);
 if (state.page === 'play' && state.running && !state.overlay && !state.win) {
@@ -4072,18 +4109,33 @@ if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
 var v = parseInt(h, 16);
 return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
 }
-function drawBg(withArt) {
+function drawBg(mode) {
+var withArt = (mode === true || mode === 'home');
 var fx = withArt && !state.reduceMotion;
 var t = state.time / 1000;
-var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
 var bgh = DH();
-if (img) {
-var sc = Math.max(C.DESIGN.w / (img.width || 1), bgh / (img.height || 1)) * (fx ? 1.06 : 1);
-var dw = (img.width || 1) * sc, dh = (img.height || 1) * sc;
-var dx = (C.DESIGN.w - dw) / 2 + (fx ? Math.sin(t * 0.26) * 22 : 0);
-var dy = (bgh - dh) / 2 + (fx ? Math.cos(t * 0.19) * 18 : 0);
-ctx.drawImage(img, dx, dy, dw, dh);
+var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
+var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
+if (img || wall) {
+var pic = img || wall;
+var kb = (img && fx) ? 1.06 : 1;
+var sc = Math.max(C.DESIGN.w / (pic.width || 1), bgh / (pic.height || 1)) * kb;
+var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
+var dx = (C.DESIGN.w - dw) / 2 + (img && fx ? Math.sin(t * 0.26) * 22 : 0);
+var dy = (bgh - dh) / 2 + (img && fx ? Math.cos(t * 0.19) * 18 : 0);
+ctx.drawImage(pic, dx, dy, dw, dh);
 if (COL.tint) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
+if (wall) {
+ctx.fillStyle = 'rgba(255,248,236,0.26)';
+ctx.fillRect(0, 0, C.DESIGN.w, bgh);
+ctx.fillStyle = grad('wallfade|' + Math.round(bgh) + '|' + (COL.bg || ''), function () {
+var gg = ctx.createLinearGradient(0, bgh * 0.42, 0, bgh);
+gg.addColorStop(0, 'rgba(247,235,215,0)');
+gg.addColorStop(1, 'rgba(247,235,215,0.55)');
+return gg;
+});
+ctx.fillRect(0, bgh * 0.42, C.DESIGN.w, bgh * 0.58);
+}
 } else {
 ctx.fillStyle = grad('bg|' + (state.save.skin || '') + '|' + Math.round(bgh), function () {
 var g = ctx.createLinearGradient(0, 0, 0, bgh);
@@ -4115,6 +4167,88 @@ var set4Y = set7Y - (HL.setGap || 118);
 return { starY: starY, set7Y: set7Y, set4Y: set4Y, startY: startY,
 shift: Math.max(0, startY - HL.startY) };
 }
+function renderBoot() {
+var w = C.DESIGN.w, h = DH(), bt = state.boot;
+var bg = env.images && env.images.board_cream;
+if (bg) {
+var bs = Math.max(w / (bg.width || 1), h / (bg.height || 1));
+ctx.drawImage(bg, (w - bg.width * bs) / 2, (h - bg.height * bs) / 2,
+bg.width * bs, bg.height * bs);
+ctx.fillStyle = 'rgba(255,250,240,0.34)';
+ctx.fillRect(0, 0, w, h);
+} else {
+ctx.fillStyle = grad('boot|' + Math.round(h), function () {
+var g = ctx.createLinearGradient(0, 0, 0, h);
+g.addColorStop(0, '#FDF6E8'); g.addColorStop(1, '#EFDDC2');
+return g;
+});
+ctx.fillRect(0, 0, w, h);
+}
+ctx.fillStyle = grad('bootlight|' + Math.round(h), function () {
+var rg = ctx.createRadialGradient(w * 0.20, h * 0.14, 20, w * 0.20, h * 0.14, w * 0.95);
+rg.addColorStop(0, 'rgba(255,255,255,0.58)');
+rg.addColorStop(0.55, 'rgba(255,255,255,0.14)');
+rg.addColorStop(1, 'rgba(255,255,255,0)');
+return rg;
+});
+ctx.fillRect(0, 0, w, h);
+var e = G.easeOutCubic(Math.min(1, bt.t / 420));
+var fw = 468, fh = fw * 777 / 600;
+var fcx = w / 2, fcy = Math.max(fh / 2 + 70, h * 0.445);
+var fr = env.images && env.images.frame_wood;
+ctx.save();
+ctx.globalAlpha = e;
+ctx.translate(fcx, fcy);
+ctx.scale(0.96 + 0.04 * e, 0.96 + 0.04 * e);
+ctx.translate(-fcx, -fcy);
+if (fr) {
+ctx.drawImage(fr, fcx - fw / 2, fcy - fh / 2, fw, fh);
+} else {
+shadow(18, 8, 'rgba(96,64,32,0.22)');
+rr(fcx - fw / 2, fcy - fh / 2, fw, fh, 24);
+ctx.fillStyle = COL.card; ctx.fill();
+noShadow();
+ctx.lineWidth = 3; ctx.strokeStyle = COL.cardEdge;
+rr(fcx - fw / 2, fcy - fh / 2, fw, fh, 24); ctx.stroke();
+}
+var pw = fw * 479 / 600, ph = fh * 656 / 777;
+var pcy = fcy - fh / 2 + fh * (64 + 656 / 2) / 777;
+var lx = fcx;
+textOutlined('方寸巧拼', lx, pcy - ph * 0.20, 52, COL.text, 'rgba(255,250,238,0.9)', 3.5, 'center', '700');
+ctx.save();
+rr(lx - 44, pcy - ph * 0.075, 88, 2.5, 1.2);
+ctx.fillStyle = hexA(COL.brass || '#E8C88F', 0.95); ctx.fill();
+ctx.restore();
+text('四巧 · 七巧 · 慢慢拼', lx, pcy - ph * 0.005, 18, COL.textSub, 'center', '500');
+var pw2 = 236, ph2 = 12;
+var pct = Math.round(bt.view * 100);
+text(pct + '%', lx, pcy + ph * 0.20, 21, COL.goldDeep, 'center', '700');
+var bx = lx - pw2 / 2, byy = pcy + ph * 0.255;
+ctx.save();
+rr(bx, byy, pw2, ph2, ph2 / 2);
+ctx.fillStyle = 'rgba(150,110,66,0.16)'; ctx.fill();
+ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(150,110,66,0.22)';
+rr(bx, byy, pw2, ph2, ph2 / 2); ctx.stroke();
+if (bt.view > 0.01) {
+ctx.save();
+rr(bx, byy, Math.max(ph2, pw2 * bt.view), ph2, ph2 / 2);
+ctx.clip();
+ctx.fillStyle = grad('bootbar', function () {
+var g = ctx.createLinearGradient(bx, 0, bx + pw2, 0);
+g.addColorStop(0, '#F6C15A'); g.addColorStop(1, COL.goldDeep || '#E29320');
+return g;
+});
+ctx.fillRect(bx, byy, pw2, ph2);
+ctx.fillStyle = 'rgba(255,255,255,0.35)';
+ctx.fillRect(bx, byy + 1, pw2, 4);
+ctx.restore();
+}
+ctx.restore();
+text(bt.label, lx, pcy + ph * 0.325, 15, COL.textSub, 'center', '500');
+ctx.restore();
+text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
+w / 2, h - 46, 16, hexA(COL.textSub, 0.75), 'center', '500');
+}
 function renderHome() {
 drawBg(true);
 drawFxLayer(state.time / 1000, state.dt || 16);
@@ -4140,11 +4274,14 @@ ctx.lineWidth = V.titleStroke;
 ctx.strokeStyle = V.titleStrokeColor || COL.woodDark || '#6B4223';
 ctx.strokeText(C.BRAND.name, 0, 0);
 }
-ctx.shadowBlur = qShadow(0);
+ctx.shadowColor = 'rgba(96,64,32,0.28)';
+ctx.shadowBlur = qShadow(12);
+ctx.shadowOffsetY = 4;
 ctx.fillStyle = V.titleFill || COL.cream || '#FFF4D8';
 ctx.fillText(C.BRAND.name, 0, 0);
 ctx.restore();
-text(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26, COL.textSub, 'center');
+textOutlined(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26,
+COL.text, 'rgba(255,250,238,0.88)', 4.5, 'center', '500');
 var deco = C.HOME_DECO;
 var decoX = C.DESIGN.w / 2 + deco.cxOff, decoY = deco.cy + float + homeShift * 0.45;
 if (V.decoHalo !== false && !state.reduceMotion) {
@@ -4248,7 +4385,8 @@ ctx.restore();
 var eb = { id: id, x: ex, y: eyy, w: H.entryW, h: H.entryW, variant: 'tool', icon: icon };
 addHit(ex, eyy, H.entryW, H.entryW, id);
 drawButton(eb);
-text(label, ex, eyy + H.labelDy, H.labelSize, COL.textSub, 'center', '500');
+textOutlined(label, ex, eyy + H.labelDy, H.labelSize,
+COL.text, 'rgba(255,250,238,0.85)', 3.5, 'center', '500');
 if (badge) {
 ctx.beginPath(); ctx.arc(ex + 36, eyy - 36, 8, 0, Math.PI * 2);
 ctx.fillStyle = '#FF5A5A'; ctx.fill();
@@ -4461,7 +4599,7 @@ ctx.strokeStyle = edge; ctx.stroke();
 ctx.restore();
 }
 function renderLevels() {
-drawBg(false);
+drawBg('levels');
 drawFxLayer(state.time / 1000, state.dt || 16, 0.55);
 var by = view.safeTop + 40;
 var bb = { id: 'back_home', x: 70, y: by + 8, w: 76, h: 76, variant: 'tool', icon: 'back' };
@@ -5080,23 +5218,17 @@ rr(B.x, B.y, B.size, BH, 28);
 ctx.fillStyle = COL.card; ctx.fill();
 noShadow();
 ctx.restore();
-var paper = env.images && env.images.board_paper;
-if (paper && state.darkUi) {
+var bbKey = (C.BOARD_BG && C.BOARD_BG[state.save.boardBg]) ? state.save.boardBg : 'cream';
+var bmat = env.images && env.images['board_' + bbKey];
 ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
-ctx.fillStyle = COL.board; ctx.fillRect(B.x, B.y, B.size, BH);
-ctx.strokeStyle = 'rgba(255,255,255,0.035)'; ctx.lineWidth = 1;
-var dRows = Math.round(BH / 27);
-for (var di = 0; di < dRows; di++) {
-var dyy = B.y + 20 + di * 27;
-ctx.beginPath(); ctx.moveTo(B.x, dyy); ctx.lineTo(B.x + B.size, dyy + 6); ctx.stroke();
-}
-ctx.restore();
-} else if (paper) {
-ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
-ctx.drawImage(paper, B.x, B.y, B.size, BH);
-ctx.restore();
+if (bmat && !state.darkUi) {
+var mw = bmat.width || 1, mh = bmat.height || 1;
+var ms = Math.max(B.size / mw, BH / mh);
+ctx.drawImage(bmat, B.x + (B.size - mw * ms) / 2, B.y + (BH - mh * ms) / 2,
+mw * ms, mh * ms);
+ctx.fillStyle = (C.BOARD_BG[bbKey] || {}).veil || 'rgba(255,250,240,0.10)';
+ctx.fillRect(B.x, B.y, B.size, BH);
 } else {
-ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
 var dkPaper = !!state.darkUi;
 if (dkPaper) { ctx.fillStyle = COL.board; ctx.fillRect(B.x, B.y, B.size, BH); }
 ctx.strokeStyle = dkPaper ? 'rgba(255,255,255,0.035)' : 'rgba(96,64,32,0.022)'; ctx.lineWidth = 1;
@@ -5105,8 +5237,14 @@ for (var i = 0; i < rows; i++) {
 var yy = B.y + 20 + i * 27;
 ctx.beginPath(); ctx.moveTo(B.x, yy); ctx.lineTo(B.x + B.size, yy + 6); ctx.stroke();
 }
-ctx.restore();
 }
+ctx.restore();
+ctx.save();
+ctx.lineWidth = 1.5;
+ctx.strokeStyle = 'rgba(120,86,52,0.14)';
+rr(B.x + 1, B.y + 1, B.size - 2, BH - 2, 27);
+ctx.stroke();
+ctx.restore();
 if (state.free) drawDotGrid();
 var headTxt = '第 ' + (state.levelIdx + 1) + ' 关' + (lv.name ? ' · ' + lv.name : '');
 var headMax = B.size - 52;
@@ -5969,8 +6107,8 @@ drawCard(C.DESIGN.w / 2, cy, W.cardW, W.cardH, 34);
 var lv = LEVELS[state.levelIdx];
 var last = state.levelIdx === LEVELS.length - 1;
 drawStreakBar(W.streakY + dy, state.save.streak || 0);
-text(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
-C.DESIGN.w / 2, W.titleY + dy, W.titleSize, COL.text, 'center', '700');
+titlePlate(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
+C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 38);
 var subTxt = last ? (COMPLETE_SUB || '七巧板即将开启') : lv.name;
 if (subTxt) text(subTxt, C.DESIGN.w / 2, W.nameY + dy, W.nameSize, COL.textSub, 'center');
 var boxW = W.shapeBox, boxH = W.shapeBox, bx = C.DESIGN.w / 2, byc = W.shapeY + dy;
@@ -7017,7 +7155,7 @@ var tab0 = state.skinTab || 0;
 var cnt0 = tab0 === 0 ? Object.keys(C.SKINS).length
 : tab0 === 1 ? Object.keys(C.BG_FX).length
 : tab0 === 2 ? Object.keys(C.PIECE_STYLES).length
-: Object.keys(C.SFX_STYLES).length;
+: Object.keys(C.BOARD_BG).length;
 var rows0 = Math.ceil(cnt0 / 3);
 var CH = rows0 <= 1 ? 540 : (rows0 === 2 ? 720 : (rows0 === 3 ? 860 : 1000));
 var cy = sheetBg(660, CH);
@@ -7028,7 +7166,7 @@ var TABS = [
 { k: 'theme', label: '配色' },
 { k: 'bg', label: '背景' },
 { k: 'piece', label: '板件' },
-{ k: 'sfx', label: '音效' }
+{ k: 'board', label: '底图' }
 ];
 var tabW = 140, tabGap = 12, tabY = top + 96;
 var totalW = TABS.length * tabW + (TABS.length - 1) * tabGap;
@@ -7103,29 +7241,29 @@ text(C.PIECE_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
 text('带价签的板件需花巧币解锁 · 买一次四巧 / 七巧都能用',
 C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
 } else {
-var curSf = state.save.sfxStyle || 'wood';
-var sfKeys = Object.keys(C.SFX_STYLES);
-drawSkinGrid(sfKeys, gridTop, curSf, function (k, x, y, sel) {
-rr(x - 54, y - 40, 108, 70, 12); ctx.fillStyle = COL.card; ctx.fill();
-ctx.lineWidth = 1; ctx.strokeStyle = COL.line; ctx.stroke();
+var curBb = state.save.boardBg || 'cream';
+var bbKeys = Object.keys(C.BOARD_BG);
+drawSkinGrid(bbKeys, gridTop, curBb, function (k, x, y, sel) {
+rr(x - 54, y - 44, 108, 78, 12); ctx.fillStyle = COL.board; ctx.fill();
+var bimg = env.images && env.images['board_' + k];
+if (bimg) {
 ctx.save();
-ctx.fillStyle = COL.goldDeep;
-ctx.beginPath(); ctx.ellipse(x - 8, y + 4, 6, 4.2, -0.4, 0, Math.PI * 2); ctx.fill();
-ctx.strokeStyle = COL.goldDeep; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
-ctx.beginPath(); ctx.moveTo(x - 3, y + 3); ctx.lineTo(x - 3, y - 14); ctx.stroke();
-ctx.beginPath(); ctx.moveTo(x - 3, y - 14); ctx.quadraticCurveTo(x + 8, y - 15, x + 8, y - 7); ctx.stroke();
+rr(x - 54, y - 44, 108, 78, 12); ctx.clip();
+var bw = bimg.width || 1, bh = bimg.height || 1;
+var bs = Math.max(108 / bw, 78 / bh) * 1.9;
+ctx.drawImage(bimg, x - bw * bs / 2, y - 9 - bh * bs / 2, bw * bs, bh * bs);
+ctx.globalAlpha = 0.45;
+ctx.fillStyle = (C.BOARD_BG[k] || {}).veil || 'rgba(255,250,240,0.1)';
+ctx.fillRect(x - 54, y - 44, 108, 78);
 ctx.restore();
-var wave = C.SFX_STYLES[k].wave;
-var bars = wave === 'square' ? [8, 8, 18, 8, 18, 8] : (wave === 'triangle' ? [6, 12, 18, 12, 8, 5] : [4, 10, 20, 12, 7, 4]);
-for (var bi = 0; bi < bars.length; bi++) {
-ctx.fillStyle = hexA(COL.goldDeep || '#FF9F1C', 0.7);
-ctx.fillRect(x - 40 + bi * 14, y + 14 - bars[bi] / 2, 8, bars[bi]);
 }
+ctx.lineWidth = 1; ctx.strokeStyle = COL.line;
+rr(x - 54, y - 44, 108, 78, 12); ctx.stroke();
 if (sel) skinCheck(x, y, 170, 160);
-text(C.SFX_STYLES[k].name, x, y + 46, 22, COL.text, 'center', '600');
-text(C.SFX_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
-}, 'sfx_');
-text('点选即刻试听，可随时切换', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
+text(C.BOARD_BG[k].name, x, y + 46, 22, COL.text, 'center', '600');
+text(C.BOARD_BG[k].desc, x, y + 68, 17, COL.textSub, 'center');
+}, 'boardbg_');
+text('只换拼图卡纸的材质，判定与关卡不变', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
 }
 sheetClose(top + CH - 34, 'close_sheet');
 }
@@ -7326,7 +7464,8 @@ function render() {
 var w = view.w, h = view.h, dpr = view.dpr || 1;
 ctx.save();
 hits = [];
-if (state.page === 'home') renderHome();
+if (state.page === 'boot') renderBoot();
+else if (state.page === 'home') renderHome();
 else if (state.page === 'levels') renderLevels();
 else if (state.page === 'play') renderPlay();
 if (state.overlay) hits = [];
@@ -7506,6 +7645,7 @@ frame(nowMs());
 }
 return {
 init: init,
+setBoot: setBoot, bootDone: bootDone,
 resize: resize,
 state: state,
 trimMemory: trimMemory,

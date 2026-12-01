@@ -143,9 +143,11 @@ clearRec();
 for (let i = 0; i < 2; i++) step(16);
 
 const titleRec = rec.texts.find(r => r.s === '拼好了！');
-check('标题已缩小（沿用 config.WIN.titleSize）',
-  !!titleRec && new RegExp(CFG.WIN.titleSize + 'px').test(titleRec.font),
-  titleRec && (titleRec.font + ' / want ' + CFG.WIN.titleSize));
+/* v0.77：标题从卡内 29px 文字搬到卡顶木牌（titlePlate，38px）——
+ * 与设置/排行榜/皮肤统一。这里改为断言「木牌标题字号」，不再比 WIN.titleSize。 */
+check('标题已缩小（改由木牌承载，38px）',
+  !!titleRec && / 38px /.test(titleRec.font),
+  titleRec && (titleRec.font + ' / want 38px'));
 const streakTxt = rec.texts.find(r => r.s === '3/5');
 check('顶部连胜进度 3/5', !!streakTxt, streakTxt ? 'y=' + streakTxt.y : 'missing');
 check('连胜条在卡片顶部区域', streakTxt && streakTxt.y > 380 && streakTxt.y < 470, streakTxt && 'y=' + streakTxt.y);

@@ -204,10 +204,13 @@ function inkOf(s) {
   const F = faces();
   const C = C0();
   /* 卡纸上的通用文字（标题 / 说明） */
+  /* v0.77：排行榜标题从卡内文字改成压在卡顶的木牌（titlePlate），
+   * 字是奶油色、底是木头渐变 —— 对比要按木牌中段色算，而不是卡纸色。
+   * 木牌渐变 #A97A49 → #6B4223，取中段 #8A5A33 做基准。 */
   const titleInk = inkOf('排行榜');
-  check(`${skin}：卡纸上的「排行榜」标题对比度 ≥ 4.5`,
-    titleInk && contrast(titleInk, F.card) >= 4.5,
-    `ink=${titleInk} c=${titleInk ? f2(contrast(titleInk, F.card)) : '-'}`);
+  check(`${skin}：木牌标题（奶油字 vs 木牌）对比度 ≥ 4.5`,
+    titleInk && contrast(titleInk, '#8A5A33') >= 4.5,
+    `ink=${titleInk} c=${titleInk ? f2(contrast(titleInk, '#8A5A33')) : '-'}`);
   /* 页签：选中 / 未选中都要能读 */
   const tabOn = inkOf(CFG.RANK.tabs[0]), tabOff = inkOf(CFG.RANK.tabs[1]);
   check(`${skin}：选中页签字色 vs 金色底 ≥ 4`,

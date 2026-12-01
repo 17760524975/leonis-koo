@@ -43,3 +43,6 @@ tools/glyph/*.bak.json
 tools/dancer/out/
 tools/dancer/d[0-9]*.png
 tools/dancer/z*.png
+
+# 工作区数据（截图/记忆/临时状态），不入库
+.workbuddy/

@@ -270,7 +270,11 @@
   return function createGame(env) {
     var ctx = env.ctx;
     var state = {
-      page: 'home',
+      /* v0.77：平台层传 env.boot=true 时先停在启动页，等资源加载完再进主页 */
+      page: (env && env.boot) ? 'boot' : 'home',
+      /* 启动页进度：p=平台回报的真实进度，view=条上显示的平滑值，
+       * real=已等待毫秒（够 900ms 才走，避免一闪而过），ended=资源就绪 */
+      boot: { p: 0, view: 0, t: 0, real: 0, ended: false, label: '正在准备木盒…' },
       setKey: DEFAULT_SET,        // 当前数据集：tangram4 / tangram7
       free: false,                // v0.66：白纸（自由拼）模式，setupLevel 里按 C.FREE.on 设
       qhint: null,                // v0.66：题目浮层（id=高亮的那块；null=只放大）
@@ -321,7 +325,7 @@
       resT: 0,
       streakGain: 0,          // v0.8 本次通关拿到的连胜奖励巧币（0=没到里程碑）
       rankTab: 0,             // v0.8 排行榜当前页签
-      skinTab: 0,             // v0.27 皮肤面板分类页签（0配色 1背景 2板件 3音效）
+      skinTab: 0,             // 皮肤面板分类页签（0配色 1背景 2板件 3底图）
       inviteCd: 0,            // v0.41 邀请分享冷却（ms 时间戳），防一次点击连发
       inviteFlash: null,      // v0.41 本次打开邀请面板时结算出的 {added, tiers}，供顶部提示
       /* v0.42：邀请面板改成可滑动列表（8 档一屏放不下）
@@ -398,7 +402,7 @@
      * 用户要求「皮肤相关设置作用于整个游戏」，所以把这一组抽成独立的一个键，
      * 与数据集无关：写的时候两边都写（兼容旧存档），读的时候以全局键为准。 */
     var VIS_KEY = 'tangram_visual_v1';
-    var VIS_FIELDS = ['skin', 'bgFx', 'pieceStyle', 'sfxStyle'];
+    var VIS_FIELDS = ['skin', 'bgFx', 'pieceStyle', 'sfxStyle', 'boardBg'];
     function loadVisual() {
       var raw = null;
       try { raw = env.storage.get(VIS_KEY); } catch (e) { raw = null; }
@@ -421,6 +425,7 @@
       if (v.bgFx && C.BG_FX && C.BG_FX[v.bgFx]) s.bgFx = v.bgFx;
       if (v.pieceStyle && C.PIECE_STYLES && C.PIECE_STYLES[v.pieceStyle]) s.pieceStyle = v.pieceStyle;
       if (v.sfxStyle && C.SFX_STYLES && C.SFX_STYLES[v.sfxStyle]) s.sfxStyle = v.sfxStyle;
+      if (v.boardBg && C.BOARD_BG && C.BOARD_BG[v.boardBg]) s.boardBg = v.boardBg;
       return true;
     }
 
@@ -629,7 +634,9 @@
         /* v0.27 视觉升级：三类独立风格，缺省为经典组合 */
         bgFx: 'geometric',        // v0.31：默认「几何轻舞」（用户指定），全局生效
         pieceStyle: 'classic',    // 板件样式（见 C.PIECE_STYLES）
-        sfxStyle: 'wood',         // 音效风格（见 C.SFX_STYLES）
+        sfxStyle: 'wood',         // 音效风格（v0.77 起不再暴露 UI，恒为木质）
+        /* v0.77：对局页底板材质（见 C.BOARD_BG），只换拼图卡纸那张「纸」 */
+        boardBg: 'cream',
         bgmIdx: 0,
         streak: 0,
         /* v0.18：历史最高连胜。榜单按它排（当前连胜会因一次失手归零，
@@ -699,6 +706,7 @@
             s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
             s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
             s.sfxStyle = (C.SFX_STYLES && C.SFX_STYLES[o.sfxStyle]) ? o.sfxStyle : 'wood';
+            s.boardBg = (C.BOARD_BG && C.BOARD_BG[o.boardBg]) ? o.boardBg : 'cream';
             s.bgmIdx = (typeof o.bgmIdx === 'number') ? o.bgmIdx : 0;
             s.streak = (typeof o.streak === 'number') ? o.streak : 0;
             /* v0.18：老存档没有 bestStreak —— 用当前连胜兜底（宁可少不能凭空多），
@@ -1741,7 +1749,11 @@
        * 音效风格需要通知音频层（两端 game.js 实现了 setSfxStyle）。 */
       refreshPalette();
       state.fxParts = null;
-      if (env.audio && env.audio.setSfxStyle) env.audio.setSfxStyle(state.save.sfxStyle || 'wood');
+      /* v0.77：音效只保留一套木质音（用户要求「统一一种就行」），
+       * 老存档里选过的 bell / retro 等不再生效，统一收敛到 wood —— 否则
+       * 换过音色的老玩家会听到与全新音效包不一致的合成音。 */
+      state.save.sfxStyle = 'wood';
+      if (env.audio && env.audio.setSfxStyle) env.audio.setSfxStyle('wood');
     }
 
     /* ---- v0.27：三类视觉风格的切换 ---- */
@@ -1760,6 +1772,16 @@
       saveVisual();                  // v0.31：全局生效
       persist();
       toast('板件：' + C.PIECE_STYLES[key].name);
+    }
+    /* v0.77：对局页底板材质。只影响画在拼图卡纸上的那张「纸」，
+     * 不碰判定、几何、热区，所以不需要像换特效那样重建粒子。 */
+    function applyBoardBg(key) {
+      if (!C.BOARD_BG || !C.BOARD_BG[key]) return;
+      state.save.boardBg = key;
+      saveVisual();                  // 全局生效：四巧 / 七巧共用一份
+      persist();
+      env.audio.play('sfx_tap');
+      toast('底图：' + C.BOARD_BG[key].name);
     }
     function applySfxStyle(key) {
       if (!C.SFX_STYLES || !C.SFX_STYLES[key]) return;
@@ -2139,6 +2161,22 @@
     }
     function setLevelScene() {
       if (env.audio && env.audio.setScene) env.audio.setScene(bgmSceneKey());
+    }
+
+    /* ---------------- v0.77 启动页 ---------------- */
+    function setBoot(p, label) {
+      var bt = state.boot;
+      if (!bt) return;
+      if (typeof p === 'number' && p > bt.p) bt.p = Math.min(1, p);
+      if (label) bt.label = label;
+      state.dirty = true;
+    }
+    function bootDone() {
+      var bt = state.boot;
+      if (!bt || bt.ended) return;
+      bt.p = 1;
+      bt.ended = true;
+      state.dirty = true;
     }
 
     /* ---------------- 页面切换 ---------------- */
@@ -3593,10 +3631,11 @@
           }
           /* v0.27：皮肤面板页签 + 三类风格项（前缀统一分发） */
           if (id.indexOf('skin_tab_') === 0) { state.skinTab = +id.slice(9) || 0; break; }
+          /* v0.77：底图页签的 6 张材质（不带前缀的老写法 sfx_ 一并作废） */
+          if (id.indexOf('boardbg_') === 0) { applyBoardBg(id.slice(8)); break; }
           /* v0.39：付费项先查解锁状态 —— 已锁的进确认页，没锁的直接应用 */
           if (id.indexOf('bgfx_') === 0) { pickSkinItem('bgfx', id.slice(5)); break; }
           if (id.indexOf('pstyle_') === 0) { pickSkinItem('pstyle', id.slice(7)); break; }
-          if (id.indexOf('sfx_') === 0) { applySfxStyle(id.slice(4)); break; }
           /* v0.15：在线奖励 6 档统一走前缀，别在 switch 里铺 6 个 case */
           if (id.indexOf('online_o') === 0) { onlineClaim(id.slice(7)); break; }
           if (id.indexOf('lvpage_') === 0) {
@@ -3912,6 +3951,18 @@
     function update(dt) {
       state.time += dt;
       state.dt = dt;                // v0.27：供背景粒子层按真实帧间隔推进
+      /* v0.77 启动页：显示值平滑追赶真实进度；资源就绪且停留够 900ms 才进主页。
+       * 不设这个最短停留，慢网下会先看到 0% 再直接跳主页，反而像闪屏。 */
+      if (state.page === 'boot') {
+        var bt = state.boot;
+        bt.t += dt;
+        bt.real += dt;
+        bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
+        if (bt.ended && bt.real >= 900 && bt.view >= 0.985) {
+          bt.view = 1;
+          go('home');
+        }
+      }
       /* v0.48：失败动画的本地时钟，只在复活弹层打开时走。
        * 关掉弹窗就停；下次失败由 failLevel() 重新归零。 */
       if (state.overlay === 'fail') state.failT = (state.failT || 0) + dt;
@@ -5369,7 +5420,10 @@
       return 'rgba(' + ((v >> 16) & 255) + ',' + ((v >> 8) & 255) + ',' + (v & 255) + ',' + a + ')';
     }
 
-    function drawBg(withArt) {
+    /* v0.77：mode 取代原来的布尔入参 —— 'home' | 'levels' | 'play'（false 等价旧行为）。
+     * 主页铺房间图，关卡页铺挂画白墙，对局页仍是纯色渐变（把注意力留给卡纸）。 */
+    function drawBg(mode) {
+      var withArt = (mode === true || mode === 'home');
       /* v0.6 底纹动效（纯 Canvas，零素材），两条背景路径共用：
        * 1) 有底图时做 Ken Burns——1.035 倍 + ±10px 极缓平移，静止底图有呼吸感；
        * 2) 光斑层 drawHomeGlow 单独叠在最后，素材缺失走渐变兜底时同样有流动的光。
@@ -5379,16 +5433,33 @@
       /* v0.38：夜间护眼（深色皮肤）**不再铺米色桌面底图** —— 一张浅色照片靠色罩压暗
        * 只会得到灰蒙蒙的脏色，护眼也做不到。深色皮肤直接走渐变分支，用皮肤自己的
        * bgTop/bg/bgDeep 三层铺夜景，纹理交给背景特效粒子层。 */
-      var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
       var bgh = DH();        // v0.31：底图/渐变铺到真实可用高度，细长屏不留边
-      if (img) {
-        var sc = Math.max(C.DESIGN.w / (img.width || 1), bgh / (img.height || 1)) * (fx ? 1.06 : 1);
-        var dw = (img.width || 1) * sc, dh = (img.height || 1) * sc;
-        var dx = (C.DESIGN.w - dw) / 2 + (fx ? Math.sin(t * 0.26) * 22 : 0);
-        var dy = (bgh - dh) / 2 + (fx ? Math.cos(t * 0.19) * 18 : 0);
-        ctx.drawImage(img, dx, dy, dw, dh);
+      var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
+      /* v0.77：关卡页的挂画白墙。列表是静止的，所以不做 Ken Burns（滚动时背景跟着动会晕）。 */
+      var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
+      if (img || wall) {
+        var pic = img || wall;
+        var kb = (img && fx) ? 1.06 : 1;
+        var sc = Math.max(C.DESIGN.w / (pic.width || 1), bgh / (pic.height || 1)) * kb;
+        var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
+        var dx = (C.DESIGN.w - dw) / 2 + (img && fx ? Math.sin(t * 0.26) * 22 : 0);
+        var dy = (bgh - dh) / 2 + (img && fx ? Math.cos(t * 0.19) * 18 : 0);
+        ctx.drawImage(pic, dx, dy, dw, dh);
         /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出 */
         if (COL.tint) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
+        if (wall) {
+          /* 白墙上的挂画比较花：先压一层奶油薄纱把对比压平，再往下渐隐到
+           * 皮肤色 —— 关卡格一直排到屏幕底部，底部不压就压在护墙板上打架。 */
+          ctx.fillStyle = 'rgba(255,248,236,0.26)';
+          ctx.fillRect(0, 0, C.DESIGN.w, bgh);
+          ctx.fillStyle = grad('wallfade|' + Math.round(bgh) + '|' + (COL.bg || ''), function () {
+            var gg = ctx.createLinearGradient(0, bgh * 0.42, 0, bgh);
+            gg.addColorStop(0, 'rgba(247,235,215,0)');
+            gg.addColorStop(1, 'rgba(247,235,215,0.55)');
+            return gg;
+          });
+          ctx.fillRect(0, bgh * 0.42, C.DESIGN.w, bgh * 0.58);
+        }
       } else {
         /* v0.62：三段渐变每帧重建太浪费（深色皮肤 3 条主路径都走这里），
          * 按「皮肤 + 高度」缓存 —— 只有换肤 / 转屏才会失效。 */
@@ -5435,6 +5506,102 @@
         shift: Math.max(0, startY - HL.startY) };
     }
 
+    /* ---------------- v0.77 启动加载页 ----------------
+     * 版式：奶油漆面铺底（与默认底板同一张图）→ 木质画框居中 → 框内「方寸巧拼」
+     * + 进度条 → 底部版本号。进度条在画框纸面里，像一张正在显影的照片。
+     * 全部走 Canvas：小游戏没有 DOM，两端必须共用一套。 */
+    function renderBoot() {
+      var w = C.DESIGN.w, h = DH(), bt = state.boot;
+      var bg = env.images && env.images.board_cream;
+      if (bg) {
+        var bs = Math.max(w / (bg.width || 1), h / (bg.height || 1));
+        ctx.drawImage(bg, (w - bg.width * bs) / 2, (h - bg.height * bs) / 2,
+          bg.width * bs, bg.height * bs);
+        ctx.fillStyle = 'rgba(255,250,240,0.34)';
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        ctx.fillStyle = grad('boot|' + Math.round(h), function () {
+          var g = ctx.createLinearGradient(0, 0, 0, h);
+          g.addColorStop(0, '#FDF6E8'); g.addColorStop(1, '#EFDDC2');
+          return g;
+        });
+        ctx.fillRect(0, 0, w, h);
+      }
+      /* 左上柔光：与主页同一个光源方向，切换时位置不跳 */
+      ctx.fillStyle = grad('bootlight|' + Math.round(h), function () {
+        var rg = ctx.createRadialGradient(w * 0.20, h * 0.14, 20, w * 0.20, h * 0.14, w * 0.95);
+        rg.addColorStop(0, 'rgba(255,255,255,0.58)');
+        rg.addColorStop(0.55, 'rgba(255,255,255,0.14)');
+        rg.addColorStop(1, 'rgba(255,255,255,0)');
+        return rg;
+      });
+      ctx.fillRect(0, 0, w, h);
+
+      /* 画框 420 宽（纸面 335×459），整块从小放大 4% 淡入 */
+      var e = G.easeOutCubic(Math.min(1, bt.t / 420));
+      var fw = 468, fh = fw * 777 / 600;
+      var fcx = w / 2, fcy = Math.max(fh / 2 + 70, h * 0.445);
+      var fr = env.images && env.images.frame_wood;
+      ctx.save();
+      ctx.globalAlpha = e;
+      ctx.translate(fcx, fcy);
+      ctx.scale(0.96 + 0.04 * e, 0.96 + 0.04 * e);
+      ctx.translate(-fcx, -fcy);
+      if (fr) {
+        ctx.drawImage(fr, fcx - fw / 2, fcy - fh / 2, fw, fh);
+      } else {
+        shadow(18, 8, 'rgba(96,64,32,0.22)');
+        rr(fcx - fw / 2, fcy - fh / 2, fw, fh, 24);
+        ctx.fillStyle = COL.card; ctx.fill();
+        noShadow();
+        ctx.lineWidth = 3; ctx.strokeStyle = COL.cardEdge;
+        rr(fcx - fw / 2, fcy - fh / 2, fw, fh, 24); ctx.stroke();
+      }
+      /* 画框纸面：600×777 的图里纸面是 x 64..543 / y 64..720 */
+      var pw = fw * 479 / 600, ph = fh * 656 / 777;
+      var pcy = fcy - fh / 2 + fh * (64 + 656 / 2) / 777;
+      var lx = fcx;
+      textOutlined('方寸巧拼', lx, pcy - ph * 0.20, 52, COL.text, 'rgba(255,250,238,0.9)', 3.5, 'center', '700');
+      /* 黄铜细线 + 副标 */
+      ctx.save();
+      rr(lx - 44, pcy - ph * 0.075, 88, 2.5, 1.2);
+      ctx.fillStyle = hexA(COL.brass || '#E8C88F', 0.95); ctx.fill();
+      ctx.restore();
+      text('四巧 · 七巧 · 慢慢拼', lx, pcy - ph * 0.005, 18, COL.textSub, 'center', '500');
+
+      /* 进度：百分比 + 奶油槽 + 蜜色条 */
+      var pw2 = 236, ph2 = 12;
+      var pct = Math.round(bt.view * 100);
+      text(pct + '%', lx, pcy + ph * 0.20, 21, COL.goldDeep, 'center', '700');
+      var bx = lx - pw2 / 2, byy = pcy + ph * 0.255;
+      ctx.save();
+      rr(bx, byy, pw2, ph2, ph2 / 2);
+      ctx.fillStyle = 'rgba(150,110,66,0.16)'; ctx.fill();
+      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(150,110,66,0.22)';
+      rr(bx, byy, pw2, ph2, ph2 / 2); ctx.stroke();
+      if (bt.view > 0.01) {
+        ctx.save();
+        rr(bx, byy, Math.max(ph2, pw2 * bt.view), ph2, ph2 / 2);
+        ctx.clip();
+        ctx.fillStyle = grad('bootbar', function () {
+          var g = ctx.createLinearGradient(bx, 0, bx + pw2, 0);
+          g.addColorStop(0, '#F6C15A'); g.addColorStop(1, COL.goldDeep || '#E29320');
+          return g;
+        });
+        ctx.fillRect(bx, byy, pw2, ph2);
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillRect(bx, byy + 1, pw2, 4);
+        ctx.restore();
+      }
+      ctx.restore();
+      text(bt.label, lx, pcy + ph * 0.325, 15, COL.textSub, 'center', '500');
+      ctx.restore();
+
+      /* 底部版本号：验收与反馈都要能一眼看到跑的哪一版 */
+      text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
+        w / 2, h - 46, 16, hexA(COL.textSub, 0.75), 'center', '500');
+    }
+
     function renderHome() {
       drawBg(true);
       /* v0.27：背景特效粒子层——画在底图之上、标题/装饰之下，不写热区不吞点击。
@@ -5478,11 +5645,17 @@
         ctx.strokeStyle = V.titleStrokeColor || COL.woodDark || '#6B4223';
         ctx.strokeText(C.BRAND.name, 0, 0);
       }
-      ctx.shadowBlur = qShadow(0);
+      /* 落影：新背景是一张真实房间照片，奶油字压在亮窗上会「浮不起来」，
+       * 给一层极淡的暖棕投影把字和背景分开（不是黑投影，别出脏边）。 */
+      ctx.shadowColor = 'rgba(96,64,32,0.28)';
+      ctx.shadowBlur = qShadow(12);
+      ctx.shadowOffsetY = 4;
       ctx.fillStyle = V.titleFill || COL.cream || '#FFF4D8';
       ctx.fillText(C.BRAND.name, 0, 0);
       ctx.restore();
-      text(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26, COL.textSub, 'center');
+      /* 副标同样带一圈奶油描边：照片背景一直在变，纯色细字总有某处压不住 */
+      textOutlined(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26,
+        COL.text, 'rgba(255,250,238,0.88)', 4.5, 'center', '500');
 
       /* 固定装饰：坐标见 config.HOME_DECO，四巧/七巧怎么切都不动一个像素 */
       var deco = C.HOME_DECO;
@@ -5608,7 +5781,9 @@
         var eb = { id: id, x: ex, y: eyy, w: H.entryW, h: H.entryW, variant: 'tool', icon: icon };
         addHit(ex, eyy, H.entryW, H.entryW, id);
         drawButton(eb);
-        text(label, ex, eyy + H.labelDy, H.labelSize, COL.textSub, 'center', '500');
+        /* 入口名压在照片上：奶油描边一圈，任何背景都读得出来 */
+        textOutlined(label, ex, eyy + H.labelDy, H.labelSize,
+          COL.text, 'rgba(255,250,238,0.85)', 3.5, 'center', '500');
         if (badge) {
           ctx.beginPath(); ctx.arc(ex + 36, eyy - 36, 8, 0, Math.PI * 2);
           ctx.fillStyle = '#FF5A5A'; ctx.fill();
@@ -5872,7 +6047,7 @@
     }
 
     function renderLevels() {
-      drawBg(false);
+      drawBg('levels');
       /* v0.28：背景特效在关卡页同样生效，强度收敛到 0.55 不抢关卡格注意力 */
       drawFxLayer(state.time / 1000, state.dt || 16, 0.55);
       var by = view.safeTop + 40;
@@ -6672,27 +6847,22 @@
       ctx.fillStyle = COL.card; ctx.fill();
       noShadow();
       ctx.restore();
-      // 纸纹（极淡）
-      var paper = env.images && env.images.board_paper;
-      if (paper && state.darkUi) {
-        /* v0.38：夜间护眼不铺浅色纸质图（一张白纸在深色页面里最刺眼），
-         * 改用皮肤自己的深色纸面 + 一丝浅色纹路，卡纸上的字改走浅墨（inkOnCard）。 */
-        ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
-        ctx.fillStyle = COL.board; ctx.fillRect(B.x, B.y, B.size, BH);
-        ctx.strokeStyle = 'rgba(255,255,255,0.035)'; ctx.lineWidth = 1;
-        var dRows = Math.round(BH / 27);
-        for (var di = 0; di < dRows; di++) {
-          var dyy = B.y + 20 + di * 27;
-          ctx.beginPath(); ctx.moveTo(B.x, dyy); ctx.lineTo(B.x + B.size, dyy + 6); ctx.stroke();
-        }
-        ctx.restore();
-      } else if (paper) {
-        ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
-        ctx.drawImage(paper, B.x, B.y, B.size, BH);
-        ctx.restore();
+      /* 底板材质（v0.77）
+       * 用户在皮肤面板第 4 页签选的「纸」，6 张材质图 cover 裁切铺满卡纸
+       * （比例不匹配时左右/上下对称裁掉，不拉伸），再压一层 config 里配好的
+       * 奶油薄纱 veil —— 材质越深越粗，纱越厚，22px 关号才不会糊进纹理里。
+       * 图缺失或深色皮肤下退回程序化纸纹，与旧版逻辑一致。 */
+      var bbKey = (C.BOARD_BG && C.BOARD_BG[state.save.boardBg]) ? state.save.boardBg : 'cream';
+      var bmat = env.images && env.images['board_' + bbKey];
+      ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
+      if (bmat && !state.darkUi) {
+        var mw = bmat.width || 1, mh = bmat.height || 1;
+        var ms = Math.max(B.size / mw, BH / mh);
+        ctx.drawImage(bmat, B.x + (B.size - mw * ms) / 2, B.y + (BH - mh * ms) / 2,
+          mw * ms, mh * ms);
+        ctx.fillStyle = (C.BOARD_BG[bbKey] || {}).veil || 'rgba(255,250,240,0.10)';
+        ctx.fillRect(B.x, B.y, B.size, BH);
       } else {
-        ctx.save(); rr(B.x, B.y, B.size, BH, 28); ctx.clip();
-        /* v0.38：深色皮肤无纸质图时也铺深色纸面，纹路改成极淡白色 */
         var dkPaper = !!state.darkUi;
         if (dkPaper) { ctx.fillStyle = COL.board; ctx.fillRect(B.x, B.y, B.size, BH); }
         ctx.strokeStyle = dkPaper ? 'rgba(255,255,255,0.035)' : 'rgba(96,64,32,0.022)'; ctx.lineWidth = 1;
@@ -6701,8 +6871,16 @@
           var yy = B.y + 20 + i * 27;
           ctx.beginPath(); ctx.moveTo(B.x, yy); ctx.lineTo(B.x + B.size, yy + 6); ctx.stroke();
         }
-        ctx.restore();
       }
+      ctx.restore();
+      /* 材质边缘压一道极淡暖棕内线：图片是方的，压在圆角卡纸上会有「贴纸感」，
+       * 这道线把它重新收进卡纸的边里。 */
+      ctx.save();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(120,86,52,0.14)';
+      rr(B.x + 1, B.y + 1, B.size - 2, BH - 2, 27);
+      ctx.stroke();
+      ctx.restore();
 
       /* v0.66：白纸模式 —— 纸面先铺一层淡点阵（只给尺度感，不含答案），
        * 返回键因为纸是后画的，必须在这里补画。 */
@@ -7793,9 +7971,10 @@
       /* ---- 顶部：连胜进度（参考用户截图：奖杯 + 进度条 + 宝箱） ---- */
       drawStreakBar(W.streakY + dy, state.save.streak || 0);
 
-      /* ---- 标题（v0.8 缩小，让位给成品图案） ---- */
-      text(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
-        C.DESIGN.w / 2, W.titleY + dy, W.titleSize, COL.text, 'center', '700');
+      /* ---- v0.77 标题搬到卡外：与设置 / 排行榜 / 皮肤用同一块木牌，
+       * 压在卡片顶边上。卡里省下的那行位置给了连胜条与关名，不再和图案抢空间。 ---- */
+      titlePlate(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
+        C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 38);
       /* 有关名才画副标题：四巧板 30 关里 28 关无名称，占位文案会顶到图案框 */
       var subTxt = last ? (COMPLETE_SUB || '七巧板即将开启') : lv.name;
       if (subTxt) text(subTxt, C.DESIGN.w / 2, W.nameY + dy, W.nameSize, COL.textSub, 'center');
@@ -9216,7 +9395,7 @@
       var cnt0 = tab0 === 0 ? Object.keys(C.SKINS).length
         : tab0 === 1 ? Object.keys(C.BG_FX).length
         : tab0 === 2 ? Object.keys(C.PIECE_STYLES).length
-        : Object.keys(C.SFX_STYLES).length;
+        : Object.keys(C.BOARD_BG).length;
       var rows0 = Math.ceil(cnt0 / 3);
       /* v0.67：配色只剩 3 套（夜间护眼下线）→ 只有一行。原来 rows≤2 一律 720，
        * 一行时下方会空出小半张卡，补一个 1 行的档位。 */
@@ -9229,7 +9408,7 @@
         { k: 'theme', label: '配色' },
         { k: 'bg',    label: '背景' },
         { k: 'piece', label: '板件' },
-        { k: 'sfx',   label: '音效' }
+        { k: 'board', label: '底图' }
       ];
 
       /* --- 页签 --- */
@@ -9318,31 +9497,35 @@
           C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
 
       } else {
-        var curSf = state.save.sfxStyle || 'wood';
-        var sfKeys = Object.keys(C.SFX_STYLES);
-        drawSkinGrid(sfKeys, gridTop, curSf, function (k, x, y, sel) {
-          rr(x - 54, y - 40, 108, 70, 12); ctx.fillStyle = COL.card; ctx.fill();
-          ctx.lineWidth = 1; ctx.strokeStyle = COL.line; ctx.stroke();
-          // 音符图标（自绘，不依赖图标表）
-          ctx.save();
-          ctx.fillStyle = COL.goldDeep;
-          ctx.beginPath(); ctx.ellipse(x - 8, y + 4, 6, 4.2, -0.4, 0, Math.PI * 2); ctx.fill();
-          ctx.strokeStyle = COL.goldDeep; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
-          ctx.beginPath(); ctx.moveTo(x - 3, y + 3); ctx.lineTo(x - 3, y - 14); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(x - 3, y - 14); ctx.quadraticCurveTo(x + 8, y - 15, x + 8, y - 7); ctx.stroke();
-          ctx.restore();
-          // 声波条
-          var wave = C.SFX_STYLES[k].wave;
-          var bars = wave === 'square' ? [8, 8, 18, 8, 18, 8] : (wave === 'triangle' ? [6, 12, 18, 12, 8, 5] : [4, 10, 20, 12, 7, 4]);
-          for (var bi = 0; bi < bars.length; bi++) {
-            ctx.fillStyle = hexA(COL.goldDeep || '#FF9F1C', 0.7);
-            ctx.fillRect(x - 40 + bi * 14, y + 14 - bars[bi] / 2, 8, bars[bi]);
+        /* v0.77：音效页 → 底图页。音效只保留一套（见 config.AUDIO），不再让玩家挑音色；
+         * 这里换成玩家真正看得见差别的东西：对局页那张拼图卡纸的材质。
+         * 预览直接用贴图本身（cover 裁进圆角块），所见即所得。 */
+        var curBb = state.save.boardBg || 'cream';
+        var bbKeys = Object.keys(C.BOARD_BG);
+        drawSkinGrid(bbKeys, gridTop, curBb, function (k, x, y, sel) {
+          rr(x - 54, y - 44, 108, 78, 12); ctx.fillStyle = COL.board; ctx.fill();
+          var bimg = env.images && env.images['board_' + k];
+          if (bimg) {
+            ctx.save();
+            rr(x - 54, y - 44, 108, 78, 12); ctx.clip();
+            /* 放大 1.9 倍取样：600² 的材质缩到 108×78 只剩一片糊色，
+             * 放大后颗粒/木纹才看得出来，玩家才知道自己在选什么。 */
+            var bw = bimg.width || 1, bh = bimg.height || 1;
+            var bs = Math.max(108 / bw, 78 / bh) * 1.9;
+            ctx.drawImage(bimg, x - bw * bs / 2, y - 9 - bh * bs / 2, bw * bs, bh * bs);
+            /* 薄纱减半：缩略图要看清材质，真实底板才需要那层压暗的纱 */
+            ctx.globalAlpha = 0.45;
+            ctx.fillStyle = (C.BOARD_BG[k] || {}).veil || 'rgba(255,250,240,0.1)';
+            ctx.fillRect(x - 54, y - 44, 108, 78);
+            ctx.restore();
           }
+          ctx.lineWidth = 1; ctx.strokeStyle = COL.line;
+          rr(x - 54, y - 44, 108, 78, 12); ctx.stroke();
           if (sel) skinCheck(x, y, 170, 160);
-          text(C.SFX_STYLES[k].name, x, y + 46, 22, COL.text, 'center', '600');
-          text(C.SFX_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
-        }, 'sfx_');
-        text('点选即刻试听，可随时切换', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
+          text(C.BOARD_BG[k].name, x, y + 46, 22, COL.text, 'center', '600');
+          text(C.BOARD_BG[k].desc, x, y + 68, 17, COL.textSub, 'center');
+        }, 'boardbg_');
+        text('只换拼图卡纸的材质，判定与关卡不变', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
       }
       sheetClose(top + CH - 34, 'close_sheet');
     }
@@ -9588,7 +9771,8 @@
       ctx.save();
 
       hits = [];
-      if (state.page === 'home') renderHome();
+      if (state.page === 'boot') renderBoot();
+      else if (state.page === 'home') renderHome();
       else if (state.page === 'levels') renderLevels();
       else if (state.page === 'play') renderPlay();
 
@@ -9839,6 +10023,8 @@
 
     return {
       init: init,
+      /* v0.77：启动页 —— 平台层边加载边回报进度，全部就绪后调 bootDone() */
+      setBoot: setBoot, bootDone: bootDone,
       resize: resize,
       state: state,
       /* v0.62：平台层在 wx.onMemoryWarning 时调用；quality 供验收读档位 */

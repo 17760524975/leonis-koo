@@ -153,7 +153,8 @@ if (hit0 && tabTxt) {
   const dy = tabTxt.y - ctr(hit0);
   check('「配色」文字与胶囊中线偏差 ≤ 3px', Math.abs(dy) <= 3, `dy=${dy.toFixed(1)}`);
 }
-const offs = ['背景', '板件', '音效'].map((label, i) => {
+/* v0.77：第 4 个页签从「音效」换成「底图」（音效只留一套，不再给玩家挑） */
+const offs = ['背景', '板件', '底图'].map((label, i) => {
   const t2 = rec.texts.find(t => t.s === label);
   const h2 = D.hitList().find(h => h.id === 'skin_tab_' + (i + 1));
   return (t2 && h2) ? (t2.y - ctr(h2)) : 999;

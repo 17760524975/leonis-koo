@@ -173,7 +173,10 @@ check('v0.37 的核心成果保持：left=32 且右锚定关闭（其余字段 v
 
 /* ================= 5. 糖果可爱风 ================= */
 section('5. 返回按钮糖果底 + 圆润「←」图标');
-const TONE = { bg1: '#FFF3E6', bg2: '#FFE2C7', edge: '#FFC79E', ink: '#E07B3A' };
+/* v0.76：工具栏五枚从「三种塑料糖果色」统一成同一张奶油卡 + 各自 accent，
+ * 返回键是陶土一档（原来那套冷蓝/薄荷/淡紫压在奶油纸上像三块塑料）。
+ * 断言口径随之改成现在的配色，意图不变：底 / 厚边 / 墨色三件套必须都在。 */
+const TONE = { bg1: '#FFFCF3', bg2: '#F8EAD2', edge: '#E2C79B', ink: '#B25C34' };
 check('渲染帧采集到糖果渐变 bg1 / bg2',
   rec.stops.indexOf(TONE.bg1) >= 0 && rec.stops.indexOf(TONE.bg2) >= 0,
   `${TONE.bg1}=${rec.stops.indexOf(TONE.bg1) >= 0} ${TONE.bg2}=${rec.stops.indexOf(TONE.bg2) >= 0}`);
@@ -182,9 +185,12 @@ check('渲染帧采集到厚底边 edge 色（fillRect）', rec.rects.indexOf(TO
 check('渲染帧采集到图标墨色 ink（stroke）', rec.strokes.indexOf(TONE.ink) >= 0,
   `ink=${TONE.ink}`);
 const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
-check('工具栏配色表为 back_levels 配了奶白糖果底',
-  /back_levels:\s*\{\s*bg1:\s*'#FFF3E6',\s*bg2:\s*'#FFE2C7',\s*edge:\s*'#FFC79E',\s*ink:\s*'#E07B3A'\s*\}/.test(coreSrc),
-  'tone table');
+/* 断言按 TONE 实际值动态拼正则：以后调色只需改上面那张 TONE 表，这里自动跟随 */
+const toneRe = new RegExp('back_levels:\\s*\\{\\s*bg1:\\s*\'' + TONE.bg1 +
+  '\',\\s*bg2:\\s*\'' + TONE.bg2 + '\',\\s*edge:\\s*\'' + TONE.edge +
+  '\',\\s*ink:\\s*\'' + TONE.ink + '\'\\s*\\}');
+check('工具栏配色表为 back_levels 配了奶油卡底（与渲染帧一致）',
+  toneRe.test(coreSrc), toneRe.source);
 const backBranch = /name === 'back'\) \{([\s\S]*?)\} else if \(name === 'rotL'/.exec(coreSrc);
 check('back 图标改成粗描边圆头圆角带短尾巴的「←」',
   !!backBranch && /lineWidth = 5\.2/.test(backBranch[1]) &&

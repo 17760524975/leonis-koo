@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.76',
+    version: 'v0.77',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -344,8 +344,12 @@
      * 双遍绘制在 drawIcon 里用一个循环包起来，22 个分支的形状一行没动。 */
     ICON: {
       sticker: true,
-      out: 2.8,                        // 描边外扩（设计 px，会跟着 s 缩放）
-      color: 'rgba(74,46,26,0.92)'
+      /* v0.77：2.8 → 1.5。2.8 是照着「实心贴纸」调的，但 22 个图标里大半是
+       * 4px 细线稿（皮肤 / 邀请 / 返回 / 旋转），外扩 5.6px 会把线稿糊成一坨黑，
+       * 放大看就是「黑饼 + 一点点颜色」。1.5 在实心图标上仍看得出描边，
+       * 在细线稿上只压出 1.5px 的暗边，形状保得住。 */
+      out: 1.5,
+      color: 'rgba(74,46,26,0.82)'
     },
 
     /* ---------- v0.76 字体 ----------
@@ -512,21 +516,23 @@
      * 不是第四个同级按钮；间隔再大就会被读成"并列的两个主操作"。 */
     WIN: {
       cardW: 620, cardH: 840, cy: 755,
-      streakY: 402, streakH: 54, streakX0: 96, streakX1: 654,
-      titleY: 462, titleSize: 29,
-      nameY: 492, nameSize: 19,
-      shapeY: 608, shapeBox: 196, shapeMax: 178,   // 图案预览框边长 / 图案最大边
-      starY: 738, starR: 21, starGap: 72,
-      statLabelY: 792, statValueY: 822,
-      rewardY: 868, rewardH: 52, rewardW: 500,
+      /* v0.77：标题从卡内搬到卡顶木牌（与设置/排行榜同一套），
+       * 卡内省下的那行位置让给连胜条和关名，其余区块整体下移 6px 保持间距。 */
+      streakY: 414, streakH: 54, streakX0: 96, streakX1: 654,
+      titleY: 462, titleSize: 29,          // 仅保留字段：标题已改木牌，不再读这里
+      nameY: 474, nameSize: 19,
+      shapeY: 614, shapeBox: 196, shapeMax: 178,   // 图案预览框边长 / 图案最大边
+      starY: 744, starR: 21, starGap: 72,
+      statLabelY: 798, statValueY: 828,
+      rewardY: 874, rewardH: 52, rewardW: 500,
       /* v0.24：×5 与「下一关 / 返回」并排（原来 ×5 挤在奖励条右端，宽 160 太小）。
        * 排宽 = adMulW + btnGap + primaryW，渲染时按这个总宽整体居中；
        * 没有 ×5 可领时主按钮单独居中。
        * v0.34：两枚按钮必须同宽同高 —— 旧值 210 / 320 让「看视频 ×5」
        * 明显小一圈，看起来像次要按钮。统一 265，排宽仍是 552 不变。 */
-      primaryY: 944, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
-      row2Y: 1031, row2H: 64,
-      row3Y: 1102, row3H: 50
+      primaryY: 950, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
+      row2Y: 1037, row2H: 64,
+      row3Y: 1108, row3H: 50
     },
     /* 连胜：每 streakStep 连击给一次巧币，进度条按当前轮显示 n/streakStep
      * v0.19 口径（用户确认）：
@@ -965,26 +971,35 @@
     /* ---------- v0.5 皮肤（只覆盖配色，绝不改布局/几何） ----------
      * 切换时把子集写回 COLORS 并 persist；缺省字段沿用暖木原值。 */
     SKINS: {
+      /* v0.77：三套皮肤共用一套「奶油木盒」的墨色 / 卡色 / 蜜金，
+       * 只换背景氛围（bg / bgDeep / tint）。
+       * 为什么必须改：refreshPalette 会把 SKINS[k] 的每个字段盖到 COL 上，
+       * 而这几套里一直写着 v0.6 的冷墨 #2C3A4B、冷灰 #7A8A9C、纯白卡 #FFFFFF ——
+       * v0.76 换的暖色板在运行时被它们整段顶回去，于是图标发黑、标签发蓝、
+       * 卡片又变回白纸。现在只要皮肤还在，UI 材质就不会跑偏。 */
       warm: {
         name: '暖木',
-        bg: '#F6E9D4', bgDeep: '#EFDFC6', text: '#2C3A4B', textSub: '#7A8A9C',
-        gold: '#FFB93D', goldDeep: '#FF9F1C', goldEdge: '#E08A00',
-        card: '#FFFFFF', line: '#E3E9F2', lineDeep: '#C3CDD9',
+        bg: '#F7EBD7', bgDeep: '#EFDDC2',
+        text: '#4A3220', textSub: '#8A7050',
+        gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+        card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
         tint: null                      // 暖木：不叠色罩
       },
       mint: {
         name: '薄荷',
-        bg: '#E9F7F1', bgDeep: '#D6EEE4', text: '#22463B', textSub: '#6B8C81',
-        gold: '#5ACBA4', goldDeep: '#3FBA90', goldEdge: '#2C9E78',
-        card: '#FFFFFF', line: '#DCEBE4', lineDeep: '#BFD9CE',
-        tint: 'rgba(58,178,138,0.20)'   // 薄荷：米色背景叠淡绿罩
+        bg: '#E9F7F1', bgDeep: '#D6EEE4',
+        text: '#4A3220', textSub: '#8A7050',
+        gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+        card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
+        tint: 'rgba(58,178,138,0.16)'   // 薄荷：房间照片叠淡绿罩
       },
       night: {
         name: '夜空',
-        bg: '#E2E8FA', bgDeep: '#CFD8F0', text: '#26304A', textSub: '#68728E',
-        gold: '#8E7CEB', goldDeep: '#7A66DF', goldEdge: '#6350C4',
-        card: '#FFFFFF', line: '#DEE4F7', lineDeep: '#C2CBEA',
-        tint: 'rgba(112,98,205,0.24)'   // 夜空：叠淡紫罩
+        bg: '#E2E8FA', bgDeep: '#CFD8F0',
+        text: '#463A55', textSub: '#7C708E',
+        gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+        card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
+        tint: 'rgba(112,98,205,0.18)'   // 夜空：房间照片叠淡紫罩
       }
       /* v0.67：皮肤只留三套浅色（暖木 / 薄荷 / 夜空）。
        * 「夜间护眼」（dusk）是 v0.38 加的深色皮肤，用户反馈整套黑色界面不喜欢，
@@ -1043,6 +1058,20 @@
       glow:    { name: '荧光', desc: '亮色柔光描边', price: 100 }
     },
 
+    /* ---------- v0.77 对局页底板材质（皮肤面板第 4 页签「底图」） ----------
+     * 用户交付的 6 张材质图，直接铺在拼图卡纸上（cover 裁切，不拉伸变形）。
+     * veil 是压在材质上的一层奶油色薄纱：材质本身颜色越深、颗粒越重，
+     * veil 越厚 —— 否则 22px 的关号和目标轮廓会糊进背景里。
+     * 所有材质都走同一套判定/几何/热区，只换「纸」不换玩法。 */
+    BOARD_BG: {
+      cream: { name: '奶油漆面', desc: '哑光暖白', veil: 'rgba(255,250,240,0.08)' },
+      felt:  { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)' },
+      cork:  { name: '软木',     desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)' },
+      oak:   { name: '浅橡木',   desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)' },
+      wood:  { name: '木桌面',   desc: '暖木台面', veil: 'rgba(255,246,230,0.30)' },
+      clay:  { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)' }
+    },
+
     /* ---------- 交互音效风格（影响 game.js 合成音的音色） ----------
      * pitch=频率倍率、decay=时值倍率、wave=振荡器类型、bell=是否加泛音层。
      * wood 为当前默认音色；其余由两端 game.js 的 setSfxStyle 应用。 */
@@ -1095,9 +1124,13 @@
       ringPulseMs: 2600,                    // 入口按钮呼吸光周期
       btnShineMs: 3200,                     // 主按钮流光扫过周期
       decoHalo: true, decoSparkN: 10,        // 帆船光晕 + 环绕星点
-      /* v0.28：标题「华文彩云」字体 + 黑边白填充 */
-      titleFontFamily: '"STCaiyun","华文彩云","STKaiti","KaiTi",serif',
-      titleFill: '#FFFFFF', titleStrokeColor: '#141821', titleGlowColor: 'rgba(255,255,255,0.55)'
+      /* v0.77：品牌名终于换掉「华文彩云 + 黑边白字」——
+       * v0.76 只在 core 里改了回退分支，这里的 titleFontFamily 一直有值，
+       * 于是首页标题始终是那套镂空花体，跟奶油木盒完全两套气质。
+       * 现在留空 = 走展示字体（站酷快乐体），奶油字 + 深棕粗描边，像刻在木牌上。 */
+      titleFontFamily: '',
+      titleFill: '#FFF4D8', titleStroke: 10, titleStrokeColor: '#6B4223',
+      titleGlowColor: 'rgba(255,240,210,0.85)'
     },
 
     /* ---------- v0.11 真人 BGM（audio/ 下的 5 首 mp3，已压成 48kbps 单声道） ----------
@@ -1124,15 +1157,26 @@
     /* ---------- 存档 ---------- */
     SAVE_KEY: 'tangram_save_v1',
 
-    /* ---------- 美术素材（2 张，已到位） ----------
-     * 取消 panel_card.png：白卡纸是纯几何，Canvas 画得比九宫格拉伸更准。
-     * 文件缺失时 run 期会自动回退到程序化背景，不会 404 崩掉。 */
+    /* ---------- 美术素材（v0.77 换真图） ----------
+     * 全部来自用户交付的 10 张 HolopixAI 素材，经 tools/artkit/build_assets.py 压缩：
+     *   · 背景 1080×1920 JPEG（竖屏 cover 绘制，不放大）
+     *   · 底板材质 600×600 JPEG（对局页底板 734×842，2x 屏够用）
+     *   · 木框 PNG 保留透明通道（加载页）
+     * 文件缺失时 run 期自动回退到程序化背景，不会 404 崩掉。 */
     ART: {
       enabled: true,
       base: './assets/img/',
       files: {
-        home_bg_desk: 'home_bg_desk.png',   // 750×1624 主界面背景
-        board_paper: 'board_paper.png'      // 800×800  拼图区底衬
+        home_bg_desk: 'home_bg_desk.jpg',   // 暖光房间（主页整屏背景）
+        level_wall: 'level_wall.jpg',       // 挂画白墙（关卡页整屏背景）
+        frame_wood: 'frame_wood.png',       // 木质画框（启动加载页）
+        /* 对局页底板材质：key 必须与 BOARD_BG 一一对应 */
+        board_cream: 'board_cream.jpg',
+        board_felt: 'board_felt.jpg',
+        board_cork: 'board_cork.jpg',
+        board_oak: 'board_oak.jpg',
+        board_wood: 'board_wood.jpg',
+        board_clay: 'board_clay.jpg'
       }
     },
 
@@ -1149,13 +1193,24 @@
       base: './assets/audio/',
       bgmPkg: 'audio-pkg/assets/audio/',
       subpackage: 'audio',
+      /* v0.77：六个音效全部重制（tools/audiokit/sfx_synth.py 可重跑）。
+       * 材质口径跟美术一致：木头 + 毛毡 + 木琴，没有金属尖响、没有 8bit 方波；
+       * 能量压在 150~1200Hz，谱心 270~730Hz，4kHz 以上几乎为零 ——
+       * 手机外放不刺耳，戴耳机也不会有「塑料感」。
+       *   sfx_tap   木珠轻磕（点击一切功能按钮）
+       *   sfx_pick  毛毡摩擦 + 轻微上扬（拿起板件）
+       *   sfx_snap  木质「笃」+ 纸面落定（板件落位，最响的一颗）
+       *   sfx_fail  两声闷低音（拼错/重叠警告，短、不吓人）
+       *   sfx_win   木琴琶音 C-E-G-C + 和弦收尾（通关）
+       *   sfx_timeup 下行四音 G-E-C-A + 低音落地（时间到）
+       * 全部 wav：MP3 固定 25ms 编码延迟，点击音会明显拖手。 */
       files: {
+        sfx_tap: 'sfx_tap.wav',
         sfx_pick: 'sfx_pick.wav',
         sfx_snap: 'sfx_snap.wav',
-        sfx_win: 'sfx_win.mp3',
-        sfx_tap: 'sfx_tap.wav',
-        /* v0.29.2 新增、v0.29.3 音频回退后仍保留：拼接失败音（仅在真实重叠时响）。 */
-        sfx_fail: 'sfx_fail.wav'
+        sfx_fail: 'sfx_fail.wav',
+        sfx_win: 'sfx_win.wav',
+        sfx_timeup: 'sfx_timeup.wav'
       },
       /* 主页 / 关卡四首（顺序即文件名数字顺序）
        * v0.12：主页不再用 mp3 —— home 留空表示"走下面的合成和弦"（pad）。
@@ -1221,9 +1276,11 @@
       sfxVolume: 1.0,
       /* v0.20：音效整体重做成"低频为主"的木质感（见 game.js 的 synth 注释），
        * 三个短音的响度重新配平：吸附最响（反馈最重要）、点击最轻。 */
-      sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.70, sfx_fail: 0.55,
-        /* v0.49：超时失败乐句（纯合成，不读 wav）。比普通点击响一档，
-         * 失败是强反馈，不能像 UI 轻提示一样被忽略。 */
+      /* 六个音各自的响度已按 RMS -18.4~-21.3 dBFS 归一，这里只做「谁该更突出」的微调：
+       * 落位最响（要确认手感）、通关次之、点击最轻、拼错提示介于两者之间。
+       * v0.77：失败从 0.55 提到 0.72 —— 旧值叠上合成音正好，换成真素材后偏轻，
+       * 玩家会以为没点中。 */
+      sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.72, sfx_fail: 0.72,
         sfx_timeup: 0.95 },
       fadeMs: 220,
       tapGuardMs: 40,

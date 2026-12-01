@@ -221,21 +221,28 @@ function wavInfo(f) {
   const dataLen = b.readUInt32LE(40);
   return { ch, sr, bits, dur: dataLen / (sr * ch * (bits / 8)) };
 }
-for (const n of ['sfx_tap', 'sfx_pick', 'sfx_snap', 'sfx_fail']) {
+/* v0.77：六颗音全部换成 44.1kHz wav（原来 sfx_win 是 mp3、sfx_timeup 是纯合成）。
+ * 为什么换：MP3 固定 25ms 编码延迟，点击/落位会明显"慢半拍"；而时间到那一下
+ * 原来靠合成，音色跟新素材是两套。这里按各自的角色卡时长上限，别拿一个 0.35s
+ * 的尺子去量 2s 的通关乐句。 */
+const WAV_LIMIT = { sfx_tap: 0.15, sfx_pick: 0.25, sfx_snap: 0.40, sfx_fail: 0.60, sfx_timeup: 1.80 };
+for (const n of Object.keys(WAV_LIMIT)) {
   const a = path.join(ROOT, 'preview/assets/audio', n + '.wav');
   const b = path.join(ROOT, 'miniprogram/assets/audio', n + '.wav');
   const ia = wavInfo(a);
-  check(n + '.wav 两包一致 / 44.1kHz / 短促',
+  check(n + '.wav 两包一致 / 44.1kHz / 时长 ≤ ' + WAV_LIMIT[n] + 's',
     fs.existsSync(a) && fs.existsSync(b) && md5(a) === md5(b) &&
-    ia && ia.sr === 44100 && ia.dur < 0.35,
+    ia && ia.sr === 44100 && ia.dur <= WAV_LIMIT[n],
     ia ? `${ia.sr}Hz ${ia.bits}bit ${ia.dur.toFixed(3)}s` : '缺失');
 }
-const winA = path.join(ROOT, 'preview/assets/audio/sfx_win.mp3');
-const winB = path.join(ROOT, 'miniprogram/assets/audio/sfx_win.mp3');
-check('sfx_win.mp3 两包一致且体积可控（< 40KB）',
+const winA = path.join(ROOT, 'preview/assets/audio/sfx_win.wav');
+const winB = path.join(ROOT, 'miniprogram/assets/audio/sfx_win.wav');
+const winI = wavInfo(winA);
+check('sfx_win.wav 两包一致 / 44.1kHz / 1.8~2.4s / < 220KB',
   fs.existsSync(winA) && fs.existsSync(winB) && md5(winA) === md5(winB) &&
-  fs.statSync(winA).size < 40 * 1024,
-  fs.existsSync(winA) ? fs.statSync(winA).size + ' B' : '缺失');
+  winI && winI.sr === 44100 && winI.dur > 1.8 && winI.dur < 2.4 &&
+  fs.statSync(winA).size < 220 * 1024,
+  winI ? `${winI.dur.toFixed(2)}s ${(fs.statSync(winA).size / 1024).toFixed(0)}KB` : '缺失');
 
 /* ================= 6. 三端一致 ================= */
 console.log('\n==== 6. 三端一致 ====');

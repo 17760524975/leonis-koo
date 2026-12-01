@@ -790,17 +790,21 @@ var sfxStyleKey = 'wood';
 
   /* ---------------- 图片（素材未到位则跳过，避免 404） ---------------- */
   var images = {};
-  function loadArt(done) {
+  /* v0.77：加一个进度回调 —— 启动页要按「已到几张 / 共几张」推进度条 */
+  function loadArt(done, onp) {
     if (!C.ART.enabled) { done(); return; }
     var keys = [], total = 0, loaded = 0;
     for (var k in C.ART.files) { keys.push(k); total++; }
     if (!total) { done(); return; }
     var finished = false;
+    var tick = function () {
+      if (onp) { try { onp(loaded / total); } catch (e) {} }
+    };
     var finish = function () { if (finished) return; finished = true; done(); };
     keys.forEach(function (k) {
       var img = new Image();
-      img.onload = function () { images[k] = img; if (++loaded === total) finish(); };
-      img.onerror = function () { if (++loaded === total) finish(); };
+      img.onload = function () { images[k] = img; loaded++; tick(); if (loaded === total) finish(); };
+      img.onerror = function () { loaded++; tick(); if (loaded === total) finish(); };
       img.src = C.ART.base + C.ART.files[k];
     });
     setTimeout(finish, 2000);   // 兜底：图片卡住也要能进游戏
@@ -902,6 +906,8 @@ var sfxStyleKey = 'wood';
       audio: audio,
       vibrate: vibrate,
       images: images,
+      /* v0.77：先停在启动页，等字体 + 图片都就绪再进主页 */
+      boot: true,
       /* v0.9：浏览器没有真广告/真云开发，两个适配层都返回「不可用」，
        * 核心层自动降级（广告走模拟、榜单显示未开启云同步） */
       ad: window.TANGRAM_AD.createAd(),
@@ -956,5 +962,17 @@ var sfxStyleKey = 'wood';
     setTimeout(fin, 800);
   }
 
-  loadFont(function () { loadArt(boot); });
+  /* v0.77 启动顺序：先起引擎（启动页立刻可见，不再是白屏），
+   * 再并行加载展示字体与图片 —— 旧版是全都加载完才 init，用户先看到 1~2 秒空白。 */
+  boot();
+  var g0 = window.__game;
+  if (g0 && g0.setBoot) g0.setBoot(0.06, '正在准备画框…');
+  loadFont(function () {
+    if (g0 && g0.setBoot) g0.setBoot(0.16, '正在加载材质…');
+    loadArt(function () {
+      if (g0 && g0.bootDone) g0.bootDone();
+    }, function (p) {
+      if (g0 && g0.setBoot) g0.setBoot(0.16 + 0.84 * p, '正在加载材质…');
+    });
+  });
 })();

@@ -1,7 +1,7 @@
 /* v0.62 验收：BGM 分包（P0）+ 代码瘦身（P1）+ 官方性能篇落地
  *
  * 三块断言：
- *   A. 包体：主包 < 1.2MB（曾经 3.18MB）、分包声明与入口文件齐、mp3 不在主包；
+ *   A. 包体：主包 < 2.6MB（v0.77 换真素材；4MB 硬限制的 65%）、分包声明与入口文件齐、mp3 不在主包；
  *   B. 瘦身不等于改语义：产物 == strip(源码)，且**用产物真跑 57 关标准解全部通关**；
  *   C. 渲染开销（都在真实渲染路径上量）：
  *      · 每帧全屏填充从 2 次降到 1 次；
@@ -60,7 +60,10 @@ const roots = subs.map(s => String(s.root).replace(/^\.?\//, '').replace(/\/?$/,
 const mainFiles = all.filter(f => !roots.some(r => f.rel.indexOf(r) === 0));
 const mainB = mainFiles.reduce((a, f) => a + f.size, 0);
 const allB = all.reduce((a, f) => a + f.size, 0);
-check('主包 < 1.2MB（v0.61 时 3.18MB）', mainB < 1.2 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
+/* v0.77：主包预算从 1.2MB 放宽到 2.6MB —— 这一版把 757KB 真素材（9 张图）
+ * 和 414KB 新音效放进了主包，美术资产本来就是分包前的既定开销。
+ * 4MB 硬限制下仍留 1.4MB 余量（约 1400 关的关卡数据）。 */
+check('主包 < 2.6MB（v0.77 换真素材后；4MB 硬限制的 65%）', mainB < 2.6 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
 check('全包 < 30MB（主包+分包上限）', allB < 30 * 1024 * 1024, (allB / 1048576).toFixed(2) + 'MB');
 check('分包只装了 mp3 与入口，没有把主包代码带进去',
   all.filter(f => roots.some(r => f.rel.indexOf(r) === 0)).every(f => /\.mp3$|game\.js$/.test(f.rel)),

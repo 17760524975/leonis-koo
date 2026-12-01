@@ -167,7 +167,9 @@ const missLabel = lockedCards.filter(h => {
 });
 check('每张未解锁卡都写「待解锁」', lockedCards.length > 0 && missLabel.length === 0,
   `卡片=${lockedCards.length} 缺=${missLabel.length}`);
-const targetFills = rec.fills.filter(f => f.fill === '#E8EEF7' && f.pts.length >= 3);
+/* v0.77：目标剪影色不再写死（v0.75 的 #E8EEF7 是冷蓝，v0.76 换成了暖米 #F2E4CB），
+ * 改成直接读配置，换肤/调色都不会再让这条断言假红。 */
+const targetFills = rec.fills.filter(f => f.fill === CFG.COLORS.targetFill && f.pts.length >= 3);
 check('未解锁不再画目标剪影（只剩已解锁那 1 张）', targetFills.length === 1,
   'targetFill fills=' + targetFills.length);
 const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');

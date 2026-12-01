@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.76',
+version: 'v0.77',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -177,8 +177,8 @@ secondary: { a: '#FFFCF3', b: '#F7E7C8', edge: '#E0C69A', ink: '#4A3220', rim: '
 },
 ICON: {
 sticker: true,
-out: 2.8,
-color: 'rgba(74,46,26,0.92)'
+out: 1.5,
+color: 'rgba(74,46,26,0.82)'
 },
 FONT: {
 body: '"Yuanti SC","YouYuan","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
@@ -254,16 +254,16 @@ hintZoom: true
 STAR: { twoStarTimeFactor: 1.6, threeStarTimeFactor: 0.8 },
 WIN: {
 cardW: 620, cardH: 840, cy: 755,
-streakY: 402, streakH: 54, streakX0: 96, streakX1: 654,
+streakY: 414, streakH: 54, streakX0: 96, streakX1: 654,
 titleY: 462, titleSize: 29,
-nameY: 492, nameSize: 19,
-shapeY: 608, shapeBox: 196, shapeMax: 178,
-starY: 738, starR: 21, starGap: 72,
-statLabelY: 792, statValueY: 822,
-rewardY: 868, rewardH: 52, rewardW: 500,
-primaryY: 944, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
-row2Y: 1031, row2H: 64,
-row3Y: 1102, row3H: 50
+nameY: 474, nameSize: 19,
+shapeY: 614, shapeBox: 196, shapeMax: 178,
+starY: 744, starR: 21, starGap: 72,
+statLabelY: 798, statValueY: 828,
+rewardY: 874, rewardH: 52, rewardW: 500,
+primaryY: 950, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
+row2Y: 1037, row2H: 64,
+row3Y: 1108, row3H: 50
 },
 STREAK: { step: 5, coin: 60 },
 RANK: {
@@ -486,24 +486,27 @@ bannerMs: 820
 SKINS: {
 warm: {
 name: '暖木',
-bg: '#F6E9D4', bgDeep: '#EFDFC6', text: '#2C3A4B', textSub: '#7A8A9C',
-gold: '#FFB93D', goldDeep: '#FF9F1C', goldEdge: '#E08A00',
-card: '#FFFFFF', line: '#E3E9F2', lineDeep: '#C3CDD9',
+bg: '#F7EBD7', bgDeep: '#EFDDC2',
+text: '#4A3220', textSub: '#8A7050',
+gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
 tint: null
 },
 mint: {
 name: '薄荷',
-bg: '#E9F7F1', bgDeep: '#D6EEE4', text: '#22463B', textSub: '#6B8C81',
-gold: '#5ACBA4', goldDeep: '#3FBA90', goldEdge: '#2C9E78',
-card: '#FFFFFF', line: '#DCEBE4', lineDeep: '#BFD9CE',
-tint: 'rgba(58,178,138,0.20)'
+bg: '#E9F7F1', bgDeep: '#D6EEE4',
+text: '#4A3220', textSub: '#8A7050',
+gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
+tint: 'rgba(58,178,138,0.16)'
 },
 night: {
 name: '夜空',
-bg: '#E2E8FA', bgDeep: '#CFD8F0', text: '#26304A', textSub: '#68728E',
-gold: '#8E7CEB', goldDeep: '#7A66DF', goldEdge: '#6350C4',
-card: '#FFFFFF', line: '#DEE4F7', lineDeep: '#C2CBEA',
-tint: 'rgba(112,98,205,0.24)'
+bg: '#E2E8FA', bgDeep: '#CFD8F0',
+text: '#463A55', textSub: '#7C708E',
+gold: '#F5BE4E', goldDeep: '#E29320', goldEdge: '#B06F0C',
+card: '#FBF0DC', line: '#E4CCA6', lineDeep: '#C9A876',
+tint: 'rgba(112,98,205,0.18)'
 }
 },
 BG_FX: {
@@ -531,6 +534,14 @@ crystal: { name: '水晶', desc: '通透高光棱面', price: 100 },
 metal: { name: '金属', desc: '拉丝银灰光泽', price: 100 },
 jade: { name: '玉石', desc: '温润云纹玉质', price: 100 },
 glow: { name: '荧光', desc: '亮色柔光描边', price: 100 }
+},
+BOARD_BG: {
+cream: { name: '奶油漆面', desc: '哑光暖白', veil: 'rgba(255,250,240,0.08)' },
+felt: { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)' },
+cork: { name: '软木', desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)' },
+oak: { name: '浅橡木', desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)' },
+wood: { name: '木桌面', desc: '暖木台面', veil: 'rgba(255,246,230,0.30)' },
+clay: { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)' }
 },
 SFX_STYLES: {
 wood: { name: '木质', desc: '梆子·笃', wave: 'sine', pitch: 1.00, decay: 1.00, bell: false },
@@ -566,8 +577,9 @@ titleGlow: true, titleStroke: 9,
 ringPulseMs: 2600,
 btnShineMs: 3200,
 decoHalo: true, decoSparkN: 10,
-titleFontFamily: '"STCaiyun","华文彩云","STKaiti","KaiTi",serif',
-titleFill: '#FFFFFF', titleStrokeColor: '#141821', titleGlowColor: 'rgba(255,255,255,0.55)'
+titleFontFamily: '',
+titleFill: '#FFF4D8', titleStroke: 10, titleStrokeColor: '#6B4223',
+titleGlowColor: 'rgba(255,240,210,0.85)'
 },
 BGM: {
 home: { name: '主页·暖阳' },
@@ -584,8 +596,15 @@ ART: {
 enabled: true,
 base: './assets/img/',
 files: {
-home_bg_desk: 'home_bg_desk.png',
-board_paper: 'board_paper.png'
+home_bg_desk: 'home_bg_desk.jpg',
+level_wall: 'level_wall.jpg',
+frame_wood: 'frame_wood.png',
+board_cream: 'board_cream.jpg',
+board_felt: 'board_felt.jpg',
+board_cork: 'board_cork.jpg',
+board_oak: 'board_oak.jpg',
+board_wood: 'board_wood.jpg',
+board_clay: 'board_clay.jpg'
 }
 },
 AUDIO: {
@@ -594,11 +613,12 @@ base: './assets/audio/',
 bgmPkg: 'audio-pkg/assets/audio/',
 subpackage: 'audio',
 files: {
+sfx_tap: 'sfx_tap.wav',
 sfx_pick: 'sfx_pick.wav',
 sfx_snap: 'sfx_snap.wav',
-sfx_win: 'sfx_win.mp3',
-sfx_tap: 'sfx_tap.wav',
-sfx_fail: 'sfx_fail.wav'
+sfx_fail: 'sfx_fail.wav',
+sfx_win: 'sfx_win.wav',
+sfx_timeup: 'sfx_timeup.wav'
 },
 bgm: {
 home: '',
@@ -634,7 +654,7 @@ bgmVolume: 0.55,
 bgmDuckVolume: 0.20,
 trim: { home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
 sfxVolume: 1.0,
-sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.70, sfx_fail: 0.55,
+sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.72, sfx_fail: 0.72,
 sfx_timeup: 0.95 },
 fadeMs: 220,
 tapGuardMs: 40,
