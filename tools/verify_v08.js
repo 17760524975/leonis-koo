@@ -143,11 +143,12 @@ clearRec();
 for (let i = 0; i < 2; i++) step(16);
 
 const titleRec = rec.texts.find(r => r.s === '拼好了！');
-/* v0.77：标题从卡内 29px 文字搬到卡顶木牌（titlePlate，38px）——
- * 与设置/排行榜/皮肤统一。这里改为断言「木牌标题字号」，不再比 WIN.titleSize。 */
-check('标题已缩小（改由木牌承载，38px）',
-  !!titleRec && / 38px /.test(titleRec.font),
-  titleRec && (titleRec.font + ' / want 38px'));
+/* v0.77：标题从卡内 29px 文字搬到卡顶木牌（titlePlate）——
+ * 与设置/排行榜/皮肤统一。这里改为断言「木牌标题字号」，
+ * 不再比 WIN.titleSize；木牌字号后来统一到 40px（titlePlate 的默认值）。 */
+check('标题已缩小（改由木牌承载，40px）',
+  !!titleRec && / 40px /.test(titleRec.font),
+  titleRec && (titleRec.font + ' / want 40px'));
 const streakTxt = rec.texts.find(r => r.s === '3/5');
 check('顶部连胜进度 3/5', !!streakTxt, streakTxt ? 'y=' + streakTxt.y : 'missing');
 check('连胜条在卡片顶部区域', streakTxt && streakTxt.y > 380 && streakTxt.y < 470, streakTxt && 'y=' + streakTxt.y);
@@ -159,34 +160,56 @@ check('成品图案按四块板原色绘制', pieceColors.every(c => shownColors
   pieceColors.join('/'));
 check('有图案白底框', rec.fills.some(c => /rgba\(255,255,255,0\.94\)/.test(String(c))));
 check('星级缩小（小于原来的 40）', rec.arcs.every(a => a.r !== 40) && CFG.WIN.starR < 40, 'r=' + CFG.WIN.starR);
-check('分享按钮已绘制', rec.texts.some(r => r.s === '分享图案'));
-check('排行榜按钮已绘制', rec.texts.some(r => r.s === '排行榜'));
+
+/* v0.92：分享 / 排行榜不再是卡内第二排的文字按钮，改成悬浮在卡片左右两侧的图标圆钮。
+ * 断言口径换成三件事：①卡内查不到这两个文案 ②两枚热区中心压在卡片左右边缘
+ *（圆心 65 / 685 = 卡边，一半在卡外）③图标本体按 sideIconScale 放大。 */
+const cTop = CFG.WIN.cy - CFG.WIN.cardH / 2, cBot = CFG.WIN.cy + CFG.WIN.cardH / 2;
+const cLeft0 = CFG.DESIGN.w / 2 - CFG.WIN.cardW / 2;
+const cRight0 = CFG.DESIGN.w / 2 + CFG.WIN.cardW / 2;
+const hl0 = game._debug.hitList();
+const hShare = hl0.find(h => h.id === 'share_pattern');
+const hRank = hl0.find(h => h.id === 'open_rank');
+check('卡内已无「分享图案 / 排行榜」文字按钮',
+  !rec.texts.some(r => r.s === '分享图案' || r.s === '排行榜'),
+  rec.texts.map(r => r.s).filter(s => /分享|排行/.test(s)).join(',') || '无');
+check('分享图标悬浮在卡左外侧', !!hShare &&
+  Math.abs(hShare.x + hShare.w / 2 - cLeft0) < 2 && hShare.y + hShare.h / 2 > cTop && hShare.y + hShare.h / 2 < cBot,
+  hShare && `cx=${hShare.x + hShare.w / 2} / 卡左 ${cLeft0}`);
+check('排行榜图标悬浮在卡右外侧', !!hRank &&
+  Math.abs(hRank.x + hRank.w / 2 - cRight0) < 2 && hRank.y + hRank.h / 2 > cTop && hRank.y + hRank.h / 2 < cBot,
+  hRank && `cx=${hRank.x + hRank.w / 2} / 卡右 ${cRight0}`);
+check('悬浮钮热区仍 >= 88（浮层里点得到）',
+  !!hShare && hShare.w >= 88 && hShare.h >= 88 && !!hRank && hRank.w >= 88 && hRank.h >= 88,
+  hShare && hRank && `${hShare.w}×${hShare.h} / ${hRank.w}×${hRank.h}`);
+check('悬浮钮图标放大到 1.4 倍以上', CFG.WIN.sideIconScale >= 1.4,
+  'scale=' + CFG.WIN.sideIconScale);
 
 /* 版面不溢出卡片 */
-const cTop = CFG.WIN.cy - CFG.WIN.cardH / 2, cBot = CFG.WIN.cy + CFG.WIN.cardH / 2;
 check('图案框在卡片内', CFG.WIN.shapeY - CFG.WIN.shapeBox / 2 > cTop &&
   CFG.WIN.shapeY + CFG.WIN.shapeBox / 2 < cBot,
   `框 ${CFG.WIN.shapeY - CFG.WIN.shapeBox / 2}~${CFG.WIN.shapeY + CFG.WIN.shapeBox / 2} / 卡 ${cTop}~${cBot}`);
 check('第三排按钮底边不出卡', CFG.WIN.row3Y + CFG.WIN.row3H / 2 <= cBot - 4,
   `按钮底 ${CFG.WIN.row3Y + CFG.WIN.row3H / 2} / 卡底 ${cBot}`);
-check('小花流下界让开按钮区（卡底+上浮+半径）',
-  CFG.FLOWER.stream.bandBottom >= cBot + 36 + 24,
-  `bandBottom=${CFG.FLOWER.stream.bandBottom} / 需要 ≥ ${cBot + 60}`);
+/* v0.92：持续小花流（FLOWER.stream）已整块下线 —— 庆祝特效改成「从屏幕顶上散落、
+ * 落完即消失」的一次性粒子（WIN_FX / petalScene），这里只锁住"它确实不在了"。 */
+check('持续小花流已下线（改一次性顶部散落）', CFG.FLOWER.stream == null,
+  'stream=' + CFG.FLOWER.stream);
 check('副标题不压图案框', CFG.WIN.nameY + 12 < CFG.WIN.shapeY - CFG.WIN.shapeBox / 2,
   `副标题 ${CFG.WIN.nameY} / 框顶 ${CFG.WIN.shapeY - CFG.WIN.shapeBox / 2}`);
 
 /* 分享 */
 shareLog.length = 0;
-tap(CFG.DESIGN.w / 2 - 118, CFG.WIN.row2Y);
+tap(CFG.WIN.sideIconL, CFG.WIN.sideIconY);
 step(16);
-check('点「分享图案」唤起分享', shareLog.length === 1, JSON.stringify(shareLog[0] || {}));
+check('点左侧悬浮图标唤起分享', shareLog.length === 1, JSON.stringify(shareLog[0] || {}));
 check('分享文案带关卡名/星级', shareLog[0] && /★/.test(shareLog[0].title || ''), shareLog[0] && shareLog[0].title);
 check('分享请求截图', shareLog[0] && shareLog[0].capture === true);
 
 /* 排行榜入口 + 返回 */
-tap(CFG.DESIGN.w / 2 + 118, CFG.WIN.row2Y);
+tap(CFG.WIN.sideIconR, CFG.WIN.sideIconY);
 step(16);
-check('点「排行榜」打开榜单', S.overlay === 'rank', 'overlay=' + S.overlay);
+check('点右侧悬浮图标打开榜单', S.overlay === 'rank', 'overlay=' + S.overlay);
 tap(CFG.DESIGN.w / 2, CFG.RANK.close.y);          // v0.65：关闭钮 y 从 1300 下移到 1372
 step(16);
 check('关闭榜单退回结算页', S.overlay === 'result', 'overlay=' + S.overlay);

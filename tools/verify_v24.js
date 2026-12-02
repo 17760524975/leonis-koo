@@ -107,9 +107,11 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
   check('奖励条与主按钮排不重叠',
     W.rewardY + W.rewardH / 2 <= W.primaryY - W.primaryH / 2,
     `${W.rewardY + W.rewardH / 2} <= ${W.primaryY - W.primaryH / 2}`);
-  check('主按钮排与第二排不重叠',
-    W.primaryY + W.primaryH / 2 <= W.row2Y - W.row2H / 2,
-    `${W.primaryY + W.primaryH / 2} <= ${W.row2Y - W.row2H / 2}`);
+  /* v0.92：卡内第二排（分享 / 排行榜）已搬到卡片左右两侧做悬浮圆钮，
+   * W.row2Y / row2H 随之删除。这里改锁「主按钮排与第三排（重玩/返回）不重叠」。 */
+  check('主按钮排与第三排不重叠',
+    W.primaryY + W.primaryH / 2 <= W.row3Y - W.row3H / 2,
+    `${W.primaryY + W.primaryH / 2} <= ${W.row3Y - W.row3H / 2}`);
   check('卡片容得下三排按钮', W.cy + W.cardH / 2 >= W.row3Y + W.row3H / 2 + 20,
     `卡底 ${W.cy + W.cardH / 2} / 内容底 ${W.row3Y + W.row3H / 2}`);
 
@@ -140,16 +142,27 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
     hAd.w === W.adMulW && hNext.w === W.primaryW && hAd.w === hNext.w &&
     Math.abs(hNext.h - hAd.h) < 0.5, `${hAd.w}×${hAd.h} vs ${hNext.w}×${hNext.h}`);
 
-  /* ================= 3. 奖励文案居中 ================= */
-  section('3. 奖励信息居中');
-  const gTxt = f.texts.find(t => /首通奖励/.test(t.s));
-  check('奖励条文案存在', !!gTxt, gTxt ? gTxt.s : 'none');
-  check('奖励文案水平居中（x = 375）', gTxt && Math.abs(gTxt.x - DW / 2) < 0.6,
-    gTxt ? String(gTxt.x) : '-');
-  check('奖励条里不再塞 ×5 按钮（那枚字在条外）',
-    f.tx.filter(t => /^首通奖励/.test(t)).length === 1, 'single line');
-  const yMulBtn = cyAd, yReward = gTxt ? gTxt.y : 0;
-  check('×5 按钮在奖励条下方（不同行）', yMulBtn - yReward > 50,
+  /* ================= 3. 奖励信息：只剩图标 + 数字 ================= */
+  section('3. 奖励信息只剩「巧币图标 + 数字」');
+  /* v0.92：用户要求「奖励那一行改成图标+具体数字，不要使用汉字」——
+   * 「首通奖励 ×60」那句文案整段删掉，只剩 coin 图标 + 「+N」。
+   * 这里按 y 把奖励行内的文本挑出来断言：有且只有一个、形如 +N、零汉字。 */
+  const rowY = W.rewardY;
+  const rowTx = f.texts.filter(t => Math.abs(t.y - rowY) < 26);
+  const gNum = rowTx.find(t => /^\+\d+$/.test(t.s));
+  check('奖励行输出「+N」数字', !!gNum, rowTx.map(t => t.s).join('|') || 'none');
+  check('奖励行不含任何汉字', rowTx.length > 0 && rowTx.every(t => !/[\u4e00-\u9fa5]/.test(t.s)),
+    rowTx.map(t => t.s).join('|'));
+  check('奖励行只有一个文本（没有冗余说明句）', rowTx.length === 1, String(rowTx.length));
+  /* 走字：rewardAnimAt 刚过时数字还没到终值（用户要求 ③「巧币增加要有动效」）。
+   * 用 state.resT 驱动而不是另一个定时器，所以这里能靠 frame(…, resT) 直接复现。 */
+  const fHalf = frame(S, D, W.rewardAnimAt + 40);
+  const halfNum = fHalf.texts.filter(t => Math.abs(t.y - rowY) < 26 && /^\+\d+$/.test(t.s))[0];
+  check('巧币数字从 0 走字到终值（动效）',
+    !!halfNum && !!gNum && Number(halfNum.s.slice(1)) < Number(gNum.s.slice(1)),
+    `${halfNum && halfNum.s} → ${gNum && gNum.s}`);
+  const yMulBtn = cyAd, yReward = gNum ? gNum.y : 0;
+  check('×5 按钮在奖励行下方（不同行）', yMulBtn - yReward > 50,
     `${yMulBtn.toFixed(0)} vs ${yReward.toFixed(0)}`);
 
   /* ================= 4. 回列表 → 返回 ================= */
@@ -169,10 +182,11 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
   check('翻倍后主按钮居中（x 中心 = 375）',
     hNext2 && Math.abs(hNext2.x + hNext2.w / 2 - DW / 2) < 0.6,
     hNext2 ? String(hNext2.x + hNext2.w / 2) : '-');
-  /* v0.59：倍率 5 → 10，文案跟着配置走 */
-  check('翻倍后文案写「已翻 ' + CFG.ECON.coinWinAdMul + ' 倍」',
-    f.tx.some(t => new RegExp('已翻 ' + CFG.ECON.coinWinAdMul + ' 倍').test(t)),
-    f.tx.filter(t => /已翻/.test(t)).join('|'));
+  /* v0.59：倍率 5 → 10，文案跟着配置走
+   * v0.92：不再有「已翻 10 倍」这句，倍率收成一枚 ×N 角标挂在 +N 右侧。 */
+  check('翻倍后挂「×' + CFG.ECON.coinWinAdMul + '」角标',
+    f.tx.some(t => t === '×' + CFG.ECON.coinWinAdMul),
+    f.tx.filter(t => /^×/.test(t)).join('|') || 'none');
 
   S.save.starOf['1'] = 3;
   S.save.streak = 0; S.save.streakSeen = [];
@@ -196,8 +210,13 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
   check('最后一关仍有 ×5 与「返回」并排', !!hit(f.hits, 'win_ad5') && !!hit(f.hits, 'to_list'),
     f.hits.map(h => h.id).join(','));
 
-  /* ================= 7. 发光动效 ================= */
-  section('7. 图案发光：进场后才起、三层金色描边、随相位呼吸');
+  /* ================= 7. 图案不再发光（v0.92 反转）================= */
+  /* 用户这版（v0.24）要的是「在拼成的图形周围做一个发光的动效」，
+   * v0.92 明确要求「图案上的发光动画去掉」——三层金描边 + 横向椭圆辉光 + 四角星芒
+   * 整段删除，庆祝感改由从屏幕顶部散落的彩带/花瓣承担。
+   * 这里保留本节做**反向回归**：哪天谁再把 rgba(255,190,72,…) 的描边加回来就会红。
+   * 该色值目前全项目已无引用，断言是严格的 0。 */
+  section('7. 图案不做发光（v0.92 反转，光效交给顶部落花）');
   S.levelIdx = 0;
   S.result = { stars: 3, time: 30, steps: 10, first: true, gain: 5, adUsed: false };
   const GLOW = /rgba\(255,190,72,/;
@@ -205,18 +224,9 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
     const g = frame(S, D, resT);
     return g.ops.filter(o => o.k === 'stroke' && typeof o.color === 'string' && GLOW.test(o.color));
   }
-  check('resT=60（进场未完成）不发光', glowOps(60).length === 0, String(glowOps(60).length));
-  const gPulse = glowOps(1000);
-  check('进场后画出 3 层光带', gPulse.length === 3, String(gPulse.length));
-  check('三层线宽 10 / 5 / 2.5（由外到内收窄）',
-    JSON.stringify(gPulse.map(o => Math.round(o.w))) === '[10,5,3]',
-    JSON.stringify(gPulse.map(o => Math.round(o.w))));
-  const a0 = glowOps(120)[0], a1 = glowOps(1070)[0];
-  check('光带透明度随相位变化（不是静态描边）',
-    a0 && a1 && a0.color !== a1.color, `${a0 ? a0.color : '-'} → ${a1 ? a1.color : '-'}`);
-  const peak = glowOps(1070).map(o => +(o.color.match(/,([\d.]+)\)$/)[1]));
-  check('峰值不透顶（最亮一层 < 0.6，避免糊成一片）',
-    Math.max(...peak) < 0.6, Math.max(...peak).toFixed(3) + ' max');
+  check('进场瞬间无光带', glowOps(60).length === 0, String(glowOps(60).length));
+  check('进场完成后也无光带（发光整段已删）', glowOps(1000).length === 0, String(glowOps(1000).length));
+  check('晚一点也没有（不会周期性冒出来）', glowOps(2300).length === 0, String(glowOps(2300).length));
   S.levelIdx = 0;
   const fT = frame(S, D, 2000);
   check('标题「拼好了！」保留未删', fT.tx.some(t => t === '拼好了！'),

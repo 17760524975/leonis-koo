@@ -240,6 +240,7 @@ lastEdge: null,
 result: null,
 starShown: 0,
 resT: 0,
+coinSfxDone: false,
 streakGain: 0,
 rankTab: 0,
 skinTab: 0,
@@ -1680,6 +1681,16 @@ page: state.lvPage || 0,
 scroll: state.lvScroll || 0
 };
 }
+function nextEnergyCost(idx) {
+var n = idx + 1;
+if (n >= LEVELS.length) return 0;
+var s = state.save;
+if (!s) return 0;
+if ((s.starOf[String(n + 1)] || 0) > 0) return 0;
+if (takeResume(n)) return 0;
+if (isTutLevel(n)) return 0;
+return C.ECON.energyCostLevel || 0;
+}
 function openLevel(idx) {
 var s = state.save;
 var r = takeResume(idx);
@@ -1739,6 +1750,7 @@ state.cov = 0; state.covFrom = 0; state.covTo = 0; state.covT = 1;
 state.msg = ''; state.msgT = 0;
 state.overlapT = 0; state.overlapPairs = [];
 state.win = null; state.result = null; state.resT = 0; state.starShown = 0;
+state.coinSfxDone = false;
 state.flower = null;
 state.winFx = null;
 state.petalScene = null;
@@ -3026,7 +3038,10 @@ if (p.drawOff.t >= p.drawOff.dur) p.drawOff = null;
 }
 if (state.flower) {
 state.flower.t += dt;
-if (state.flower.t > C.WIN_FX.petalTotal) state.flower = null;
+if (state.flower.t > C.WIN_FX.petalTotal) {
+state.flower = null;
+state.petalScene = null;
+}
 }
 if (state.winFx) {
 state.winFx.t += dt;
@@ -3038,12 +3053,18 @@ if (state.win.t > C.ANIM.winShrink + C.ANIM.winDelay && !state.overlay) {
 state.overlay = 'result';
 state.resT = 0;
 state.starShown = 0;
+state.coinSfxDone = false;
 }
 }
 if (state.overlay === 'result') {
 state.resT += dt;
 var n = Math.min(3, Math.floor(state.resT / C.ANIM.starStep));
 state.starShown = state.result ? Math.min(state.result.stars, n) : 0;
+var cAt0 = C.WIN.rewardAnimAt == null ? 260 : C.WIN.rewardAnimAt;
+if (!state.coinSfxDone && state.resT >= cAt0) {
+state.coinSfxDone = true;
+if (state.result && state.result.gain > 0) env.audio.play('sfx_coin');
+}
 }
 if (state.overlay === 'rank') {
 state.rankT += dt;
@@ -3258,43 +3279,40 @@ c.stroke();
 c.restore();
 }
 function makePetalScene(lv) {
-var bb = G.bbox([lv.outline]);
-var cx = w2d((bb[0] + bb[2]) / 2), cy = h2d((bb[1] + bb[3]) / 2);
+var Wd = C.DESIGN.w;
 var low = !!state.lowFps;
 var petals = [], i, n = low ? 16 : 28;
 for (i = 0; i < n; i++) {
-var ang = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
-var sp = 150 + Math.random() * 240;
 petals.push({
-ox: (Math.random() - 0.5) * 34, oy: (Math.random() - 0.5) * 34,
-vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.52 - (60 + Math.random() * 150),
+x0: 20 + Math.random() * (Wd - 40),
+y0: -30 - Math.random() * 210,
+vx: (Math.random() - 0.5) * 70,
 size: 17 + Math.random() * 13,
 rot0: Math.random() * Math.PI * 2, spin: (Math.random() - 0.5) * 1.8,
 flip0: Math.random() * Math.PI * 2, flipV: 1.0 + Math.random() * 2.0,
-sway: Math.random() * Math.PI * 2, swayA: 8 + Math.random() * 14,
+sway: Math.random() * Math.PI * 2, swayA: 10 + Math.random() * 18,
 swayF: 0.8 + Math.random() * 0.9,
 ci: (Math.random() * C.WIN_FX.petalColors.length) | 0,
-delay: Math.random() * 340
+delay: Math.random() * 900
 });
 }
 var bfs = [], nb = low ? 3 : 5;
 for (i = 0; i < nb; i++) {
-var dir = (i % 2 === 0) ? 1 : -1;
 bfs.push({
-delay: 150 + i * 150,
-x0: cx + dir * (20 + Math.random() * 70),
-y0: cy + (Math.random() - 0.5) * 50,
-ax: 50 + Math.random() * 80, ay: 26 + Math.random() * 40,
+delay: 120 + i * 260,
+x0: 70 + Math.random() * (Wd - 140),
+y0: -40 - Math.random() * 120,
+ax: 50 + Math.random() * 70, ay: 18 + Math.random() * 26,
 fx: 0.5 + Math.random() * 0.5, fy: 0.85 + Math.random() * 0.7,
 ph: Math.random() * Math.PI * 2,
-rise: 22 + Math.random() * 34,
+drop: 55 + Math.random() * 40,
 size: 18 + Math.random() * 8,
 rot0: (Math.random() - 0.5) * 0.5,
 flapHz: 6.2 + Math.random() * 3.4,
 pal: C.WIN_FX.butterfly[i % C.WIN_FX.butterfly.length]
 });
 }
-return { cx: cx, cy: cy, petals: petals, butterflies: bfs };
+return { cx: Wd / 2, cy: 0, petals: petals, butterflies: bfs };
 }
 function drawPetalScene(t, low) {
 var sc = state.petalScene;
@@ -3305,10 +3323,10 @@ for (i = 0; i < sc.petals.length; i++) {
 var p = sc.petals[i];
 tt = (t - p.delay) / 1000;
 if (tt <= 0) continue;
-var k = 1.6, vt = 78;
+var k = 1.6, vt = 168;
 var ek = 1 - Math.exp(-k * tt);
-var x = sc.cx + p.ox + p.vx * ek / k + Math.sin(tt * p.swayF * 6.283 + p.sway) * p.swayA * Math.min(1, tt / 0.6);
-var y = sc.cy + p.oy + (p.vy - vt) * ek / k + vt * tt;
+var x = p.x0 + p.vx * ek / k + Math.sin(tt * p.swayF * 6.283 + p.sway) * p.swayA * Math.min(1, tt / 0.6);
+var y = p.y0 + (40 - vt) * ek / k + vt * tt;
 a = Math.min(1, tt / 0.12);
 if (t > life - 450) a *= Math.max(0, (life - t) / 450);
 if (a <= 0.01) continue;
@@ -3319,8 +3337,8 @@ for (i = 0; i < sc.butterflies.length; i++) {
 var b = sc.butterflies[i];
 tt = (t - b.delay) / 1000;
 if (tt <= 0) continue;
-var bx = b.x0 + Math.sin(tt * b.fx + b.ph) * b.ax + tt * 16;
-var by = b.y0 - b.rise * Math.min(1, tt / 1.2) + Math.sin(tt * b.fy + b.ph * 1.7) * b.ay;
+var bx = b.x0 + Math.sin(tt * b.fx + b.ph) * b.ax + tt * 22;
+var by = b.y0 + b.drop * tt + Math.sin(tt * b.fy + b.ph * 1.7) * b.ay;
 a = Math.min(1, tt / 0.3);
 if (t > life - 450) a *= Math.max(0, (life - t) / 450);
 if (a <= 0.01) continue;
@@ -3328,75 +3346,22 @@ drawButterfly(ctx, bx, by, b.size, b.rot0 + Math.sin(tt * 1.4 + b.ph) * 0.24,
 0.5 + 0.5 * Math.sin(tt * 6.283 * b.flapHz), a, b.pal);
 }
 }
-var flowerStreamCache = null, flowerStreamDst = null;
-function streamRng(key, levelIdx) {
-var h = (2166136261 ^ (levelIdx * 2654435761) ^ (key === 'tangram7' ? 0x9E3779B9 : 0)) >>> 0;
-return function () {
-h ^= h << 13; h >>>= 0;
-h ^= h >>> 17;
-h ^= h << 5; h >>>= 0;
-return (h % 10000) / 10000;
-};
-}
-function makeStreamParticle(t0, rnd, S, F, idx) {
-var top = (idx % 2 === 0);
-var x = 44 + rnd() * (C.DESIGN.w - 88);
-var y = top
-? (S.bandTopMin + rnd() * Math.max(20, S.bandTop - S.bandTopMin - 40))
-: (S.bandBottom + rnd() * Math.max(20, S.bandBottomMax - S.bandBottom));
-var bfly = (idx % 9) === 4;
-return {
-t0: t0, x: x, y: y,
-kind: bfly ? 'bfly' : 'petal',
-size: bfly
-? (S.minSize + 2 + rnd() * 6)
-: (S.minSize + rnd() * (S.maxSize - S.minSize)),
-ci: Math.floor(rnd() * F.colors.length),
-rot: rnd() * Math.PI * 2,
-spin: (rnd() - 0.5) * 0.8,
-flip0: rnd() * Math.PI * 2,
-flipV: 0.8 + rnd() * 1.6,
-sway: rnd() * Math.PI * 2,
-rise: 16 + rnd() * 20
-};
-}
-function flowerStreamParticles(key, levelIdx) {
-if (flowerStreamDst === key + ':' + levelIdx && flowerStreamCache) return flowerStreamCache;
-var S = C.FLOWER.stream, F = C.FLOWER;
-var rnd = streamRng(key, levelIdx);
-var arr = [], t = S.from, gap = S.gap0, guard = 0;
-while (t < S.cycleEnd && guard++ < 200) {
-arr.push(makeStreamParticle(t, rnd, S, F, arr.length));
-gap = S.gap0 + (S.gapMax - S.gap0) * (1 - Math.exp(-(t - S.from) / S.decay));
-t += gap;
-}
-flowerStreamDst = key + ':' + levelIdx;
-flowerStreamCache = arr;
-return arr;
-}
 function makeWinFx(lv) {
-var bb = G.bbox([lv.outline]);
-var cx = w2d((bb[0] + bb[2]) / 2);
-var cy = h2d((bb[1] + bb[3]) / 2);
 var pal = [];
 DS.pieceOrder.forEach(function (id) { if (DS.pieces[id]) pal.push(DS.pieces[id].color); });
 pal = pal.concat(['#FFD93D', '#FF6B6B', '#4D96FF', '#6BCB77', '#B983FF', '#FF9F1C', '#FFFFFF']);
-var CF = C.WIN_FX;
+var CF = C.WIN_FX, Wd = C.DESIGN.w;
 var parts = [], wv, i;
 for (wv = 0; wv < CF.waves.length; wv++) {
 var w = CF.waves[wv];
 var n = qParticles(w.n * (state.lowFps ? 0.55 : 1));
 for (i = 0; i < n; i++) {
-var ang = Math.random() * Math.PI * 2;
-var spread = 0.35 + wv * 0.5;
-var dir = Math.atan2(Math.sin(ang) * spread, Math.cos(ang));
-var sp = w.sp * (0.6 + Math.random() * 0.8);
 parts.push({
-delay: w.at + Math.random() * (wv === 0 ? 80 : 240),
-x: cx + (Math.random() - 0.5) * 26,
-y: cy + (Math.random() - 0.5) * 26,
-vx: Math.cos(dir) * sp,
-vy: Math.sin(dir) * sp * 0.52 - (170 + Math.random() * 200),
+delay: w.at + Math.random() * (wv === 0 ? 120 : 420),
+x: 18 + Math.random() * (Wd - 36),
+y: -40 - Math.random() * (60 + wv * 46),
+vx: (Math.random() - 0.5) * 46,
+vy: 40 + Math.random() * 90,
 w: 7 + Math.random() * 6,
 h: 5 + Math.random() * 4,
 rot0: Math.random() * Math.PI * 2,
@@ -3410,40 +3375,13 @@ color: pal[(Math.random() * pal.length) | 0]
 });
 }
 }
-return { t: 0, cx: cx, cy: cy, parts: parts };
+return { t: 0, parts: parts };
 }
 function drawWinFx() {
 var fx = state.winFx;
 if (!fx || state.reduceMotion) return;
 var t = fx.t / 1000;
-var cx = fx.cx, cy = fx.cy;
 var CF = C.WIN_FX;
-if (t < 0.9) {
-var ft = t / 0.9;
-var rad = 46 + ft * 330;
-var g1 = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-g1.addColorStop(0, 'rgba(255,255,255,' + (0.88 * Math.pow(1 - ft, 0.8)).toFixed(3) + ')');
-g1.addColorStop(0.38, 'rgba(255,238,190,' + (0.52 * Math.pow(1 - ft, 0.9)).toFixed(3) + ')');
-g1.addColorStop(1, 'rgba(255,238,190,0)');
-ctx.save();
-ctx.fillStyle = g1;
-ctx.beginPath();
-ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-ctx.fill();
-ctx.restore();
-}
-for (var r = 0; r < 2; r++) {
-var rt = (t - r * 0.11) / 1.15;
-if (rt <= 0 || rt >= 1) continue;
-ctx.save();
-ctx.globalAlpha = (1 - rt) * 0.42;
-ctx.strokeStyle = r ? '#9BE8B8' : '#FFE9A8';
-ctx.lineWidth = 4.5 * (1 - rt) + 1.2;
-ctx.beginPath();
-ctx.arc(cx, cy, 26 + rt * 330, 0, Math.PI * 2);
-ctx.stroke();
-ctx.restore();
-}
 var fadeAll = t > CF.fadeStart ? Math.max(0, 1 - (t - CF.fadeStart) / CF.fadeDur) : 1;
 if (fadeAll <= 0) return;
 var k = CF.drag, vt = CF.terminal;
@@ -3479,38 +3417,6 @@ ctx.lineTo(p.w / 2, hh / 2);
 ctx.stroke();
 }
 ctx.restore();
-}
-}
-function drawWinStream(t, low) {
-var S = C.FLOWER.stream;
-var arr = flowerStreamParticles(state.setKey, state.levelIdx);
-var tail = S.gapMax * 4;
-var wt = t > S.cycleEnd ? (S.cycleEnd - tail + ((t - S.cycleEnd) % tail)) : t;
-var maxAlive = low ? Math.ceil(S.maxAlive / 2) : S.maxAlive;
-var drawn = 0;
-for (var i = 0; i < arr.length && drawn < maxAlive; i++) {
-var p = arr[i];
-var age = wt - p.t0;
-if (age < 0 || age > S.life) continue;
-var q = age / S.life;
-var a = Math.min(Math.min(1, q / 0.14), Math.min(1, (1 - q) / 0.30));
-if (a <= 0.01) continue;
-var y = p.y - p.rise * (age / 1000);
-if (p.kind === 'bfly') {
-var bt = age / 1000;
-drawButterfly(ctx, p.x + Math.sin(bt * 2.2 + p.sway) * 20, y - 6,
-p.size, p.rot * 0.3 + Math.sin(bt * 1.6 + p.sway) * 0.2,
-0.5 + 0.5 * Math.sin(bt * 6.283 * (6.8 + (p.spin + 0.4) * 3)),
-a * 0.95, C.WIN_FX.butterfly[p.ci % C.WIN_FX.butterfly.length]);
-} else {
-var bloom = Math.min(1, age / 420);
-var sc = (0.80 + 0.22 * G.easeOutCubic(bloom)) * (1 - 0.08 * q);
-drawRosePetal(ctx, p.x + Math.sin(age / 900 + p.sway) * 9, y, p.size * sc,
-p.rot + p.spin * (age / 1000),
-Math.cos(p.flip0 + p.flipV * (age / 1000)), a * 0.96,
-C.WIN_FX.petalColors[p.ci % C.WIN_FX.petalColors.length]);
-}
-drawn++;
 }
 }
 function glossBtn(x, y, w, h, tone, pressed, disabled) {
@@ -3566,7 +3472,20 @@ var tn = (C.BTN.tones && C.BTN.tones[toneKey]) || C.BTN.tones.primary;
 glossBtn(x, y, b.w, b.h, tn, pressed, !!b.disabled);
 var fg = b.disabled ? 'rgba(122,96,60,0.55)' : tn.ink;
 var darkInk = b.variant === 'primary' || b.variant === 'secondary';
-if (b.icon && b.iconInline) {
+if (b.cost != null) {
+var csz = 28, cg1 = 11, cg2 = 5;
+ctx.save();
+ctx.font = font(b.size || 32, '700', true);
+var twc = ctx.measureText ? meas(String(b.label)) : 0;
+ctx.font = font(22, '700', true);
+var ctxt = '-' + b.cost, tcw = ctx.measureText ? meas(ctxt) : 24;
+ctx.restore();
+var totW = twc + cg1 + csz + cg2 + tcw;
+var cx0 = b.x - totW / 2;
+btnText(b.label, cx0, b.y + dy, b.size || 32, fg, 'left', darkInk);
+drawIcon('energy', cx0 + twc + cg1 + csz / 2, b.y + dy + 1, fg, 0.76);
+text(ctxt, cx0 + twc + cg1 + csz + cg2, b.y + dy + 1, 22, fg, 'left', '700');
+} else if (b.icon && b.iconInline) {
 var isz = 34, igap = 9;
 ctx.save(); ctx.font = font(b.size || 32, '700', true);
 var tw = ctx.measureText ? meas(String(b.label)) : 0;
@@ -6210,24 +6129,30 @@ ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(0, 12); ctx.stroke();
 ctx.beginPath(); ctx.moveTo(-9, 15); ctx.lineTo(9, 15); ctx.stroke();
 ctx.restore();
 }
-function drawChest(cx, cy, k, lit) {
+function drawSideIcon(id, cx, cy, icon, color) {
+var W = C.WIN, r = (W.sideIconS || 64) / 2;
 ctx.save();
-ctx.translate(cx, cy); ctx.scale(k, k);
-ctx.lineWidth = 2.4; ctx.strokeStyle = '#B4690E';
-rr(-22, -8, 44, 26, 6);
-ctx.fillStyle = '#FF9F1C'; ctx.fill(); ctx.stroke();
-rr(-22, -20, 44, 14, 6);
-ctx.fillStyle = '#FFC53D'; ctx.fill(); ctx.stroke();
-rr(-6, -8, 12, 12, 3);
-ctx.fillStyle = lit ? '#FFF3D0' : '#FFE2A6'; ctx.fill(); ctx.stroke();
+shadow(14, 5, 'rgba(58,38,18,0.30)');
+ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+ctx.fillStyle = 'rgba(255,249,238,0.97)';
+ctx.fill();
+noShadow();
+ctx.lineWidth = 2.6;
+ctx.strokeStyle = 'rgba(198,142,66,0.9)';
+ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+ctx.lineWidth = 1.3;
+ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+ctx.beginPath(); ctx.arc(cx, cy, r - 3.4, 0, Math.PI * 2); ctx.stroke();
 ctx.restore();
+drawIcon(icon, cx, cy, color || COL.text, W.sideIconScale || 1.35);
+addHit(cx, cy, r * 2, r * 2, id);
 }
 function drawStreakBar(y, streak) {
 var W = C.WIN, ST = C.STREAK;
 var n = ((streak - 1) % ST.step) + 1;
-var x0 = 154, x1 = 588, bh = 38, by = y - bh / 2;
-drawTrophy(W.streakX0 + 8, y - 8, 1.15);
-text('连胜', W.streakX0 + 8, y + 26, 17, '#B4690E', 'center', '700');
+var x0 = 168, x1 = 596, bh = 38, by = y - bh / 2;
+drawTrophy(W.streakX0, y - 8, 1.15);
+text('连胜', W.streakX0, y + 26, 17, '#B4690E', 'center', '700');
 rr(x0, by, x1 - x0, bh, bh / 2);
 ctx.fillStyle = 'rgba(214,205,192,0.55)'; ctx.fill();
 var pw = (x1 - x0) * n / ST.step;
@@ -6246,7 +6171,17 @@ text(n + '/' + ST.step, (x0 + x1) / 2, y + 1, 22, '#8A5A1A', 'center', '700');
 if (state.streakGain > 0) {
 text('+' + state.streakGain, x1 - 26, y + 1, 20, '#8A5A1A', 'right', '700');
 }
-drawChest(W.streakX1, y, 1, n >= ST.step);
+var full = n >= ST.step;
+if (full) {
+ctx.save();
+var cg = ctx.createRadialGradient(W.streakX1, y, 4, W.streakX1, y, 30);
+cg.addColorStop(0, 'rgba(255,196,64,0.42)');
+cg.addColorStop(1, 'rgba(255,196,64,0)');
+ctx.fillStyle = cg;
+ctx.beginPath(); ctx.arc(W.streakX1, y, 30, 0, Math.PI * 2); ctx.fill();
+ctx.restore();
+}
+drawIcon('coin', W.streakX1, y, '#B86E12', full ? 1.42 : 1.28);
 }
 function renderResult() {
 var W = C.WIN;
@@ -6277,45 +6212,6 @@ ctx.lineWidth = 2;
 ctx.strokeStyle = 'rgba(255,185,61,0.55)';
 rr(bx - boxW / 2, byc - boxH / 2, boxW, boxH, 26);
 ctx.stroke();
-if (state.resT > 120) {
-var glowPh = ((state.resT - 120) % 1900) / 1900;
-var pulse = 0.5 - 0.5 * Math.cos(glowPh * Math.PI * 2);
-var gRx = boxW * 0.85, gRy = boxW * 0.55;
-ctx.save();
-ctx.translate(bx, byc);
-ctx.scale(1, gRy / gRx);
-var gRad = ctx.createRadialGradient(0, 0, boxW * 0.30, 0, 0, gRx);
-gRad.addColorStop(0, 'rgba(255,208,110,0)');
-gRad.addColorStop(0.45, 'rgba(255,200,92,' + (0.16 + 0.16 * pulse).toFixed(3) + ')');
-gRad.addColorStop(0.74, 'rgba(255,186,60,' + (0.09 + 0.09 * pulse).toFixed(3) + ')');
-gRad.addColorStop(1, 'rgba(255,186,60,0)');
-ctx.fillStyle = gRad;
-ctx.fillRect(-gRx, -gRx, gRx * 2, gRx * 2);
-ctx.restore();
-var halos = [[10, 8, 0.050], [5, 4, 0.100], [2.5, 1.5, 0.240]];
-ctx.save();
-for (var hi = 0; hi < halos.length; hi++) {
-var padv = halos[hi][1] + 1.6 * pulse;
-ctx.lineWidth = halos[hi][0];
-ctx.strokeStyle = 'rgba(255,190,72,' +
-(halos[hi][2] + halos[hi][2] * 1.2 * pulse).toFixed(3) + ')';
-rr(bx - boxW / 2 - padv, byc - boxH / 2 - padv,
-boxW + padv * 2, boxH + padv * 2, 26 + padv);
-ctx.stroke();
-}
-ctx.restore();
-var cornerX = [-1, 1, 1, -1], cornerY = [-1, -1, 1, 1];
-for (var si = 0; si < 4; si++) {
-var sph = ((glowPh + si * 0.25) % 1);
-var sp = 0.5 - 0.5 * Math.cos(sph * Math.PI * 2);
-if (sp < 0.14) continue;
-ctx.save();
-ctx.globalAlpha = 0.30 + 0.65 * sp;
-drawStar(bx + cornerX[si] * (boxW / 2 + 10), byc + cornerY[si] * (boxH / 2 + 10),
-2.5 + 4 * sp, true, 1, true);
-ctx.restore();
-}
-}
 var pop = G.easeOutBack(Math.min(1, Math.max(0, (state.resT - 140) / 460)));
 drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop);
 for (var i = 0; i < 3; i++) {
@@ -6342,28 +6238,49 @@ var res = state.result || { first: false, gain: 0, adUsed: false };
 var mul = C.ECON.coinWinAdMul || 5;
 var adLeft = adLvLeft();
 var hasGain = (res.gain || 0) > 0;
+var bigGain = hasGain ? (res.adUsed ? res.gain * mul : res.gain) : 0;
+var cAt = W.rewardAnimAt == null ? 260 : W.rewardAnimAt;
+var cDur = W.rewardAnimMs || 620;
+var cProg = Math.min(1, Math.max(0, (state.resT - cAt) / cDur));
+var shownGain = Math.round(bigGain * G.easeOutCubic(cProg));
+var numTxt = '+' + shownGain;
+var coinS = 34, coinGap = 9, numSize = 27;
 ctx.save();
-rr(C.DESIGN.w / 2 - rw / 2, ry - rh / 2, rw, rh, rh / 2);
+ctx.font = font(numSize, '700', true);
+var numW = meas(numTxt);
+var chipTxt = '×' + mul, chipW = 0;
+if (res.adUsed) {
+ctx.font = font(19, '700', true);
+chipW = meas(chipTxt) + 17;
+}
+ctx.restore();
+var rowW2 = coinS + coinGap + numW + (res.adUsed ? coinGap + chipW : 0);
+var pillW = Math.max(200, rowW2 + 90);
+ctx.save();
+rr(C.DESIGN.w / 2 - pillW / 2, ry - rh / 2, pillW, rh, rh / 2);
 ctx.fillStyle = hasGain ? 'rgba(255,185,61,0.14)' : 'rgba(120,130,146,0.10)';
 ctx.fill();
 ctx.lineWidth = 1.5;
 ctx.strokeStyle = hasGain ? 'rgba(255,159,28,0.55)' : 'rgba(120,130,146,0.20)';
 ctx.stroke();
 ctx.restore();
-var gainTxt, gainCol;
-if (!hasGain) {
-gainTxt = '已通过 · 星级未提升，无奖励';
-gainCol = COL.textSub;
-} else if (res.adUsed) {
-gainTxt = (res.first ? '首通奖励 +' : ('升到 ' + starTag(res) + ' · +'))
-+ (res.gain * mul) + ' 巧币 · 已翻 ' + mul + ' 倍';
-gainCol = COL.goldDeep;
-} else {
-gainTxt = (res.first ? '首通奖励 +' : ('升到 ' + starTag(res) + ' · +'))
-+ res.gain + ' 巧币';
-gainCol = COL.text;
+var rx0 = C.DESIGN.w / 2 - rowW2 / 2;
+drawIcon('coin', rx0 + coinS / 2, ry, hasGain ? COL.goldDeep : COL.textSub,
+hasGain ? 1.02 : 0.88, hasGain ? undefined : 'off');
+text(numTxt, rx0 + coinS + coinGap, ry + 1, numSize,
+hasGain ? COL.text : COL.textSub, 'left', '700');
+if (res.adUsed) {
+var chx = rx0 + coinS + coinGap + numW + coinGap + chipW / 2;
+ctx.save();
+rr(chx - chipW / 2, ry - 14, chipW, 28, 14);
+ctx.fillStyle = 'rgba(255,159,28,0.92)';
+ctx.fill();
+ctx.lineWidth = 1.4;
+ctx.strokeStyle = 'rgba(196,108,10,0.55)';
+ctx.stroke();
+ctx.restore();
+text(chipTxt, chx, ry + 1, 19, '#FFF6E4', 'center', '700');
 }
-text(gainTxt, C.DESIGN.w / 2, ry + 1, 22, gainCol, 'center', '600');
 var showMul = hasGain && !res.adUsed;
 var canAd = showMul && adLeft > 0;
 var nextW = W.primaryW, nextX = C.DESIGN.w / 2, adX = 0;
@@ -6383,17 +6300,12 @@ if (canAd && !state.adSim) addHit(bMul.x, bMul.y, bMul.w, bMul.h, 'win_ad5');
 drawButton(bMul);
 }
 var b1 = { id: last ? 'to_list' : 'next', x: nextX, y: W.primaryY + dy,
-w: nextW, h: W.primaryH, label: last ? '返回' : '下一关', variant: 'primary', size: 30 };
+w: nextW, h: W.primaryH, label: last ? '返回' : '下一关', variant: 'primary', size: 30,
+cost: last ? null : nextEnergyCost(state.levelIdx) };
 addHit(b1.x, b1.y, b1.w, b1.h, b1.id);
 drawButton(b1);
-var b2 = { id: 'share_pattern', x: C.DESIGN.w / 2 - 118, y: W.row2Y + dy,
-w: 216, h: W.row2H, label: '分享图案', variant: 'secondary', size: 24, icon: 'share' };
-addHit(b2.x, b2.y, b2.w, b2.h, 'share_pattern');
-drawButton(b2);
-var b3 = { id: 'open_rank', x: C.DESIGN.w / 2 + 118, y: W.row2Y + dy,
-w: 216, h: W.row2H, label: '排行榜', variant: 'secondary', size: 24, icon: 'rank' };
-addHit(b3.x, b3.y, b3.w, b3.h, 'open_rank');
-drawButton(b3);
+drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share', COL.text);
+drawSideIcon('open_rank', W.sideIconR, W.sideIconY + dy, 'rank', '#D98A00');
 var b4 = { id: 'replay', x: last ? C.DESIGN.w / 2 : C.DESIGN.w / 2 - 108,
 y: W.row3Y + dy, w: 200, h: W.row3H, label: '重玩', variant: 'ghost', size: 22 };
 addHit(b4.x, b4.y, b4.w, b4.h, 'replay');
@@ -7605,9 +7517,6 @@ else if (state.overlay === 'online') renderOnline();
 else if (state.overlay === 'invite') renderInvite();
 else if (state.overlay === 'skin') renderSkin();
 else if (state.overlay === 'buy') renderBuy();
-if (state.win && state.overlay === 'result' && !state.reduceMotion) {
-drawWinStream(state.win.t, !!state.lowFps);
-}
 if (state.winFx) drawWinFx();
 renderToast();
 if (state.fade < 1) {
@@ -7829,8 +7738,7 @@ rgbOf: rgbOf, relLum: relLum, contrastOf: contrastOf, bestInk: bestInk,
 inkOnSurface: inkOnSurface,
 get saveKey() { return SAVE_KEY; }, buildSet: buildSet,
 get BRAND() { return C.BRAND; },
-flowerStream: function () { return flowerStreamParticles(state.setKey, state.levelIdx); },
-drawWinStreamAt: function (t) { drawWinStream(t, false); } }
+petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; } }
 };
 };
 });

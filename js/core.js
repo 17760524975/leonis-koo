@@ -323,6 +323,8 @@
       result: null,
       starShown: 0,
       resT: 0,
+      /* v0.92：结算页巧币音效只播一次的闸门（resT 越过奖励走字起点时置真） */
+      coinSfxDone: false,
       streakGain: 0,          // v0.8 本次通关拿到的连胜奖励巧币（0=没到里程碑）
       rankTab: 0,             // v0.8 排行榜当前页签
       skinTab: 0,             // 皮肤面板分类页签（v0.86：0背景 1板件 2底图，配色页已删）
@@ -2362,6 +2364,24 @@
      *   ② 教学关 → 不扣体力（练习场，本就没有通关奖励，再收体力纯亏）
      *   ③ 已通关 → 不扣体力（v0.23 口径：重复通关无奖励，再收就是罚）
      * 只有"未通关 + 没快照 + 非教学关"才真正扣。 */
+    /* v0.92：结算页「下一关」要标出这一下扣多少体力（用户要求 ②）。
+     * 扣体力的唯一死扣点在 openLevel → spendEnergy，这里必须跟它逐条对齐：
+     *   ① 有续玩快照 → 不扣（takeResume 命中，接着上次的进度继续）
+     *   ② 该关已通关（重玩）→ 不扣（v0.23：不给奖励就不收门票）
+     *   ③ 教学关 → 不扣
+     * 其余才是 energyCostLevel。写错这一处，按钮就会显示 -2 却一分没扣，
+     * 比不标数字更糟。takeResume 是纯查询（不消费快照），可以安全预演。 */
+    function nextEnergyCost(idx) {
+      var n = idx + 1;
+      if (n >= LEVELS.length) return 0;
+      var s = state.save;
+      if (!s) return 0;
+      if ((s.starOf[String(n + 1)] || 0) > 0) return 0;
+      if (takeResume(n)) return 0;
+      if (isTutLevel(n)) return 0;
+      return C.ECON.energyCostLevel || 0;
+    }
+
     function openLevel(idx) {
       var s = state.save;
       var r = takeResume(idx);
@@ -2437,6 +2457,7 @@
       state.msg = ''; state.msgT = 0;
       state.overlapT = 0; state.overlapPairs = [];
       state.win = null; state.result = null; state.resT = 0; state.starShown = 0;
+      state.coinSfxDone = false;
       state.flower = null;   // 重开关卡不残留上一局花瓣
       state.winFx = null;
       state.petalScene = null;
@@ -4172,9 +4193,16 @@
           if (p.drawOff.t >= p.drawOff.dur) p.drawOff = null;
         }
       }
+      /* v0.92：state.flower 现在只是花瓣/蝴蝶的**计时器**（花流绘制本体已删）。
+       * 到点必须把 petalScene 一起扔掉 —— 旧版只清计时器，场景对象会一直挂着，
+       * 虽然绘制入口 gate 在 state.flower 上看不见，但 _debug.petalCount() 永远非 0，
+       * 下一局进场前也白占着 30 多个对象。 */
       if (state.flower) {
         state.flower.t += dt;
-        if (state.flower.t > C.WIN_FX.petalTotal) state.flower = null;
+        if (state.flower.t > C.WIN_FX.petalTotal) {
+          state.flower = null;
+          state.petalScene = null;
+        }
       }
       if (state.winFx) {
         state.winFx.t += dt;
@@ -4186,12 +4214,21 @@
           state.overlay = 'result';
           state.resT = 0;
           state.starShown = 0;
+          state.coinSfxDone = false;   // v0.92：新的一盘结算，巧币音重新允许播一次
         }
       }
       if (state.overlay === 'result') {
         state.resT += dt;
         var n = Math.min(3, Math.floor(state.resT / C.ANIM.starStep));
         state.starShown = state.result ? Math.min(state.result.stars, n) : 0;
+        /* v0.92：奖励数字开始走字的同时补一声巧币音（用户要求 ③ 的「音效」）。
+         * 放在这里而不是 render 里：render 会因为跳帧/重绘被多次调用，
+         * 而这一步每帧只走一次，用 resT 越过起点来判定就天然只播一次。 */
+        var cAt0 = C.WIN.rewardAnimAt == null ? 260 : C.WIN.rewardAnimAt;
+        if (!state.coinSfxDone && state.resT >= cAt0) {
+          state.coinSfxDone = true;
+          if (state.result && state.result.gain > 0) env.audio.play('sfx_coin');
+        }
       }
       if (state.overlay === 'rank') {
         state.rankT += dt;
@@ -4460,46 +4497,46 @@
       c.restore();
     }
 
-    /* 通关瞬间的花瓣 / 蝴蝶剧本（位置按图形中心算，只生成一次） */
+    /* 通关瞬间的花瓣 / 蝴蝶剧本（v0.92：与彩带同样从屏幕顶部散落）
+     * 旧版是「以图案中心为圆心向外炸开」：玩家看到的是画面正中突然冒出一团花瓣，
+     * 正是用户 12 月 3 日反馈要改掉的那种「凭空出现」。现在起点全部在屏幕上方，
+     * 只给一个很小的向下初速，让它们自己落进来。 */
     function makePetalScene(lv) {
-      var bb = G.bbox([lv.outline]);
-      var cx = w2d((bb[0] + bb[2]) / 2), cy = h2d((bb[1] + bb[3]) / 2);
+      var Wd = C.DESIGN.w;
       var low = !!state.lowFps;
       var petals = [], i, n = low ? 16 : 28;
       for (i = 0; i < n; i++) {
-        /* 按序号均匀分角 + 随机扰动：纯随机会有一半挤在同一侧、堆成一团 */
-        var ang = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
-        var sp = 150 + Math.random() * 240;
         petals.push({
-          ox: (Math.random() - 0.5) * 34, oy: (Math.random() - 0.5) * 34,
-          vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.52 - (60 + Math.random() * 150),
+          x0: 20 + Math.random() * (Wd - 40),
+          y0: -30 - Math.random() * 210,
+          vx: (Math.random() - 0.5) * 70,
           size: 17 + Math.random() * 13,
           rot0: Math.random() * Math.PI * 2, spin: (Math.random() - 0.5) * 1.8,
           flip0: Math.random() * Math.PI * 2, flipV: 1.0 + Math.random() * 2.0,
-          sway: Math.random() * Math.PI * 2, swayA: 8 + Math.random() * 14,
+          sway: Math.random() * Math.PI * 2, swayA: 10 + Math.random() * 18,
           swayF: 0.8 + Math.random() * 0.9,
           ci: (Math.random() * C.WIN_FX.petalColors.length) | 0,
-          delay: Math.random() * 340
+          delay: Math.random() * 900
         });
       }
+      /* 蝴蝶也从顶上放：横向大幅游荡 + 缓慢下沉，比花瓣慢、比花瓣少。 */
       var bfs = [], nb = low ? 3 : 5;
       for (i = 0; i < nb; i++) {
-        var dir = (i % 2 === 0) ? 1 : -1;
         bfs.push({
-          delay: 150 + i * 150,
-          x0: cx + dir * (20 + Math.random() * 70),
-          y0: cy + (Math.random() - 0.5) * 50,
-          ax: 50 + Math.random() * 80, ay: 26 + Math.random() * 40,
+          delay: 120 + i * 260,
+          x0: 70 + Math.random() * (Wd - 140),
+          y0: -40 - Math.random() * 120,
+          ax: 50 + Math.random() * 70, ay: 18 + Math.random() * 26,
           fx: 0.5 + Math.random() * 0.5, fy: 0.85 + Math.random() * 0.7,
           ph: Math.random() * Math.PI * 2,
-          rise: 22 + Math.random() * 34,
+          drop: 55 + Math.random() * 40,
           size: 18 + Math.random() * 8,
           rot0: (Math.random() - 0.5) * 0.5,
           flapHz: 6.2 + Math.random() * 3.4,
           pal: C.WIN_FX.butterfly[i % C.WIN_FX.butterfly.length]
         });
       }
-      return { cx: cx, cy: cy, petals: petals, butterflies: bfs };
+      return { cx: Wd / 2, cy: 0, petals: petals, butterflies: bfs };
     }
 
     function drawPetalScene(t, low) {
@@ -4511,11 +4548,13 @@
         var p = sc.petals[i];
         tt = (t - p.delay) / 1000;
         if (tt <= 0) continue;
-        /* 空气阻力模型：初速很快被吃掉，之后近匀速飘落（不是抛物线的石头） */
-        var k = 1.6, vt = 78;
+        /* 空气阻力模型：初速很快被吃掉，之后近匀速飘落（不是抛物线的石头）。
+         * v0.92：终端落速 78 → 168 —— 起点在屏幕外，按 78px/s 要十几秒才飘出画面，
+         * 等它走完用户早关了面板；168px/s 配 petalTotal 5.2s 正好"落完即消失"。 */
+        var k = 1.6, vt = 168;
         var ek = 1 - Math.exp(-k * tt);
-        var x = sc.cx + p.ox + p.vx * ek / k + Math.sin(tt * p.swayF * 6.283 + p.sway) * p.swayA * Math.min(1, tt / 0.6);
-        var y = sc.cy + p.oy + (p.vy - vt) * ek / k + vt * tt;
+        var x = p.x0 + p.vx * ek / k + Math.sin(tt * p.swayF * 6.283 + p.sway) * p.swayA * Math.min(1, tt / 0.6);
+        var y = p.y0 + (40 - vt) * ek / k + vt * tt;
         a = Math.min(1, tt / 0.12);
         if (t > life - 450) a *= Math.max(0, (life - t) / 450);
         if (a <= 0.01) continue;
@@ -4526,8 +4565,9 @@
         var b = sc.butterflies[i];
         tt = (t - b.delay) / 1000;
         if (tt <= 0) continue;
-        var bx = b.x0 + Math.sin(tt * b.fx + b.ph) * b.ax + tt * 16;
-        var by = b.y0 - b.rise * Math.min(1, tt / 1.2) + Math.sin(tt * b.fy + b.ph * 1.7) * b.ay;
+        /* v0.92：蝴蝶改成「横向大幅游荡 + 缓慢下沉」，不再是原地往上飞 */
+        var bx = b.x0 + Math.sin(tt * b.fx + b.ph) * b.ax + tt * 22;
+        var by = b.y0 + b.drop * tt + Math.sin(tt * b.fy + b.ph * 1.7) * b.ay;
         a = Math.min(1, tt / 0.3);
         if (t > life - 450) a *= Math.max(0, (life - t) / 450);
         if (a <= 0.01) continue;
@@ -4536,97 +4576,38 @@
       }
     }
 
-    /* ---------------- v0.6 结算期持续花瓣流 ----------------
-     * 首波（ petals + butterflies ）让位给结算面板后，由这一层接续：
-     * 只在面板上方(0~bandTop)与下方(bandBottom~底部)的留白带飘落，
-     * 绝不压住结算文字与按钮。密度按 gap0 → gapMax 指数衰减（由密到疏），
-     * 排程走完一遍后尾部循环 → 停在结算页多久都有花瓣。
-     * 粒子由「关卡序号 + 数据集」做确定性伪随机，同一关每次落点一致。 */
-    var flowerStreamCache = null, flowerStreamDst = null;
-
-    function streamRng(key, levelIdx) {
-      var h = (2166136261 ^ (levelIdx * 2654435761) ^ (key === 'tangram7' ? 0x9E3779B9 : 0)) >>> 0;
-      return function () {
-        h ^= h << 13; h >>>= 0;
-        h ^= h >>> 17;
-        h ^= h << 5; h >>>= 0;
-        return (h % 10000) / 10000;
-      };
-    }
-
-    function makeStreamParticle(t0, rnd, S, F, idx) {
-      /* 上下带交替而不是随机：随机会出现「整屏都在上面、下面空着」的时刻，
-       * 交替能保证任一时刻上下都有花瓣，画面更均衡。
-       * v0.58：每 9 个里放一只蝴蝶（蝴蝶比花瓣更抓眼，太多就乱）。 */
-      var top = (idx % 2 === 0);
-      var x = 44 + rnd() * (C.DESIGN.w - 88);
-      var y = top
-        ? (S.bandTopMin + rnd() * Math.max(20, S.bandTop - S.bandTopMin - 40))
-        : (S.bandBottom + rnd() * Math.max(20, S.bandBottomMax - S.bandBottom));
-      var bfly = (idx % 9) === 4;
-      return {
-        t0: t0, x: x, y: y,
-        kind: bfly ? 'bfly' : 'petal',
-        size: bfly
-          ? (S.minSize + 2 + rnd() * 6)
-          : (S.minSize + rnd() * (S.maxSize - S.minSize)),
-        ci: Math.floor(rnd() * F.colors.length),
-        rot: rnd() * Math.PI * 2,
-        spin: (rnd() - 0.5) * 0.8,
-        flip0: rnd() * Math.PI * 2,
-        flipV: 0.8 + rnd() * 1.6,
-        sway: rnd() * Math.PI * 2,
-        rise: 16 + rnd() * 20
-      };
-    }
-
-    function flowerStreamParticles(key, levelIdx) {
-      if (flowerStreamDst === key + ':' + levelIdx && flowerStreamCache) return flowerStreamCache;
-      var S = C.FLOWER.stream, F = C.FLOWER;
-      var rnd = streamRng(key, levelIdx);
-      var arr = [], t = S.from, gap = S.gap0, guard = 0;
-      while (t < S.cycleEnd && guard++ < 200) {
-        arr.push(makeStreamParticle(t, rnd, S, F, arr.length));
-        gap = S.gap0 + (S.gapMax - S.gap0) * (1 - Math.exp(-(t - S.from) / S.decay));
-        t += gap;
-      }
-      flowerStreamDst = key + ':' + levelIdx;
-      flowerStreamCache = arr;
-      return arr;
-    }
-
-    /* ================= v0.58 通关特效：彩带 =================
-     * 与 v0.55 的区别（用户反馈：要慢、要真、要由少变多）：
-     *   ① 时间轴拉长到 8.6s，落速从弹道模型（g=1750，0.6s 落地）改成
-     *      「空气阻力 + 终端速度 300px/s」——纸片飘 3~5s 才出屏；
-     *   ② 分四波喷射（14→30→48→64 片），前 1.3 秒只是一小把，之后越喷越多；
-     *   ③ 每片纸有独立的翻面相位与自转，正反面亮度不同（背面 -14%），
-     *      侧立时只画一条纸边高光 —— 这样才像纸，不像彩色方块。 */
+    /* 主按钮 / 次按钮 / 工具按钮 */
+    /* v0.76 高光胶囊：投影 → 竖向渐变主体 → 底部厚边 → 顶部椭圆高光 → 内侧奶油描边。
+     * 五层都是纯 Canvas，不带图；按下时整体 dy=2，厚边跟着缩，手感仍然是「按下去一档」。 */
+    /* ================= v0.92 通关特效：从屏幕顶部散落 =================
+     * v0.55~v0.91 的彩带是「从图案中心向外炸开」：中心白光 + 两道扩散环 +
+     * 四波扇形喷射。用户 12 月 3 日的原话是「不要给人感觉就是在屏幕中突然冒出来的，
+     * 而是在屏幕顶部自然落下」。
+     *
+     * 改法：粒子起点全部放到屏幕上方（y = -40 ~ -220），只给一个小的向下初速，
+     * 之后交给同一套「空气阻力 + 终端速度」模型 —— 它们从顶边落进来、穿过整个屏幕。
+     * 中心白光与扩散圆环整段删除（那是"爆炸"的语言，正是用户要去掉的东西）。
+     *
+     * 波次仍保留（14→30→48→64 片，由少变多），但语义从「喷射强度」变成
+     * 「下落的先后」：靠 delay 与起点高度一起拉开入画时刻，不会整排齐射。
+     * 落完即止：WIN_FX.life 到点后 state.winFx 置空，没有循环、不再补发。 */
     function makeWinFx(lv) {
-      var bb = G.bbox([lv.outline]);
-      var cx = w2d((bb[0] + bb[2]) / 2);
-      var cy = h2d((bb[1] + bb[3]) / 2);
       var pal = [];
       DS.pieceOrder.forEach(function (id) { if (DS.pieces[id]) pal.push(DS.pieces[id].color); });
       pal = pal.concat(['#FFD93D', '#FF6B6B', '#4D96FF', '#6BCB77', '#B983FF', '#FF9F1C', '#FFFFFF']);
-      var CF = C.WIN_FX;
+      var CF = C.WIN_FX, Wd = C.DESIGN.w;
       var parts = [], wv, i;
       for (wv = 0; wv < CF.waves.length; wv++) {
         var w = CF.waves[wv];
         /* v0.62：低帧率再减半，并按设备档位缩放（低端机 45%） */
         var n = qParticles(w.n * (state.lowFps ? 0.55 : 1));
         for (i = 0; i < n; i++) {
-          var ang = Math.random() * Math.PI * 2;
-          /* 第一波几乎垂直向上（"一小把"），后面几波逐步张开成扇形 */
-          var spread = 0.35 + wv * 0.5;
-          var dir = Math.atan2(Math.sin(ang) * spread, Math.cos(ang));
-          var sp = w.sp * (0.6 + Math.random() * 0.8);
           parts.push({
-            delay: w.at + Math.random() * (wv === 0 ? 80 : 240),
-            x: cx + (Math.random() - 0.5) * 26,
-            y: cy + (Math.random() - 0.5) * 26,
-            vx: Math.cos(dir) * sp,
-            vy: Math.sin(dir) * sp * 0.52 - (170 + Math.random() * 200),
+            delay: w.at + Math.random() * (wv === 0 ? 120 : 420),
+            x: 18 + Math.random() * (Wd - 36),
+            y: -40 - Math.random() * (60 + wv * 46),
+            vx: (Math.random() - 0.5) * 46,
+            vy: 40 + Math.random() * 90,
             w: 7 + Math.random() * 6,
             h: 5 + Math.random() * 4,
             rot0: Math.random() * Math.PI * 2,
@@ -4640,45 +4621,14 @@
           });
         }
       }
-      return { t: 0, cx: cx, cy: cy, parts: parts };
+      return { t: 0, parts: parts };
     }
 
     function drawWinFx() {
       var fx = state.winFx;
       if (!fx || state.reduceMotion) return;
       var t = fx.t / 1000;                 // 秒
-      var cx = fx.cx, cy = fx.cy;
       var CF = C.WIN_FX;
-
-      /* ① 中心白光：0.9s，比 v0.55 更慢更柔（硬闪会显得廉价） */
-      if (t < 0.9) {
-        var ft = t / 0.9;
-        var rad = 46 + ft * 330;
-        var g1 = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-        g1.addColorStop(0, 'rgba(255,255,255,' + (0.88 * Math.pow(1 - ft, 0.8)).toFixed(3) + ')');
-        g1.addColorStop(0.38, 'rgba(255,238,190,' + (0.52 * Math.pow(1 - ft, 0.9)).toFixed(3) + ')');
-        g1.addColorStop(1, 'rgba(255,238,190,0)');
-        ctx.save();
-        ctx.fillStyle = g1;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-      /* ② 两道扩散圆环（错开 110ms，1.15s 走完） */
-      for (var r = 0; r < 2; r++) {
-        var rt = (t - r * 0.11) / 1.15;
-        if (rt <= 0 || rt >= 1) continue;
-        ctx.save();
-        ctx.globalAlpha = (1 - rt) * 0.42;
-        ctx.strokeStyle = r ? '#9BE8B8' : '#FFE9A8';
-        ctx.lineWidth = 4.5 * (1 - rt) + 1.2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 26 + rt * 330, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-      /* ③ 彩带：阻力模型 + 3D 翻面 */
       var fadeAll = t > CF.fadeStart ? Math.max(0, 1 - (t - CF.fadeStart) / CF.fadeDur) : 1;
       if (fadeAll <= 0) return;
       var k = CF.drag, vt = CF.terminal;
@@ -4687,6 +4637,7 @@
         var p = fx.parts[i];
         var tt = t - p.delay / 1000;
         if (tt <= 0) continue;
+        /* 空气阻力模型：初速很快被吃掉，之后近匀速飘落（不是抛物线的石头） */
         var ek = 1 - Math.exp(-k * tt);
         var x = p.x + p.vx * ek / k + Math.sin(tt * p.swayF * 6.283 + p.sway) * p.swayA * Math.min(1, tt / 0.7);
         var y = p.y + (p.vy - vt) * ek / k + vt * tt;
@@ -4720,44 +4671,6 @@
       }
     }
 
-    function drawWinStream(t, low) {
-      var S = C.FLOWER.stream;
-      var arr = flowerStreamParticles(state.setKey, state.levelIdx);
-      /* 主排程走完后只循环最后一段，维持「稀疏但不断」的余韵 */
-      var tail = S.gapMax * 4;
-      var wt = t > S.cycleEnd ? (S.cycleEnd - tail + ((t - S.cycleEnd) % tail)) : t;
-      var maxAlive = low ? Math.ceil(S.maxAlive / 2) : S.maxAlive;
-      var drawn = 0;
-      for (var i = 0; i < arr.length && drawn < maxAlive; i++) {
-        var p = arr[i];
-        var age = wt - p.t0;
-        if (age < 0 || age > S.life) continue;
-        var q = age / S.life;
-        var a = Math.min(Math.min(1, q / 0.14), Math.min(1, (1 - q) / 0.30));
-        if (a <= 0.01) continue;
-        var y = p.y - p.rise * (age / 1000);
-        if (p.kind === 'bfly') {
-          /* 蝴蝶：贴着留白带横向游荡，翅频随个体不同 */
-          var bt = age / 1000;
-          drawButterfly(ctx, p.x + Math.sin(bt * 2.2 + p.sway) * 20, y - 6,
-            p.size, p.rot * 0.3 + Math.sin(bt * 1.6 + p.sway) * 0.2,
-            0.5 + 0.5 * Math.sin(bt * 6.283 * (6.8 + (p.spin + 0.4) * 3)),
-            a * 0.95, C.WIN_FX.butterfly[p.ci % C.WIN_FX.butterfly.length]);
-        } else {
-          var bloom = Math.min(1, age / 420);
-          var sc = (0.80 + 0.22 * G.easeOutCubic(bloom)) * (1 - 0.08 * q);
-          drawRosePetal(ctx, p.x + Math.sin(age / 900 + p.sway) * 9, y, p.size * sc,
-            p.rot + p.spin * (age / 1000),
-            Math.cos(p.flip0 + p.flipV * (age / 1000)), a * 0.96,
-            C.WIN_FX.petalColors[p.ci % C.WIN_FX.petalColors.length]);
-        }
-        drawn++;
-      }
-    }
-
-    /* 主按钮 / 次按钮 / 工具按钮 */
-    /* v0.76 高光胶囊：投影 → 竖向渐变主体 → 底部厚边 → 顶部椭圆高光 → 内侧奶油描边。
-     * 五层都是纯 Canvas，不带图；按下时整体 dy=2，厚边跟着缩，手感仍然是「按下去一档」。 */
     function glossBtn(x, y, w, h, tone, pressed, disabled) {
       var rad = h / 2, rim = C.BTN.rimW | 0, eh = C.BTN.edgeH | 0;
       var A = disabled ? '#F1E6D2' : tone.a,
@@ -4818,7 +4731,24 @@
         /* v0.59：b.iconInline —— 图标与文字测宽后**整体居中**。
          * 结算页 / 提示面板的「看视频」按钮宽 265~480，旧的「图标钉在左边 56px、
          * 文字居中」会在中间拉出一条空档，像两个不相干的东西。 */
-        if (b.icon && b.iconInline) {
+        /* v0.92：b.cost —— 主按钮右侧标体力消耗：体力图标 + 「-N」。
+         * 文字 + 图标 + 数字测宽后整体居中（和 iconInline 同一套算法），
+         * 否则「下一关」三个字会被图标挤得偏左。cost=0 时照样画「-0」——
+         * 重玩 / 教学关本来就不收体力，写 0 比不写更清楚。 */
+        if (b.cost != null) {
+          var csz = 28, cg1 = 11, cg2 = 5;
+          ctx.save();
+          ctx.font = font(b.size || 32, '700', true);
+          var twc = ctx.measureText ? meas(String(b.label)) : 0;
+          ctx.font = font(22, '700', true);
+          var ctxt = '-' + b.cost, tcw = ctx.measureText ? meas(ctxt) : 24;
+          ctx.restore();
+          var totW = twc + cg1 + csz + cg2 + tcw;
+          var cx0 = b.x - totW / 2;
+          btnText(b.label, cx0, b.y + dy, b.size || 32, fg, 'left', darkInk);
+          drawIcon('energy', cx0 + twc + cg1 + csz / 2, b.y + dy + 1, fg, 0.76);
+          text(ctxt, cx0 + twc + cg1 + csz + cg2, b.y + dy + 1, 22, fg, 'left', '700');
+        } else if (b.icon && b.iconInline) {
           var isz = 34, igap = 9;
           ctx.save(); ctx.font = font(b.size || 32, '700', true);
           var tw = ctx.measureText ? meas(String(b.label)) : 0;
@@ -8245,30 +8175,47 @@
       ctx.beginPath(); ctx.moveTo(-9, 15); ctx.lineTo(9, 15); ctx.stroke();
       ctx.restore();
     }
-    function drawChest(cx, cy, k, lit) {
+    /* v0.92：drawChest 已删 —— 连胜条末尾的礼物箱换成了巧币图标
+     *（发的是巧币，画箱子会让人以为是随机道具）。
+     * v0.92 起 starTag 也不再被结算页用（奖励行只留图标+数字），
+     * 但排行榜 / 分享文案还在读它，保留。 */
+    /* 连胜进度：本轮第 n/step 关，进度条走满即开箱 */
+    /* v0.92：卡片左右两侧的悬浮圆钮（分享 / 排行榜）。
+     * 奶油圆盘 + 金色细描边 + 一层柔和投影 —— 它压在 40% 的暗遮罩上，
+     * 没有描边会糊进背景，看不出是能点的东西。
+     * 图标本体按 WIN.sideIconScale（1.35 → 约 42px）放大，卡宽只剩两侧 65px 的
+     * gutter，圆钮直径 64 正好嵌进去，与卡边各留 1px，读起来像卡侧的搭扣。
+     * 热区交给 addHit：它会把 88×88 的最小热区补齐（圆钮只有 64）。 */
+    function drawSideIcon(id, cx, cy, icon, color) {
+      var W = C.WIN, r = (W.sideIconS || 64) / 2;
       ctx.save();
-      ctx.translate(cx, cy); ctx.scale(k, k);
-      ctx.lineWidth = 2.4; ctx.strokeStyle = '#B4690E';
-      // 箱体
-      rr(-22, -8, 44, 26, 6);
-      ctx.fillStyle = '#FF9F1C'; ctx.fill(); ctx.stroke();
-      // 箱盖
-      rr(-22, -20, 44, 14, 6);
-      ctx.fillStyle = '#FFC53D'; ctx.fill(); ctx.stroke();
-      // 锁扣
-      rr(-6, -8, 12, 12, 3);
-      ctx.fillStyle = lit ? '#FFF3D0' : '#FFE2A6'; ctx.fill(); ctx.stroke();
+      shadow(14, 5, 'rgba(58,38,18,0.30)');
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,249,238,0.97)';
+      ctx.fill();
+      noShadow();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(198,142,66,0.9)';
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      /* 内侧高光：和糖果按钮同一条「奶油边」语言 */
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(cx, cy, r - 3.4, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
+      drawIcon(icon, cx, cy, color || COL.text, W.sideIconScale || 1.35);
+      addHit(cx, cy, r * 2, r * 2, id);
     }
 
-    /* 连胜进度：本轮第 n/step 关，进度条走满即开箱 */
     function drawStreakBar(y, streak) {
       var W = C.WIN, ST = C.STREAK;
       var n = ((streak - 1) % ST.step) + 1;
-      var x0 = 154, x1 = 588, bh = 38, by = y - bh / 2;
+      /* v0.92：槽往右挪了 14px（154→168、588→596）。原来奖杯贴着左卡边、
+       * 宝箱贴着右卡边，两头都顶死了；现在两端各留 51/39px，
+       * 条也稍微宽一点点，数字居中位置基本没动。 */
+      var x0 = 168, x1 = 596, bh = 38, by = y - bh / 2;
       // 奖杯 + 文字
-      drawTrophy(W.streakX0 + 8, y - 8, 1.15);
-      text('连胜', W.streakX0 + 8, y + 26, 17, '#B4690E', 'center', '700');
+      drawTrophy(W.streakX0, y - 8, 1.15);
+      text('连胜', W.streakX0, y + 26, 17, '#B4690E', 'center', '700');
       // 槽
       rr(x0, by, x1 - x0, bh, bh / 2);
       ctx.fillStyle = 'rgba(214,205,192,0.55)'; ctx.fill();
@@ -8290,8 +8237,20 @@
       if (state.streakGain > 0) {
         text('+' + state.streakGain, x1 - 26, y + 1, 20, '#8A5A1A', 'right', '700');
       }
-      // 宝箱
-      drawChest(W.streakX1, y, 1, n >= ST.step);
+      /* v0.92：礼物箱换成巧币图标（用户要求 ⑤）——箱子的语义是「攒满开箱」，
+       * 但这里发的就是巧币，画箱子会让人以为是随机道具。
+       * 走满时图标轻轻放大 + 金色光晕，替代原来「箱子点亮」的反馈。 */
+      var full = n >= ST.step;
+      if (full) {
+        ctx.save();
+        var cg = ctx.createRadialGradient(W.streakX1, y, 4, W.streakX1, y, 30);
+        cg.addColorStop(0, 'rgba(255,196,64,0.42)');
+        cg.addColorStop(1, 'rgba(255,196,64,0)');
+        ctx.fillStyle = cg;
+        ctx.beginPath(); ctx.arc(W.streakX1, y, 30, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      drawIcon('coin', W.streakX1, y, '#B86E12', full ? 1.42 : 1.28);
     }
 
     function renderResult() {
@@ -8334,59 +8293,10 @@
       rr(bx - boxW / 2, byc - boxH / 2, boxW, boxH, 26);
       ctx.stroke();
 
-      /* v0.24：完成感不再靠「拼好了！」这行字撑（标题保留不动），
-       * 改成图案本体呼吸发光。做法是三层"越靠外越淡"的金色描边套在图案框上：
-       * 图案几乎填满整个框，框内没有留白做渐变（试过径向金光，结果是整块糊黄），
-       * 所以把光放到框外沿，明暗呼吸 —— 远看就是这块拼好的图案在发亮。
-       * 周期 1.9s，cos 做 0→1→0 往返；进场 120ms 后才起，避开图案弹出的缩放。 */
-      if (state.resT > 120) {
-        var glowPh = ((state.resT - 120) % 1900) / 1900;
-        var pulse = 0.5 - 0.5 * Math.cos(glowPh * Math.PI * 2);
-        /* ① 环形辉光：内圈透明、图案边缘处最亮、向外淡出。
-         * 中心必须透明 —— 试过中心亮的径向光，整块白底被染黄，像脏了。
-         * 做成横向椭圆（rx 0.85 / ry 0.55 个框边长）：卡片上下几乎没有余量
-         * （框顶到关卡名 18px、框底到星级 11px），垂直方向扩散会压字，
-         * 横向左右各有 210px，光就往两侧散。 */
-        var gRx = boxW * 0.85, gRy = boxW * 0.55;
-        ctx.save();
-        ctx.translate(bx, byc);
-        ctx.scale(1, gRy / gRx);
-        var gRad = ctx.createRadialGradient(0, 0, boxW * 0.30, 0, 0, gRx);
-        gRad.addColorStop(0, 'rgba(255,208,110,0)');
-        gRad.addColorStop(0.45, 'rgba(255,200,92,' + (0.16 + 0.16 * pulse).toFixed(3) + ')');
-        gRad.addColorStop(0.74, 'rgba(255,186,60,' + (0.09 + 0.09 * pulse).toFixed(3) + ')');
-        gRad.addColorStop(1, 'rgba(255,186,60,0)');
-        ctx.fillStyle = gRad;
-        ctx.fillRect(-gRx, -gRx, gRx * 2, gRx * 2);
-        ctx.restore();
-        /* ② 三层描边：负责勾出光的"边"，越靠外越淡；pad 收到 10px 以内，
-         * 免得压到关卡名（框顶 -18px 就是那行字） */
-        var halos = [[10, 8, 0.050], [5, 4, 0.100], [2.5, 1.5, 0.240]];
-        ctx.save();
-        for (var hi = 0; hi < halos.length; hi++) {
-          var padv = halos[hi][1] + 1.6 * pulse;
-          ctx.lineWidth = halos[hi][0];
-          ctx.strokeStyle = 'rgba(255,190,72,' +
-            (halos[hi][2] + halos[hi][2] * 1.2 * pulse).toFixed(3) + ')';
-          rr(bx - boxW / 2 - padv, byc - boxH / 2 - padv,
-            boxW + padv * 2, boxH + padv * 2, 26 + padv);
-          ctx.stroke();
-        }
-        ctx.restore();
-        /* 四角星芒：四颗小星相位错开闪烁，让"发光"不只是明暗，还有星点游走。
-         * 位置压在光带上（框角外侧 10px），不与图案和星级抢视线。 */
-        var cornerX = [-1, 1, 1, -1], cornerY = [-1, -1, 1, 1];
-        for (var si = 0; si < 4; si++) {
-          var sph = ((glowPh + si * 0.25) % 1);
-          var sp = 0.5 - 0.5 * Math.cos(sph * Math.PI * 2);
-          if (sp < 0.14) continue;
-          ctx.save();
-          ctx.globalAlpha = 0.30 + 0.65 * sp;
-          drawStar(bx + cornerX[si] * (boxW / 2 + 10), byc + cornerY[si] * (boxH / 2 + 10),
-            2.5 + 4 * sp, true, 1, true);
-          ctx.restore();
-        }
-      }
+      /* v0.92：图案上的「呼吸发光」整段删掉（用户要求 ④：图案上的发光动画去掉）。
+       * 原来这里是三层金描边 + 横向椭圆辉光 + 四角星芒，周期 1.9s 一直闪；
+       * 用户的感受是「屏幕里突然冒出来的光」，而庆祝感现在由顶部落下的
+       * 彩带/花瓣承担（见 drawWinFx / drawPetalScene），图案本体保持干净。 */
       var pop = G.easeOutBack(Math.min(1, Math.max(0, (state.resT - 140) / 460)));
       drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop);
 
@@ -8423,8 +8333,28 @@
       /* v0.40：条底色的判据从 first 改成「这一局到底有没有进账」——
        * 升星补差同样是真的拿到钱，用灰条会让人以为白打了一局。 */
       var hasGain = (res.gain || 0) > 0;
+      var bigGain = hasGain ? (res.adUsed ? res.gain * mul : res.gain) : 0;
+      var cAt = W.rewardAnimAt == null ? 260 : W.rewardAnimAt;
+      var cDur = W.rewardAnimMs || 620;
+      var cProg = Math.min(1, Math.max(0, (state.resT - cAt) / cDur));
+      var shownGain = Math.round(bigGain * G.easeOutCubic(cProg));
+      var numTxt = '+' + shownGain;
+      var coinS = 34, coinGap = 9, numSize = 27;
       ctx.save();
-      rr(C.DESIGN.w / 2 - rw / 2, ry - rh / 2, rw, rh, rh / 2);
+      ctx.font = font(numSize, '700', true);
+      var numW = meas(numTxt);
+      var chipTxt = '×' + mul, chipW = 0;
+      if (res.adUsed) {
+        ctx.font = font(19, '700', true);
+        chipW = meas(chipTxt) + 17;
+      }
+      ctx.restore();
+      var rowW2 = coinS + coinGap + numW + (res.adUsed ? coinGap + chipW : 0);
+      /* v0.92：条宽跟着内容走 —— 只剩「图标+数字」之后，500px 的长条中间戳一个小数字
+       * 像一条空胶囊；收到 max(200, 内容宽+90) 反而像一枚奖励筹码。 */
+      var pillW = Math.max(200, rowW2 + 90);
+      ctx.save();
+      rr(C.DESIGN.w / 2 - pillW / 2, ry - rh / 2, pillW, rh, rh / 2);
       ctx.fillStyle = hasGain ? 'rgba(255,185,61,0.14)' : 'rgba(120,130,146,0.10)';
       ctx.fill();
       ctx.lineWidth = 1.5;
@@ -8432,26 +8362,30 @@
       ctx.stroke();
       ctx.restore();
 
-      /* v0.24：这条只剩"这一局给了什么"一句话，整条居中；
-       * v0.40 文案分四种：首通 / 升星（各含未翻倍 / 已翻倍）、已通关无提升。
-       * v0.43：去掉「补差 +N」的说法与「本关视频 x/3」——
-       *   · 玩家只关心这一局进账多少，不需要看到"补差"这种内部记账口径；
-       *   · 视频额度由下面 ×5 按钮自己表达（用完显示「本关已看完」），
-       *     奖励条再写一遍既挤又重复。 */
-      var gainTxt, gainCol;
-      if (!hasGain) {
-        gainTxt = '已通过 · 星级未提升，无奖励';
-        gainCol = COL.textSub;
-      } else if (res.adUsed) {
-        gainTxt = (res.first ? '首通奖励 +' : ('升到 ' + starTag(res) + ' · +'))
-          + (res.gain * mul) + ' 巧币 · 已翻 ' + mul + ' 倍';
-        gainCol = COL.goldDeep;
-      } else {
-        gainTxt = (res.first ? '首通奖励 +' : ('升到 ' + starTag(res) + ' · +'))
-          + res.gain + ' 巧币';
-        gainCol = COL.text;
+      /* v0.92：奖励行不再写汉字，只留「巧币图标 + 数字」（用户要求 ③）。
+       *   有进账 → 图标 + 「+N」，N 从 0 走字到最终值（620ms 缓出）+ sfx_coin；
+       *   看视频翻倍后 → 数字换成翻倍总额，右侧挂一枚 ×10 角标（倍率读配置，不写死）；
+       *   没进账 → 同一位置画一颗压暗的巧币 + 「+0」：信息还在（这局没给钱），
+       *            但一个汉字都不出现。
+       * 走字用 state.resT 驱动而不是另起时钟：面板淡入、星级依次亮起本来就在 resT 上，
+       * 再挂一个定时器会在切后台回来时和 resT 脱节。 */
+      var rx0 = C.DESIGN.w / 2 - rowW2 / 2;
+      drawIcon('coin', rx0 + coinS / 2, ry, hasGain ? COL.goldDeep : COL.textSub,
+        hasGain ? 1.02 : 0.88, hasGain ? undefined : 'off');
+      text(numTxt, rx0 + coinS + coinGap, ry + 1, numSize,
+        hasGain ? COL.text : COL.textSub, 'left', '700');
+      if (res.adUsed) {
+        var chx = rx0 + coinS + coinGap + numW + coinGap + chipW / 2;
+        ctx.save();
+        rr(chx - chipW / 2, ry - 14, chipW, 28, 14);
+        ctx.fillStyle = 'rgba(255,159,28,0.92)';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(196,108,10,0.55)';
+        ctx.stroke();
+        ctx.restore();
+        text(chipTxt, chx, ry + 1, 19, '#FFF6E4', 'center', '700');
       }
-      text(gainTxt, C.DESIGN.w / 2, ry + 1, 22, gainCol, 'center', '600');
 
       /* ---- 主操作排（v0.24）：[看视频 ×5] [下一关 / 返回] 并排 ----
        * 原来 ×5 缩在奖励条末端（宽 160、高 42），既小又和"这局给了什么"
@@ -8487,19 +8421,18 @@
       }
 
       var b1 = { id: last ? 'to_list' : 'next', x: nextX, y: W.primaryY + dy,
-        w: nextW, h: W.primaryH, label: last ? '返回' : '下一关', variant: 'primary', size: 30 };
+        w: nextW, h: W.primaryH, label: last ? '返回' : '下一关', variant: 'primary', size: 30,
+        /* v0.92：把「这一下要扣多少体力」标在按钮里（用户要求 ②）。
+         * 口径与 openLevel 的死扣点逐条对齐，见 nextEnergyCost。 */
+        cost: last ? null : nextEnergyCost(state.levelIdx) };
       addHit(b1.x, b1.y, b1.w, b1.h, b1.id);
       drawButton(b1);
 
-      // 第二排：分享图案 / 排行榜
-      var b2 = { id: 'share_pattern', x: C.DESIGN.w / 2 - 118, y: W.row2Y + dy,
-        w: 216, h: W.row2H, label: '分享图案', variant: 'secondary', size: 24, icon: 'share' };
-      addHit(b2.x, b2.y, b2.w, b2.h, 'share_pattern');
-      drawButton(b2);
-      var b3 = { id: 'open_rank', x: C.DESIGN.w / 2 + 118, y: W.row2Y + dy,
-        w: 216, h: W.row2H, label: '排行榜', variant: 'secondary', size: 24, icon: 'rank' };
-      addHit(b3.x, b3.y, b3.w, b3.h, 'open_rank');
-      drawButton(b3);
+      /* v0.92：分享 / 排行榜从卡内第二排搬到卡片左右两侧的悬浮圆钮
+       *（用户要求 ①：去掉按钮、改成悬浮图标、图标放大一点）。
+       * 卡内空出一整排 → 第三排上提到 1040，卡高 840→780。 */
+      drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share', COL.text);
+      drawSideIcon('open_rank', W.sideIconR, W.sideIconY + dy, 'rank', '#D98A00');
 
       // 第三排：重玩 / 返回（小号文字按钮）
       var b4 = { id: 'replay', x: last ? C.DESIGN.w / 2 : C.DESIGN.w / 2 - 108,
@@ -10125,11 +10058,8 @@
       /* v0.28：desktop 浮层已删除 */
       else if (state.overlay === 'skin') renderSkin();
       else if (state.overlay === 'buy') renderBuy();
-      /* v0.6：结算面板打开期间的持续小花流——画在面板之上，但只在卡片上/下留白带，
-       * 不遮挡「下一关 / 重玩 / 回列表」与星级文字。不写 hits，不吞点击。 */
-      if (state.win && state.overlay === 'result' && !state.reduceMotion) {
-        drawWinStream(state.win.t, !!state.lowFps);
-      }
+      /* v0.92：结算期的「持续小花流」整块删除（用户要求 ④：掉落完就消失，
+       * 不要在屏幕里不断弹出）。现在只有 win() 那一刻的一轮剧本，放完即止。 */
       /* v0.55：通关彩带画在最后一层（结算面板之上），冲击力最强 */
       if (state.winFx) drawWinFx();
       renderToast();
@@ -10463,8 +10393,8 @@
         get BRAND() { return C.BRAND; },
         /* v0.31：homeLayout 由「设计基准对象」改成「运行时坐标函数」——
          * 底部锚定后位置随屏高变化，旧的固定值会点到空气（见上方 homeLayout）。 */
-        flowerStream: function () { return flowerStreamParticles(state.setKey, state.levelIdx); },
-        drawWinStreamAt: function (t) { drawWinStream(t, false); } }
+        /* v0.92：flowerStream / drawWinStreamAt 已随「持续花流」一起删除 */
+        petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; } }
     };
   };
 });

@@ -73,16 +73,29 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
           if (bg) { s.save.boardBg = bg; }
         }
         else if (want === 'hint') { D.setupLevel(2); s.page = 'play'; s.overlay = 'hint'; }
-        else if (want === 'result') {
-          /* 结算页：win() 之后 win.t 要先跑满 winShrink+winDelay(900ms) 才挂 overlay，
-           * 无头环境 rAF 时间不准，所以直接把时钟推到位再补一次 resT 让三颗星全亮。 */
+        /* v0.92：结算页三个态 —— 首通（有进账）/ 走字中途 / 重玩无奖励（+0） */
+        else if (want === 'result' || want === 'result_mid' || want === 'result_again') {
+          var again = want === 'result_again';
+          var mid = want === 'result_mid';
+          if (again) {
+            /* 已 3★ 且已领满 5 巧币 → 这一局 gain=0，奖励行应显示灰色的 +0 */
+            s.save.starOf['1'] = 3; s.save.starPaid = s.save.starPaid || {}; s.save.starPaid['1'] = 5;
+          } else {
+            delete s.save.starOf['1'];
+          }
           D.setupLevel(0); s.page = 'play'; s.overlay = null;
           setTimeout(function () {
             try {
               D.win();
               s.win.t = 1000;
               setTimeout(function () {
-                s.overlay = 'result'; s.resT = 2000; s.starShown = 3;
+                s.overlay = 'result';
+                s.resT = mid ? 520 : 2000;
+                s.starShown = mid ? 1 : 3;
+                /* v0.92：把特效时钟也推到位 —— winFx.t 由 rAF 累加，
+                 * 无头环境只跑几百毫秒，不推的话截图里彩带还停在屏幕上方外。 */
+                if (mid && s.winFx) s.winFx.t = 2800;
+                if (mid && s.flower) s.flower.t = 2600;
               }, 250);
             } catch (e) {}
           }, 200);

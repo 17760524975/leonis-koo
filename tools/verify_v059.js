@@ -202,8 +202,12 @@ check('到账 = 首通 × 10（补发 9 倍）', S.save.coin - cBefore === gain0
 rec.texts.length = 0;
 step(16);
 tx = rec.texts.map(t => t.s);
-check('翻倍后文案写「已翻 10 倍」', tx.some(s => /已翻 10 倍/.test(s)),
-  tx.filter(s => /已翻/.test(s)).join('|'));
+/* v0.92：奖励行不再有汉字——翻倍后是「+N×倍率」+ 一枚 ×N 角标，
+ * 原来那句「已翻 10 倍」整段删掉。这里改断言数字与角标（金额口径不变）。 */
+check('翻倍后数字 = +' + (gain0 * 10), tx.some(s => s === '+' + (gain0 * 10)),
+  tx.filter(s => /^\+\d+$/.test(s)).join('|') || 'none');
+check('翻倍后挂「×10」角标（替代「已翻 10 倍」文案）', tx.indexOf('×10') >= 0,
+  tx.filter(s => /^×/.test(s)).join('|') || 'none');
 /* 翻倍后 adUsed 锁住，×N 入口整块消失（「本关已看完」只在额度用完时出现） */
 check('翻倍后 ×10 入口消失', tx.indexOf('10倍奖励') < 0,
   tx.filter(s => /倍奖励/.test(s)).join('|') || '已消失');

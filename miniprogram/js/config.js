@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.91',
+version: 'v0.92',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -285,17 +285,20 @@ hintZoom: true
 },
 STAR: { twoStarTimeFactor: 1.6, threeStarTimeFactor: 0.8 },
 WIN: {
-cardW: 620, cardH: 840, cy: 755,
-streakY: 414, streakH: 54, streakX0: 96, streakX1: 654,
-titleY: 462, titleSize: 29,
-nameY: 474, nameSize: 19,
-shapeY: 614, shapeBox: 196, shapeMax: 178,
-starY: 744, starR: 21, starGap: 72,
-statLabelY: 798, statValueY: 828,
-rewardY: 874, rewardH: 52, rewardW: 500,
-primaryY: 950, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
-row2Y: 1037, row2H: 64,
-row3Y: 1108, row3H: 50
+cardW: 620, cardH: 780, cy: 725,
+streakY: 384, streakH: 54, streakX0: 116, streakX1: 646,
+titleY: 432, titleSize: 29,
+nameY: 444, nameSize: 19,
+shapeY: 584, shapeBox: 196, shapeMax: 178,
+starY: 714, starR: 21, starGap: 72,
+statLabelY: 768, statValueY: 798,
+rewardY: 844, rewardH: 52, rewardW: 500,
+rewardAnimAt: 260, rewardAnimMs: 620,
+primaryY: 920, primaryH: 74, primaryW: 265, adMulW: 265, btnGap: 22,
+row3Y: 1040, row3H: 50,
+sideIconY: 725, sideIconS: 64,
+sideIconL: 65, sideIconR: 685,
+sideIconScale: 1.5
 },
 STREAK: { step: 5, coin: 60 },
 RANK: {
@@ -401,35 +404,21 @@ satellites: [
 { ang: 120, color: 0, size: 0.52, delay: 425 },
 { ang: 60, color: 2, size: 0.58, delay: 465 }
 ],
-stream: {
-from: 700,
-gap0: 110,
-gapMax: 520,
-decay: 2600,
-cycleEnd: 9000,
-life: 1600,
-minSize: 22, maxSize: 36,
-petals: 5,
-maxAlive: 16,
-bandTop: 329,
-bandTopMin: 150,
-bandBottom: 1237,
-bandBottomMax: 1360
-}
+stream: null
 },
 WIN_FX: {
-life: 8600,
-fadeStart: 6.0,
-fadeDur: 1.8,
+life: 6200,
+fadeStart: 4.8,
+fadeDur: 1.4,
 drag: 1.35,
 terminal: 300,
 waves: [
-{ at: 0, n: 14, sp: 290 },
-{ at: 380, n: 30, sp: 340 },
-{ at: 820, n: 48, sp: 390 },
-{ at: 1340, n: 64, sp: 440 }
+{ at: 0, n: 14 },
+{ at: 380, n: 30 },
+{ at: 820, n: 48 },
+{ at: 1580, n: 64 }
 ],
-petalTotal: 3000,
+petalTotal: 5200,
 petalColors: ['#C81D3A', '#E2405A', '#F26B80', '#FA9FB0', '#D22B45', '#F7CFD6'],
 butterfly: [
 { w1: '#F49A16', w2: '#FFC24A', e: '#5A2A06', s: '#FFF3D6' },
@@ -674,7 +663,8 @@ sfx_pick: 'sfx_pick.wav',
 sfx_snap: 'sfx_snap.wav',
 sfx_fail: 'sfx_fail.wav',
 sfx_win: 'sfx_win.wav',
-sfx_timeup: 'sfx_timeup.wav'
+sfx_timeup: 'sfx_timeup.wav',
+sfx_coin: 'sfx_coin.wav'
 },
 bgm: {
 home: 'bgm_home.mp3',
@@ -711,7 +701,7 @@ bgmDuckVolume: 0.20,
 trim: { home: 1.70, bgm_home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
 sfxVolume: 1.0,
 sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.72, sfx_fail: 0.72,
-sfx_timeup: 0.95 },
+sfx_timeup: 0.95, sfx_coin: 0.90 },
 fadeMs: 220,
 tapGuardMs: 40,
 snapVoices: 2

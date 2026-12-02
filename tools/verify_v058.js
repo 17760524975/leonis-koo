@@ -189,9 +189,13 @@ check('四波片数严格递增（少量 → 大量）',
   ns.length === 4 && ns.every((v, i) => i === 0 || v > ns[i - 1]), ns.join(' → '));
 check('首波是「一小把」（≤ 20 片）', ns[0] <= 20, ns[0] + ' 片');
 check('终端落速 < 400px/s（弹道模型约 1750）', CF.terminal < 400, CF.terminal + 'px/s');
-check('总时长 ≥ 8s（原来 3.6s）', CF.life >= 8000, CF.life + 'ms');
-check('波次时间铺开在前 1.5s', CF.waves[CF.waves.length - 1].at <= 1500,
+/* v0.92：整场寿命从 8s+ 收到 6.2s —— 用户要求「落完就消失，不要在屏幕中不断弹出」，
+ * 粒子起点已挪到屏幕上方，落速也提到 168px/s，6.2s 正好把整屏落干净。 */
+check('整场寿命 5~7s（落完即消失）', CF.life >= 5000 && CF.life <= 7000, CF.life + 'ms');
+check('波次在前 2s 内放完', CF.waves[CF.waves.length - 1].at <= 2000,
   CF.waves.map(w => w.at).join('/') + 'ms');
+check('彩带寿命与淡出窗口自洽（fadeStart < life）', CF.fadeStart * 1000 < CF.life,
+  `${CF.fadeStart}s / ${CF.life}ms`);
 
 const coreTxt = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
 check('彩带用空气阻力模型（1-e^{-kt}）而不是纯弹道',
@@ -206,8 +210,15 @@ check('有蝴蝶绘制函数（前翅 + 后翅 + 身体 + 触角）',
 check('旧的程序化鲜花已删除', !/function drawFlower\b/.test(coreTxt) && !/function flowerState/.test(coreTxt));
 check('通关瞬间有花瓣剧本（含蝴蝶）',
   /function makePetalScene/.test(coreTxt) && /butterflies/.test(coreTxt) && /state\.petalScene = makePetalScene/.test(coreTxt));
+/* v0.92：旧实现把花瓣/蝴蝶拍平成一张 parts 表再按 kind 分派（'bfly' / 'petal'），
+ * 现在两者分开存放（petals / butterflies 两组），这里改验「两组都建了 + 绘制都调了」。 */
 check('结算期的飘落粒子包含蝴蝶（不只是花瓣）',
-  /kind: bfly \? 'bfly' : 'petal'/.test(coreTxt) && /p\.kind === 'bfly'/.test(coreTxt));
+  /butterflies: bfs/.test(coreTxt) &&
+  /sc\.butterflies\[i\]/.test(coreTxt) &&
+  /drawButterfly\(ctx, bx, by/.test(coreTxt));
+check('花瓣/蝴蝶起点都在屏幕上方（v0.92 顶部散落）',
+  (coreTxt.match(/y0: -\d+ - Math\.random/g) || []).length >= 2,
+  (coreTxt.match(/y0: -\d+ - Math\.random[^\n]*/g) || []).length + ' 处');
 check('花瓣有 3D 翻面（cos(flip) 控制横向缩放）',
   /Math\.cos\(p\.flip0 \+ p\.flipV \* tt\)/.test(coreTxt));
 

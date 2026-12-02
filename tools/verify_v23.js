@@ -165,9 +165,11 @@ function resultTexts(S, D) {
   check('首通落账 +' + gain0 + ' 巧币', cAfterWin - cWin === gain0, `+${cAfterWin - cWin}`);
 
   let tx = resultTexts(S, D);
-  /* v0.35：奖励条后面接了「· 本关视频 N/3」，用前缀匹配，别再锁死整句 */
-  check('结算页显示「首通奖励 +' + gain0 + ' 巧币」',
-    tx.some(s => s.indexOf('首通奖励 +' + gain0 + ' 巧币') >= 0), tx.filter(s => /首通/.test(s)).join('|'));
+  /* v0.92：奖励行不再写汉字，只输出「巧币图标 + +N」。
+   * 这里的断言从「首通奖励 +N 巧币」这句文案，换成「行内出现 +N 这个数字」——
+   * 金额口径仍是本节的重点，文案形态由 verify_v092 覆盖。 */
+  check('结算页显示 +' + gain0 + '（图标 + 数字）',
+    tx.some(s => s === '+' + gain0), tx.filter(s => /^\+\d+$|首通/.test(s)).join('|'));
   check('结算页出现「' + E.coinWinAdMul + '倍奖励」按钮（图标 + 文案）',
     tx.indexOf(E.coinWinAdMul + '倍奖励') >= 0, tx.filter(s => /倍奖励/.test(s)).join('|'));
   check('翻倍前没有「已领」标', !tx.some(s => /已领/.test(s)), tx.filter(s => /已领/.test(s)).join('|'));
@@ -183,12 +185,12 @@ function resultTexts(S, D) {
   check('result.adUsed 被锁住', S.result.adUsed === true, String(S.result.adUsed));
 
   tx = resultTexts(S, D);
-  check('翻倍后文案变成「首通奖励 +' + (gain0 * E.coinWinAdMul) + ' 巧币」',
-    tx.some(s => s.indexOf('首通奖励 +' + gain0 * E.coinWinAdMul + ' 巧币') >= 0),
-    tx.filter(s => /首通/.test(s)).join('|'));
-  check('翻倍后按钮消失、文案改「已翻 ' + E.coinWinAdMul + ' 倍」',
-    tx.indexOf(E.coinWinAdMul + '倍奖励') < 0 && tx.some(s => new RegExp('已翻 ' + E.coinWinAdMul + ' 倍').test(s)),
-    tx.filter(s => /已翻|看视频/.test(s)).join('|'));
+  check('翻倍后数字变成 +' + (gain0 * E.coinWinAdMul),
+    tx.some(s => s === '+' + gain0 * E.coinWinAdMul),
+    tx.filter(s => /^\+\d+$/.test(s)).join('|'));
+  check('翻倍后按钮消失、改挂「×' + E.coinWinAdMul + '」角标',
+    tx.indexOf(E.coinWinAdMul + '倍奖励') < 0 && tx.indexOf('×' + E.coinWinAdMul) >= 0,
+    tx.filter(s => /^×|倍奖励/.test(s)).join('|'));
 
   const cAgain = S.save.coin;
   D.fireBtn('win_ad5');
@@ -208,9 +210,11 @@ function resultTexts(S, D) {
   S.elapsed = 0; S.steps = 0;
   D.win();
   tx = resultTexts(S, D);
-  /* v0.40：文案改成「已通过 · 星级未提升，无奖励」（升星补差也有进账，不能一律说无奖励） */
-  check('文案写「已通过 · 星级未提升，无奖励」',
-    tx.some(s => s.indexOf('已通过 · 星级未提升') >= 0), tx.filter(s => /已通过/.test(s)).join('|'));
+  /* v0.40：升星补差也算有进账，不能一律说「无奖励」；
+   * v0.92：那句「已通过 · 星级未提升，无奖励」已删，同一信息由灰色的「+0」承担。 */
+  check('重复通关显示「+0」（不再写「星级未提升」那句）',
+    tx.some(s => s === '+0') && !tx.some(s => /星级未提升/.test(s)),
+    tx.filter(s => /^\+\d+$|星级/.test(s)).join('|'));
   check('重复通关没有「看视频」按钮', tx.indexOf(E.coinWinAdMul + '倍奖励') < 0,
     tx.filter(s => /看视频/.test(s)).join('|'));
 

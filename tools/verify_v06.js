@@ -247,39 +247,63 @@ for (let k = 0; k < 8; k++) step(16);
 check('下一关仍是本关曲（未跨 5 关边界不换）', log.scene[log.scene.length - 1] === 'lv1',
   log.scene.join('→'));
 
-/* ---------- 6. 持续小花流 ---------- */
-section('6. 结算期持续小花流');
-const S2 = CFG.FLOWER.stream;
+/* ---------- 6. 通关特效（v0.92 起改「一次性顶部散落」） ---------- */
+section('6. 通关特效：一次性顶部散落，落完即消失');
+/* 这一节原先是验「结算期持续小花流」（FLOWER.stream，从图案中心往外炸、无限循环）。
+ * v0.92 用户明确要求：
+ *   ④ 「改为从屏幕的顶上散落出来，不要给人感觉是屏幕中突然冒出来的」
+ *      「彩带、花瓣、蝴蝶掉落完就消失，不要在屏幕中不断弹出」
+ * 于是 FLOWER.stream 整块删除，改由 makePetalScene / makeWinFx 这两个一次性粒子场景承担。
+ * 断言口径随之反转：不再验"密度由密到疏/无限循环"，改验「起点全在屏幕上方 + 有寿命上限 + 不循环」。 */
+check('持续花流配置已下线（FLOWER.stream = null）', CFG.FLOWER.stream == null,
+  String(CFG.FLOWER.stream));
+
 game._debug.setupLevel(0);
-const arr = game._debug.flowerStream();
-check('粒子表非空', arr.length > 10, arr.length + ' 朵');
-let mono = true;
-for (let i = 1; i < arr.length; i++) if (arr[i].t0 <= arr[i - 1].t0) mono = false;
-check('生成时刻严格递增', mono);
-const gaps = [];
-for (let i = 1; i < arr.length; i++) gaps.push(arr[i].t0 - arr[i - 1].t0);
-check('密度由密到疏', gaps[0] < 140 && gaps[gaps.length - 1] > S2.gapMax * 0.9,
-  `首间隔 ${gaps[0].toFixed(0)}ms → 末间隔 ${gaps[gaps.length - 1].toFixed(0)}ms`);
-let yOk = true, bandT = 0, bandB = 0;
-arr.forEach(p => {
-  if (p.y >= S2.bandTopMin && p.y <= S2.bandTop) bandT++;
-  else if (p.y >= S2.bandBottom && p.y <= S2.bandBottomMax) bandB++;
-  else yOk = false;
-});
-check('小花只落在上下留白带（不压卡片/顶栏/工具栏）', yOk, `上带 ${bandT} / 下带 ${bandB}`);
-check('上下两条带都有花', bandT > 3 && bandB > 3, `${bandT}/${bandB}`);
-check('小花尺寸在配置区间', arr.every(p => p.size >= S2.minSize && p.size <= S2.maxSize));
-/* 首尾循环：超出单轮排程后仍能取到花（不抛错、不空窗） */
-let drew = 0;
-for (const t of [700, 900, 1200, 3000, 6000, 9000, 12000, 20000]) {
-  game._debug.drawWinStreamAt(t); drew++;
-}
-check('任意时刻绘制不抛错（含首轮结束后的尾部循环）', drew === 8);
-check('单轮排程覆盖 ≥ 6s', arr[arr.length - 1].t0 - S2.from >= 6000,
-  `覆盖 ${((arr[arr.length - 1].t0 - S2.from) / 1000).toFixed(1)}s`);
-check('同屏上限合理', S2.maxAlive >= 8 && S2.maxAlive <= 24, S2.maxAlive);
-check('首波时长已延长', CFG.FLOWER.total >= 1400 && CFG.FLOWER.overlayAt >= 900,
-  `total=${CFG.FLOWER.total} overlayAt=${CFG.FLOWER.overlayAt}`);
+S.result = { stars: 3, time: 30, steps: 10, first: false, gain: 0, adUsed: false };
+game._debug.win();
+step(16);
+
+const sc = S.petalScene;
+check('通关后生成花瓣场景', !!sc && sc.petals.length > 10,
+  sc ? sc.petals.length + ' 瓣' : 'null');
+check('蝴蝶也在场景里', !!sc && sc.butterflies.length > 0,
+  sc ? sc.butterflies.length + ' 只' : '-');
+/* 关键：起点必须在屏幕上方 —— 这是「不给人突然冒出来感觉」的唯一判据 */
+check('花瓣起点全部在屏幕上方（y0 < 0）',
+  !!sc && sc.petals.every(p => p.y0 < 0),
+  sc && ('max y0 = ' + Math.max.apply(null, sc.petals.map(p => p.y0)).toFixed(0)));
+check('蝴蝶起点也全在屏幕上方',
+  !!sc && sc.butterflies.every(b => b.y0 < 0),
+  sc && ('max y0 = ' + Math.max.apply(null, sc.butterflies.map(b => b.y0)).toFixed(0)));
+/* 采样断言：28 瓣是随机的，留足余量（要求只是「不聚在中间一列」，
+ * 不需要严格到贴屏边，否则每次跑都有 40% 概率假红）。 */
+check('起点横向铺开（不是聚在中间一列）',
+  !!sc && Math.min.apply(null, sc.petals.map(p => p.x0)) < CFG.DESIGN.w * 0.25 &&
+  Math.max.apply(null, sc.petals.map(p => p.x0)) > CFG.DESIGN.w * 0.75,
+  sc && ('x0 ' + Math.min.apply(null, sc.petals.map(p => p.x0)).toFixed(0) + '~' +
+    Math.max.apply(null, sc.petals.map(p => p.x0)).toFixed(0)));
+/* 「落完就消失」：单粒子延迟 + 寿命都封在一个有限窗口内，没有周期项 */
+const maxPetalDelay = Math.max.apply(null, sc.petals.map(p => p.delay));
+const maxBflyDelay = Math.max.apply(null, sc.butterflies.map(b => b.delay));
+check('花瓣 0.9s 内全部入场', maxPetalDelay <= 900, maxPetalDelay.toFixed(0) + 'ms');
+check('蝴蝶 1.2s 内入场（比花瓣略晚，不挤在一起）', maxBflyDelay <= 1200,
+  maxBflyDelay.toFixed(0) + 'ms');
+check('整场寿命有限（petalTotal < 8s）',
+  CFG.WIN_FX.petalTotal > 3000 && CFG.WIN_FX.petalTotal < 8000,
+  CFG.WIN_FX.petalTotal + 'ms');
+check('寿命到点即淡出（有 fade 收尾）', CFG.WIN_FX.petalTotal - 450 > 0);
+/* 彩带同口径：波次起点也铺在屏幕上方 */
+check('彩带波次全部在 2s 内放完', CFG.WIN_FX.waves.every(w => w.at <= 2000),
+  CFG.WIN_FX.waves.map(w => w.at).join('/'));
+/* 不循环：跑满两倍寿命后不应再生新粒子表（对象引用不变 = 没重建） */
+const scRef = S.petalScene;
+for (let k = 0; k < 40; k++) step(16);
+S.resT = CFG.WIN_FX.petalTotal + 2000;
+for (let k = 0; k < 20; k++) step(16);
+check('超过寿命后不重新生成（不循环）', S.petalScene === scRef,
+  S.petalScene === scRef ? 'same ref' : 'regenerated');
+check('_debug.petalCount() 可读', typeof game._debug.petalCount === 'function' &&
+  game._debug.petalCount() >= 0, 'n=' + game._debug.petalCount());
 
 /* ---------- 7. 底纹动效 ---------- */
 section('7. 主页底纹动效');

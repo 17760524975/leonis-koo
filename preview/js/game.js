@@ -701,7 +701,10 @@ var sfxStyleKey = 'wood';
      * wood 保持原优先级（buffer → element → synth），零回归。
      * v0.31：通关音属于"情绪表达"，不随材质风格变，任何风格都优先播重制素材。 */
     /* v0.48：sfx_timeup 与 sfx_win 同属情绪表达，任何音效风格下都直接走合成 */
-    if (sfxStyleKey === 'wood' || name === 'sfx_win' || name === 'sfx_timeup') {
+    /* v0.92：sfx_coin 也走素材播放 —— 它只在结算页响一次，
+     * 没有对应的合成实现，跟风格走会变成静音。 */
+    if (sfxStyleKey === 'wood' || name === 'sfx_win' || name === 'sfx_timeup' ||
+      name === 'sfx_coin') {
       if (buf[name] && AC) {
         try {
           var s = AC.createBufferSource();

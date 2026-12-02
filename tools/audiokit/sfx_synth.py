@@ -159,6 +159,21 @@ def sfx_timeup():
     place(b, noise_burst(0.5, 0.05, 200, 1600, 0.22, attack=0.05), 0.55)
     return fade_tail(norm(band(b, 70, 5200), -19.0), 40)
 
+# ---------------- 7. 巧币进账：木琴双音上行 + 一点亮星 ----------------
+def sfx_coin():
+    """结算页奖励数字走字时的进账音（v0.92）。
+    要满足三个约束：
+      · 和 sfx_win 的 C 大调琶音同族 —— 取 C6(1046.5) → G6(1567.98) 的纯五度上行，
+        不会和通关音"打架"；两根音都落在木琴的 partials 上；
+      · 只有 0.34s —— 它跟在 sfx_win 后面 260ms 才响，太长会和琶音尾巴糊在一起；
+      · 高频亮星（3~8kHz 的短噪声）只给 0.06s、−23dBFS，是"叮"的光泽不是"嚓"的噪声。"""
+    b = np.zeros(int(0.34 * SR))
+    P = ((1, 1.0, 1.0), (2.0, 0.28, 0.55), (3.1, 0.10, 0.34))
+    place(b, strike(1046.50, 0.20, 0.55, 0.075, P, detune=0.003), 0)
+    place(b, strike(1567.98, 0.26, 0.42, 0.090, P, detune=0.004), 0.075)
+    place(b, noise_burst(0.06, 0.10, 3000, 8000, 0.012), 0.075)
+    return fade_tail(norm(band(b, 300, 9000), -21.0, peak_db=-5.2), 10)
+
 if __name__ == '__main__':
     np.random.seed(20261202)
     write('sfx_tap.wav', sfx_tap())
@@ -167,3 +182,4 @@ if __name__ == '__main__':
     write('sfx_fail.wav', sfx_fail())
     write('sfx_win.wav', sfx_win())
     write('sfx_timeup.wav', sfx_timeup())
+    write('sfx_coin.wav', sfx_coin())

@@ -13,8 +13,8 @@
  *   B. 首通 1★/2★/3★ 分别进账 2 / 3 / 5；
  *   C. 升星补差价 1★→2★ +1、2★→3★ +2、1★→3★ +3，账记到该星级总额；
  *   D. 同星重打 / 已 3★ 重打 → 0；连打 8 局累计也只到 5（不会超过 5）；
- *   E. 结算文案：不含「补差」/「本关视频」；首通写「首通奖励 +N 巧币」，
- *      升星写「升到 ★★ · +N 巧币」，翻倍后写「已翻 5 倍」；
+ *   E. 结算文案：不含「补差」/「本关视频」；只输出 +N（首通 +2、升星补差 +1、
+ *      翻倍 +N×倍率 + ×N 角标、无提升 +0）——v0.92 起奖励行不再有汉字；
  *   F. 老存档：无 starPaid 的按 2/3/5 记账；v0.41/42 留下的 21/22/24 脏账夹到新总额；
  *   G. 三端一致 + 主包 < 4MB。
  */
@@ -163,12 +163,16 @@ check('存档已发账 = 5', S.save.starPaid['1'] === 5, String(S.save.starPaid[
 
 /* ================= 5. 结算文案 ================= */
 section('5. 结算页：不再出现「补差」与「本关视频 x/3」');
+/* v0.92：奖励行的汉字文案整段删掉，只剩「巧币图标 + +N」（用户要求「不要使用汉字」）。
+ * 本节原本断言的「首通奖励 +2 巧币」「升到 ★★ · +1 巧币」这两句已不存在，
+ * 但**金额口径仍必须对**——所以改成断言数字本身：首通 +2 / 升星补差 +1 / 翻倍 +N×倍率 / 无提升 +0。 */
 setLv(0, 0);
 S.save.streak = 0; S.save.streakSeen = [];
 playWin(0, 1);
 let tx = resultTexts();
-check('首通 1★ 文案 =「首通奖励 +2 巧币」',
-  tx.some(s => s === '首通奖励 +2 巧币'), tx.filter(s => /首通|巧币/.test(s)).join('|'));
+check('首通 1★ 只给 +2（无汉字文案）',
+  tx.some(s => s === '+2') && !tx.some(s => /巧币|首通奖励/.test(s)),
+  tx.filter(s => /^\+\d+$|巧币|首通/.test(s)).join('|'));
 check('文案里没有「补差」', !tx.some(s => /补差/.test(s)), tx.filter(s => /补差/.test(s)).join('|'));
 check('文案里没有「本关视频」', !tx.some(s => /本关视频/.test(s)),
   tx.filter(s => /视频/.test(s)).join('|'));
@@ -176,31 +180,34 @@ check('文案里没有「本关视频」', !tx.some(s => /本关视频/.test(s))
 setLv(0, 1, 2);
 playWin(0, 2);
 tx = resultTexts();
-check('升星文案 =「升到 ★★ · +1 巧币」', tx.some(s => s === '升到 ★★ · +1 巧币'),
-  tx.filter(s => /升到/.test(s)).join('|'));
-check('升星文案也没有「补差」/「本关视频」',
+check('升星补差只给 +1', tx.some(s => s === '+1'),
+  tx.filter(s => /^\+\d+$/.test(s)).join('|'));
+check('升星也没有「补差」/「本关视频」',
   !tx.some(s => /补差|本关视频/.test(s)), tx.filter(s => /补差|视频/.test(s)).join('|'));
 /* v0.59：按钮文案改成「10倍奖励」（图标 + 倍率），不再写「看视频」三个字 */
 check('有进账时仍有「' + E.coinWinAdMul + '倍奖励」入口',
   tx.indexOf(E.coinWinAdMul + '倍奖励') >= 0, tx.filter(s => /倍奖励/.test(s)).join('|'));
 
-/* 翻倍后：只保留「已翻 5 倍」，同样不写「本关视频」 */
+/* 翻倍后：数字换成总额，倍率收成一枚 ×N 角标（同样不写「本关视频」） */
 setLv(0, 1, 2);
 playWin(0, 2);
 D.fireBtn('win_ad5');
 tx = resultTexts();
-check('翻倍后文案 =「升到 ★★ · +' + E.coinWinAdMul + ' 巧币 · 已翻 ' + E.coinWinAdMul + ' 倍」',
-  tx.some(s => s === '升到 ★★ · +' + E.coinWinAdMul + ' 巧币 · 已翻 ' + E.coinWinAdMul + ' 倍'),
-  tx.filter(s => /已翻/.test(s)).join('|'));
+check('翻倍后数字 = 补差 ' + 1 + ' × ' + E.coinWinAdMul,
+  tx.some(s => s === '+' + (1 * E.coinWinAdMul)),
+  tx.filter(s => /^\+\d+$/.test(s)).join('|'));
+check('翻倍后挂「×' + E.coinWinAdMul + '」角标',
+  tx.some(s => s === '×' + E.coinWinAdMul), tx.filter(s => /^×/.test(s)).join('|'));
 check('翻倍后也没有「本关视频」', !tx.some(s => /本关视频/.test(s)),
   tx.filter(s => /视频/.test(s)).join('|'));
 
-/* 无提升时仍是那句「已通过」 */
+/* 无提升时是一枚灰色的 +0（旧版那句「已通过 · 星级未提升，无奖励」已删） */
 setLv(0, 3, 5);
 playWin(0, 3);
 tx = resultTexts();
-check('已 3★ 重打 → 「已通过 · 星级未提升，无奖励」',
-  tx.some(s => s.indexOf('已通过 · 星级未提升') >= 0), tx.filter(s => /已通过/.test(s)).join('|'));
+check('已 3★ 重打 → +0（不再写「无奖励」那句）',
+  tx.some(s => s === '+0') && !tx.some(s => /星级未提升/.test(s)),
+  tx.filter(s => /^\+\d+$|星级/.test(s)).join('|'));
 
 /* ================= 6. 老存档 ================= */
 section('6. 老存档：旧账对齐新总额，脏账被夹住');
