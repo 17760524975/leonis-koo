@@ -4799,8 +4799,11 @@
           ctx.lineWidth = 1.6;
           ctx.strokeStyle = dkT ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.55)';
           rr(cx0 + 3.5, cy0 + 3.5, b.w - 7, b.h - 7, 26.5); ctx.stroke();
+          /* v0.85：提示按钮换成灯泡贴图后，1.16（=37px）在 120×100 的糖果里偏小，
+           * 单独放大到 1.5（=48px）。其余工具图标仍是矢量，维持原尺寸。 */
+          var artIc = C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[b.icon];
           drawIcon(b.icon, b.x, b.y + dy - 3,
-            dis ? COL.disabledIcon : tn.ink, b.iconScale || 1.16);
+            dis ? COL.disabledIcon : tn.ink, b.iconScale || (artIc ? 1.5 : 1.16));
           ctx.restore();
         } else {
           /* 导航类白卡（主页入口 / 返回）：奶油纸面 + 暖棕描边，与卡片同一套材质 */
@@ -4934,8 +4937,24 @@
       } catch (e) { stickerOK = false; }
       return stickerOK;
     }
-    function drawIcon(name, cx, cy, color, s) {
+    function drawIcon(name, cx, cy, color, s, variant) {
       s = s || 1;
+      /* v0.85：有美术图就直接贴图。矢量分支**一行没删**，图没加载到（或某天把
+       * ICON_ART.enabled 关掉）就自动落回矢量，不会画空。
+       * 贴图自带奶油圆底和深棕描边，所以跳过 sticker 双遍描边 —— 再描一圈会糊成黑边。
+       * variant='off' 用于「未点亮」态（生命值掉格）：同一张图压到 32% 不透明，
+       * 比换一张灰图更像"这颗心暗掉了"，也省一份资产。 */
+      var IA = C.ICON_ART;
+      var rec = IA && IA.enabled && IA.map[name];
+      var art = rec && env.images && env.images[rec.key];
+      if (art) {
+        var side = (rec.size || 32) * s;
+        ctx.save();
+        if (variant === 'off') ctx.globalAlpha = ctx.globalAlpha * (IA.offAlpha || 0.32);
+        ctx.drawImage(art, cx - side / 2, cy - side / 2 + (rec.dy || 0) * s, side, side);
+        ctx.restore();
+        return;
+      }
       /* 低端机（quality.tier=0）不跑描边层：双遍绘制会把 stroke/fill 的调用数翻一倍，
        * 对填充率吃紧的机型不划算，宁可少一层描边也要稳帧。 */
       var stickerOn = !!(C.ICON && C.ICON.sticker) && !(state.quality && state.quality.tier === 0);
@@ -5215,7 +5234,17 @@
       ctx.restore();
     }
 
-    function drawStar(cx, cy, r, filled, scale) {
+    function drawStar(cx, cy, r, filled, scale, vectorOnly) {
+      /* v0.85：星级换成美术星（实心 / 灰版两张）。r 仍是旧矢量的外接圆半径，
+       * 所以调用点的 r=17/21 一个都不用改。vectorOnly 给结算页那四颗"星芒"用：
+       * 那是光效碎点，用五角星贴图会变成四颗小星，反而不像发光。 */
+      var SA = C.ICON_ART && C.ICON_ART.enabled && !vectorOnly ? C.ICON_ART.star : null;
+      var simg = SA && env.images && env.images[filled ? SA.on : SA.off];
+      if (simg) {
+        var side = r * (SA.box || 2.02) * (scale || 1);
+        ctx.drawImage(simg, cx - side / 2, cy - side / 2, side, side);
+        return;
+      }
       ctx.save();
       ctx.translate(cx, cy);
       if (scale && scale !== 1) ctx.scale(scale, scale);
@@ -5949,6 +5978,9 @@
           ctx.restore();
         }
         var eb = { id: id, x: ex, y: eyy, w: H.entryW, h: H.entryW, variant: 'tool', icon: icon };
+        /* v0.85：换成彩色贴图后，37px 在 88 的白卡里显得空。入口图标放大到 52
+         * （0.59 卡宽）—— 只对 ICON_ART 里有的图标生效，返回/工具按钮不受影响。 */
+        if (C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[icon]) eb.iconScale = 1.6;
         addHit(ex, eyy, H.entryW, H.entryW, id);
         drawButton(eb);
         /* 入口名压在照片上：奶油描边一圈，任何背景都读得出来 */
@@ -6037,6 +6069,15 @@
         ctx.beginPath(); rr(-r - 8, -r - 8, s + 16, s + 16, 14);
         ctx.fillStyle = 'rgba(255,255,255,0.82)'; ctx.fill();
         ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(150,168,205,0.45)'; ctx.stroke();
+        /* v0.85：用户要求「主页选择按钮前面的图标统一用纸箱」——
+         * 四巧 / 七巧两张卡前面原来各画一套彩色拼片，现在都贴 ic_box。
+         * 白卡保留：它是两枚入口共用的"图标托盘"，去掉后纸箱会直接坐在
+         * 卡片渐变上，和右侧文字的分量不平衡。 */
+        if (C.ICON_ART && C.ICON_ART.enabled && env.images && env.images.ic_box) {
+          ctx.drawImage(env.images.ic_box, -s / 2, -s / 2, s, s);
+          ctx.restore();
+          return;
+        }
         if (kind === 't4') {
           setFacet([[0, -r], [r, 0], [0, 0]], SET_PIECE_COLORS[0]);
           setFacet([[0, -r], [-r, 0], [0, 0]], SET_PIECE_COLORS[1]);
@@ -7042,7 +7083,8 @@
         var hx = capL + 26 + hi * 26;
         /* v0.47：空心的颜色跟着皮肤走 —— 原来写死 rgba(150,162,180,0.42)，
          * 深色胶囊上基本看不见，玩家会以为"只有 1 颗心" */
-        drawIcon('heart', hx, by, hi < state.hearts ? '#FF5A5A' : (COL.disabledIcon || 'rgba(150,162,180,0.42)'), 0.62);
+        drawIcon('heart', hx, by, hi < state.hearts ? '#FF5A5A' : (COL.disabledIcon || 'rgba(150,162,180,0.42)'), 0.62,
+          hi < state.hearts ? 'on' : 'off');
       }
       /* 数字按实测宽度定位，脉冲以数字中心为原点缩放（否则会左右抖） */
       ctx.save();
@@ -8120,6 +8162,12 @@
 
     /* 连胜条上的小三件：奖杯 / 宝箱 */
     function drawTrophy(cx, cy, k) {
+      /* v0.85：奖杯与「排行榜」入口是同一个东西，统一用排行榜那枚贴图；
+       * 图没到就落回下面这套矢量奖杯（函数照原样留着）。 */
+      if (C.ICON_ART && C.ICON_ART.enabled && env.images && env.images.ic_rank) {
+        drawIcon('rank', cx, cy, '#D98A00', (k || 1) * 1.3);
+        return;
+      }
       ctx.save();
       ctx.translate(cx, cy); ctx.scale(k, k);
       ctx.lineWidth = 2; ctx.strokeStyle = '#D98A00'; ctx.fillStyle = '#FFC53D';
@@ -8275,7 +8323,7 @@
           ctx.save();
           ctx.globalAlpha = 0.30 + 0.65 * sp;
           drawStar(bx + cornerX[si] * (boxW / 2 + 10), byc + cornerY[si] * (boxH / 2 + 10),
-            2.5 + 4 * sp, true, 1);
+            2.5 + 4 * sp, true, 1, true);
           ctx.restore();
         }
       }

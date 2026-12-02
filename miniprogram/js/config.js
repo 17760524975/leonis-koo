@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.84',
+version: 'v0.85',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -179,6 +179,24 @@ ICON: {
 sticker: true,
 out: 1.5,
 color: 'rgba(74,46,26,0.82)'
+},
+ICON_ART: {
+enabled: true,
+map: {
+rank: { key: 'ic_rank', size: 32 },
+online: { key: 'ic_online', size: 32 },
+invite: { key: 'ic_invite', size: 32 },
+gift: { key: 'ic_invite', size: 32 },
+skin: { key: 'ic_skin', size: 32 },
+gear: { key: 'ic_gear', size: 32 },
+hint: { key: 'ic_hint', size: 32 },
+coin: { key: 'ic_coin', size: 32 },
+energy: { key: 'ic_energy', size: 32 },
+heart: { key: 'ic_heart', size: 40 },
+box: { key: 'ic_box', size: 72 }
+},
+offAlpha: 0.32,
+star: { on: 'ic_star', off: 'ic_star_off', box: 2.02 }
 },
 FONT: {
 body: '"Yuanti SC","YouYuan","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif',
@@ -612,7 +630,19 @@ board_felt: 'board_felt.jpg',
 board_cork: 'board_cork.jpg',
 board_oak: 'board_oak.jpg',
 board_wood: 'board_wood.jpg',
-board_clay: 'board_clay.jpg'
+board_clay: 'board_clay.jpg',
+ic_rank: 'ic_rank.png',
+ic_online: 'ic_online.png',
+ic_invite: 'ic_invite.png',
+ic_skin: 'ic_skin.png',
+ic_box: 'ic_box.png',
+ic_hint: 'ic_hint.png',
+ic_coin: 'ic_coin.png',
+ic_star: 'ic_star.png',
+ic_star_off: 'ic_star_off.png',
+ic_energy: 'ic_energy.png',
+ic_heart: 'ic_heart.png',
+ic_gear: 'ic_gear.png'
 }
 },
 BOOT_ART: {

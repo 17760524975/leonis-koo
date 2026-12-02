@@ -48,6 +48,9 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
         else if (want === 'shop') { s.page = 'home'; D.fireBtn('entry_skin'); }
         else if (want === 'skinboard') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 3; }
         else if (want === 'online') { s.page = 'home'; D.fireBtn('online_claim'); }
+        /* v0.85：排行榜 / 邀请面板也要截图验收（图标替换覆盖面） */
+        else if (want === 'rank') { s.page = 'home'; D.fireBtn('entry_rank'); }
+        else if (want === 'invite') { s.page = 'home'; D.fireBtn('entry_invite'); }
         else if (want === 'levels') { s.page = 'levels'; s.overlay = null; }
         else if (want === 'play') {
           D.setupLevel(2); s.page = 'play'; s.overlay = null;

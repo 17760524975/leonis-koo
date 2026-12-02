@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.84',
+    version: 'v0.85',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -350,6 +350,43 @@
        * 在细线稿上只压出 1.5px 的暗边，形状保得住。 */
       out: 1.5,
       color: 'rgba(74,46,26,0.82)'
+    },
+
+    /* ---------- v0.85 图标美术（贴图替换矢量图标） ----------
+     * 用户交付了一套彩色图标（奶油圆底 + 深棕描边，和 v0.76 的贴纸语言同源），
+     * 要求把游戏里同类型图标全部换掉。drawIcon 里同名分支（矢量版）**一行没删**：
+     * 图没加载到、低端机、或将来想回退时，自动落回矢量版，绝不会画空。
+     *
+     * size：s=1 时的视觉边长（设计坐标）。取值不是拍脑袋 —— 都对齐旧矢量图标的
+     *       **外接轮廓**，所以所有调用点原有的 s（1.16 / 1.45 / 3.2 …）不用改，
+     *       版面一个像素都不动：
+     *         32 = 旧徽章直径（badgeDisc 半径 15.5 × 2）与 33 宽的齿轮/奖杯
+     *         40 = 旧心形宽 42（略收，避免三颗心在 26px 间距里贴住）
+     *         72 = 主页「四巧板/七巧板」前面那块 58+16 的白卡徽章
+     * dy：个别图标视觉重心偏高/偏低时的整体位移（设计坐标）。
+     * 没有列进来的名字（back/rotL/flip/close/check/plus/share/video/lock…）
+     * 继续走矢量 —— 它们是操作语义图标，用户没要求换，换图反而会认不出。 */
+    ICON_ART: {
+      enabled: true,
+      map: {
+        rank:   { key: 'ic_rank',   size: 32 },
+        online: { key: 'ic_online', size: 32 },
+        invite: { key: 'ic_invite', size: 32 },
+        gift:   { key: 'ic_invite', size: 32 },   // 旧分支 online||gift 共用礼盒
+        skin:   { key: 'ic_skin',   size: 32 },
+        gear:   { key: 'ic_gear',   size: 32 },
+        hint:   { key: 'ic_hint',   size: 32 },
+        coin:   { key: 'ic_coin',   size: 32 },
+        energy: { key: 'ic_energy', size: 32 },
+        heart:  { key: 'ic_heart',  size: 40 },
+        box:    { key: 'ic_box',    size: 72 }
+      },
+      /* 未点亮的心（生命值掉格）：同一张图压到 32% 不透明。
+       * 不另出灰版资产 —— 空心心本来就要"退到背景里"，压暗比换色更像同一颗心。 */
+      offAlpha: 0.32,
+      /* 五角星：drawStar 的 r 是外接圆半径，旧矢量宽 1.90r、高 1.81r，
+       * 图是方框（星贴着上下左右），所以边长取 2.02r（视觉上略大于旧星 5%，更饱满）。 */
+      star: { on: 'ic_star', off: 'ic_star_off', box: 2.02 }
     },
 
     /* ---------- v0.76 字体 ----------
@@ -1226,7 +1263,21 @@
         board_cork: 'board_cork.jpg',
         board_oak: 'board_oak.jpg',
         board_wood: 'board_wood.jpg',
-        board_clay: 'board_clay.jpg'
+        board_clay: 'board_clay.jpg',
+        /* v0.85 图标美术（art-src/icons 那 11 张，构建见 tools/artkit/make_icons.js）。
+         * 加载器是遍历 ART.files 的，key 在就一定被预载；同名 key 也是 ICON_ART 里的引用名。 */
+        ic_rank: 'ic_rank.png',
+        ic_online: 'ic_online.png',
+        ic_invite: 'ic_invite.png',
+        ic_skin: 'ic_skin.png',
+        ic_box: 'ic_box.png',
+        ic_hint: 'ic_hint.png',
+        ic_coin: 'ic_coin.png',
+        ic_star: 'ic_star.png',
+        ic_star_off: 'ic_star_off.png',
+        ic_energy: 'ic_energy.png',
+        ic_heart: 'ic_heart.png',
+        ic_gear: 'ic_gear.png'
       }
     },
 
