@@ -4142,6 +4142,7 @@ var fx = withArt && !state.reduceMotion;
 var t = state.time / 1000;
 var bgh = DH();
 state.bgGeom = null;
+state.bgPic = null;
 var img = withArt && !state.darkUi && env.images && env.images.home_bg;
 var wall = null;
 if (!state.darkUi && env.images) {
@@ -4158,6 +4159,7 @@ var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 
 var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
 ctx.drawImage(pic, dx, dy, dw, dh);
 state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, ih: pic.height || 0 } : null;
+state.bgPic = wall || null;
 if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
 } else {
 ctx.fillStyle = grad('bg|' + (state.save.skin || '') + '|' + Math.round(bgh), function () {
@@ -4730,16 +4732,11 @@ fSize = Math.max(14, Math.floor((pw - 14) / lbl.length));
 text(lbl, pcx, py, fSize, on ? COL.btnText : COL.textSub, 'center', '600');
 addHit(pcx, py, pw, ph, 'lvpage_' + c, 'btn');
 }
-var cols = 4, cw = 160, chh = 196, gx = 16, gy2 = 16;
+var cols = 4, cw = 160, chh = 185, gx = 16, gy2 = 16;
 var n = CH.count;
 var totalW = cols * cw + (cols - 1) * gx;
 var x0 = (C.DESIGN.w - totalW) / 2 + cw / 2;
 var viewTop = py + ph / 2 + 26;
-var WA = C.WALL_ART;
-if (WA && state.bgGeom) {
-var frameBottomY = WA.frameBottom * state.bgGeom.ih * state.bgGeom.sc + state.bgGeom.dy;
-viewTop = Math.max(viewTop, Math.round(frameBottomY + (WA.gap || 0)));
-}
 var viewBot = C.DESIGN.h - (view.safeBottom || 0) - 24;
 var viewH = Math.max(120, viewBot - viewTop);
 var rows = Math.ceil(n / cols);
@@ -4788,7 +4785,7 @@ drawLevelThumb(lv.outline, cx, cellY - 30, 116, 104,
 COL.targetFill, COL.targetEdge, lv.holes);
 var stars = state.save.starOf[String(idx + 1)] || 0;
 for (var s = 0; s < 3; s++) {
-drawStar(cx - 40 + s * 40, cellY + 48, 17, s < stars);
+drawStar(cx - 40 + s * 40, cellY + 42, 17, s < stars);
 }
 if (stars > 0 && stars < 3) {
 var SRt = C.ECON.starReward;
@@ -4796,10 +4793,10 @@ var sp = state.save.starPaid || {};
 var paidN = (typeof sp[String(idx + 1)] === 'number')
 ? sp[String(idx + 1)] : (SRt[stars - 1] || 0);
 var rest = Math.max(0, (SRt[stars] || 0) - paidN);
-if (rest > 0) drawStarGainTag(cx + 46, cellY + 82, rest);
+if (rest > 0) drawStarGainTag(cx + 46, cellY + 74, rest);
 }
 }
-text(String(idx + 1), cx, cellY + 82, 18, COL.textSub, 'center', '600');
+text(String(idx + 1), cx, cellY + 74, 18, COL.textSub, 'center', '600');
 ctx.restore();
 if (canScroll && (cellY + chh / 2 < viewTop + 4 || cellY - chh / 2 > viewBot - 4)) continue;
 addHit(cx, cellY, cw, chh, 'lvl_' + (idx + 1), 'btn');
@@ -5274,6 +5271,39 @@ ctx.fillRect(r.x, r.y, Math.max(r.w, 0.9), Math.max(r.h, 0.9));
 }
 ctx.restore();
 }
+function cardTopFade(B, h) {
+var g = state.bgGeom, pic = state.bgPic;
+if (!g || !pic || state.darkUi || !(h > 0)) return;
+var sc = g.sc || 1, iw = pic.width || 1, ih = g.ih || (pic.height || 1);
+var dx = (C.DESIGN.w - iw * sc) / 2, dy = g.dy || 0;
+var N = 14, r = 28, a0 = 0.94;
+ctx.save();
+ctx.beginPath();
+ctx.moveTo(B.x, B.y + h);
+ctx.lineTo(B.x, B.y + r);
+ctx.arc(B.x + r, B.y + r, r, Math.PI, Math.PI * 1.5);
+ctx.lineTo(B.x + B.size - r, B.y);
+ctx.arc(B.x + B.size - r, B.y + r, r, Math.PI * 1.5, Math.PI * 2);
+ctx.lineTo(B.x + B.size, B.y + h);
+ctx.closePath();
+ctx.clip();
+for (var i = 0; i < N; i++) {
+var sy = B.y + h * i / N, sh = h / N;
+var t = (i + 0.5) / N;
+var a = a0 * Math.pow(1 - t, 1.35);
+if (a < 0.02) continue;
+var sx = (B.x - dx) / sc, sw = B.size / sc;
+var sy0 = (sy - dy) / sc, sh0 = (sh + 0.6) / sc;
+var cx0 = Math.max(0, sx), cw0 = Math.min(iw, sx + sw) - cx0;
+var cy0 = Math.max(0, sy0), ch0 = Math.min(ih, sy0 + sh0) - cy0;
+if (cw0 <= 0 || ch0 <= 0) continue;
+ctx.globalAlpha = a;
+ctx.drawImage(pic, cx0, cy0, cw0, ch0,
+B.x + (cx0 - sx) * sc, sy + (cy0 - sy0) * sc, cw0 * sc, ch0 * sc);
+}
+ctx.globalAlpha = 1;
+ctx.restore();
+}
 function renderPlay() {
 var lv = LEVELS[state.levelIdx];
 drawBg('play');
@@ -5344,6 +5374,7 @@ ctx.strokeStyle = 'rgba(120,86,52,0.14)';
 rr(B.x + 1, B.y + 1, B.size - 2, BH - 2, 27);
 ctx.stroke();
 ctx.restore();
+cardTopFade(B, (C.CARD_FADE && C.CARD_FADE.h) || 0);
 if (state.free) drawDotGrid();
 var headTxt = '第 ' + (state.levelIdx + 1) + ' 关' + (lv.name ? ' · ' + lv.name : '');
 var headMax = B.size - 52;

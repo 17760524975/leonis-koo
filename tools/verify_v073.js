@@ -159,9 +159,11 @@ check('没有「xx 1-20 关」这种区间提示', !findText(ts, /^\S+\s+\d+-\d+
 const src = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
 check('源码里 capTxt 已移除', src.indexOf('capTxt') < 0 && src.indexOf("' 章 · '") < 0);
 
-/* 网格上移：删掉那行后，第 1 格中心应从 402 抬到 372（少 30px 空档） */
+/* 网格上移：删掉那行后，第 1 格中心应从 402 抬到 372（少 30px 空档）。
+ * v0.83 卡片高 196→185，首格中心跟着从 372 变 366.5（半高少 5.5）——
+ * 这里只锁「比 402 抬上去了」这件事，容差放宽到 ±10。 */
 const h1 = hitOf('lvl_1');
-check('删掉副标题后网格上移（首格中心 y≈372）', h1 && Math.abs(center(h1).y - 372) < 2,
+check('删掉副标题后网格上移（首格中心 y≈366）', h1 && Math.abs(center(h1).y - 366) < 10,
   'y=' + (h1 && center(h1).y));
 check('4×5 一屏放得下、不需要滚', S.lvScrollMax === 0 && !S.lvView,
   'max=' + S.lvScrollMax + ' view=' + JSON.stringify(S.lvView));

@@ -83,8 +83,14 @@ function mkRecCtx() {
     createLinearGradient: (x0, y0, x1, y1) => { calls.push({ op: 'lin', x0, y0, x1, y1 }); return grad; },
     createRadialGradient: (x0, y0, r0, x1, y1, r1) => { calls.push({ op: 'radial', x1, y1, r1 }); return grad; },
     createPattern: () => null,
-    drawImage(img, dx, dy, dw, dh) {
-      calls.push({ op: 'drawImage', tag: img && img._tag, dx, dy, dw, dh });
+    /* v0.83：要同时认 5 参数（整屏铺底）与 9 参数（卡纸顶部渐隐的条带切片） */
+    drawImage(img, a, b, c, d, e, f, g, h) {
+      if (h !== undefined) {
+        calls.push({ op: 'drawImage', tag: img && img._tag,
+          sx: a, sy: b, sw: c, sh: d, dx: e, dy: f, dw: g, dh: h });
+      } else {
+        calls.push({ op: 'drawImage', tag: img && img._tag, dx: a, dy: b, dw: c, dh: d });
+      }
     },
     fillRect(x, y, w, h) { calls.push({ op: 'fillRect', x, y, w, h, fill: fillStyle }); },
     fillText(s, x, y) { calls.push({ op: 'text', s: String(s), x, y }); },
@@ -147,18 +153,24 @@ async function main() {
   /* 关卡图 768 宽，铺 750 设计宽不放大；构建期已放大到 920（细长屏 cover 需要），
    * 所以运行期只会缩不会放 —— 这正是「清晰」的前提 */
   check('level_wall 是 920 宽（构建期放大到位，运行期只缩不放）', lv.w === 920, lv.w + '×' + lv.h);
-  check('level_wall 比例 ≈ 9:16（不拉伸）', Math.abs(lv.w / lv.h - 920 / 1629) < 0.004,
-    (lv.w / lv.h).toFixed(4));
+  /* v0.83 换图：源图从 768×1360 换成 1536×2752，比例不再是 9:16 */
+  check('level_wall 比例与源图一致（1536×2752，不拉伸）',
+    Math.abs(lv.w / lv.h - 1536 / 2752) < 0.004, (lv.w / lv.h).toFixed(4));
   check('play_wall 保持 2x（1536 宽，运行期只缩）', pw.w === 1536 && pw.h === 2752, pw.w + '×' + pw.h);
 
   const lvKB = fs.statSync(lvF).size / 1024, pwKB = fs.statSync(pwF).size / 1024;
   check('level_wall 体积 ≤ 160KB', lvKB <= 160, lvKB.toFixed(0) + 'KB');
   check('play_wall 体积 ≤ 260KB', pwKB <= 260, pwKB.toFixed(0) + 'KB');
 
-  /* 两张图是同一面墙的两种状态：画框位置必须一致，切页时墙面才不会跳 */
+  /* v0.83 换了图：关卡页是**纯墙**（用户自己把顶部相框去掉了），对局页顶部三幅挂画。
+   * 断言的语义从「两图画框必须重合」改成「关卡图必须一个画框都没有」—— 那正是
+   * 网格能顶到顶栏下方的物理前提；对局图则必须有画，且都在顶部一小条里。 */
   const fl = frameBox(lvF), fp = frameBox(pwF);
-  check('两张图的画框区上沿一致（±6px）', Math.abs(fl.top - fp.top) <= 6, fl.top + ' vs ' + fp.top);
-  check('两张图的画框区下沿一致（±6px）', Math.abs(fl.bottom - fp.bottom) <= 6, fl.bottom + ' vs ' + fp.bottom);
+  check('关卡页底图没有任何画框（纯墙）', fl.bottom < 0, 'bottom=' + fl.bottom);
+  check('对局页底图顶部有挂画', fp.bottom > 0 && fp.top >= 0,
+    'y ' + fp.top + '..' + fp.bottom);
+  check('挂画全落在屏高上部 1/5 以内（不压卡纸主体）', fp.bottom < CFG.DESIGN.h / 5,
+    'bottom=' + fp.bottom + ' < ' + Math.round(CFG.DESIGN.h / 5));
   console.log('    画框区：level ' + JSON.stringify(fl) + '  play ' + JSON.stringify(fp));
 
   section('② 素材清单与两端副本');
@@ -226,28 +238,30 @@ async function main() {
       'centerX=' + (w0.dx + w0.dw / 2).toFixed(1));
   }
 
-  /* ================= ④ 版式：网格从画框下沿开始 ================= */
-  section('④ 关卡网格必须让开画框');
-  check('WALL_ART.frameBottom 与实测画框下沿一致',
-    Math.abs(CFG.WALL_ART.frameBottom - fl.bottom / (lv.h * Math.max(CFG.DESIGN.w / lv.w, CFG.DESIGN.h / lv.h))) < 0.01,
-    'cfg=' + CFG.WALL_ART.frameBottom.toFixed(4));
-  check('renderLevels 按 bgGeom 现算画框底（不是写死像素）',
-    /frameBottom \* state\.bgGeom\.ih \* state\.bgGeom\.sc \+ state\.bgGeom\.dy/.test(
-      fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8')));
-  check('drawBg 只在墙面路径回填 bgGeom', /state\.bgGeom = \(wall && !img\)/.test(
-    fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8')));
+  /* ================= ④ 版式：网格顶到上沿 ================= */
+  section('④ 关卡网格：顶到上沿，20 关一屏且不压木墙裙');
+  /* v0.83：新图没有画框，v0.81 那套「按 bgGeom 现算画框底、网格从框下开始」的逻辑
+   * 已经删掉。断言反过来：不许再有 frameBottom 这条依赖。 */
+  check('config 里的 WALL_ART（画框几何）已随换图删除', !CFG.WALL_ART,
+    JSON.stringify(CFG.WALL_ART));
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
+  check('renderLevels 不再引用 frameBottom', !/frameBottom/.test(coreSrc));
+  check('drawBg 只在墙面路径回填 bgGeom', /state\.bgGeom = \(wall && !img\)/.test(coreSrc));
 
   const lvView = gL.state.lvView;
-  check('关卡页视口已建立（可滚动）', !!lvView, lvView ? 'y=' + lvView.y : 'null');
-  if (lvView) {
-    const frameBottomY = fl.bottom;   // 实测的画框下沿（设计坐标，DH=1624 口径）
-    check('第一行关卡格在画框下沿之下', lvView.y >= frameBottomY,
-      'viewTop=' + lvView.y + ' 画框底=' + frameBottomY);
-    check('还留了间距（不是紧贴画框）', lvView.y - frameBottomY >= 10,
-      'gap=' + (lvView.y - frameBottomY));
-    /* 老版 viewTop 是 274，如果还等于那个值说明新逻辑根本没生效 */
-    check('确实不是旧起点 274', lvView.y > 400, 'y=' + lvView.y);
-  }
+  /* 20 关 = 5 行 × 190 + 4 × 16 = 1014，从顶栏下方 274 起到 1288；
+   * 木墙裙顶沿在设计坐标 1291（实测 1310/1648 图高）—— 正好停在它上面。 */
+  check('20 关一屏放得下（不需要滚动 → lvView 为 null）', !lvView,
+    lvView ? 'y=' + lvView.y + ' h=' + lvView.h : 'null');
+  check('卡片高度收到 185（原 196 会压墙裙 40px）', /chh = 185/.test(coreSrc));
+  const rows = 5, chhV = 185, gy2V = 16;
+  const top20 = CFG.SAFE.top + 96 + 64 + 26;      // py + ph/2 + 26（ph=64）
+  const bottom20 = top20 + rows * chhV + (rows - 1) * gy2V;
+  const skirtY = Math.round(1310 / 1648 * CFG.DESIGN.h);
+  check('5 行网格的底边停在木墙裙上沿之上', bottom20 <= skirtY,
+    '底=' + bottom20 + ' 墙裙=' + skirtY);
+  check('还留了一点呼吸（不紧贴墙裙）', skirtY - bottom20 >= 8,
+    '间距=' + (skirtY - bottom20));
 
   /* ================= ⑤ 对局页 ================= */
   section('⑤ 对局页：铺作品陈列墙');
@@ -270,7 +284,17 @@ async function main() {
   } catch (e) { errP = e; }
   check('对局页渲染不崩', !errP, errP && errP.message);
   const wallP = recP.calls.filter(c => c.op === 'drawImage' && c.tag === 'play_wall');
-  check('对局页画的是 play_wall（有作品的墙）', wallP.length === 1, 'n=' + wallP.length);
+  /* v0.83：play_wall 不再只画一次 —— 卡纸顶部渐隐要把底图按条带重画 13~14 次。
+   * 所以断言从「恰好 1 次」改成「第一次必须整屏 cover 铺底，后面全是窄条带」。 */
+  check('对局页铺的是 play_wall（有作品的墙）', wallP.length >= 1, 'n=' + wallP.length);
+  if (wallP.length) {
+    const first = wallP[0];
+    check('第一次是整屏 cover 铺底', first.dw >= CFG.DESIGN.w - 1 && first.dh >= CFG.DESIGN.h - 1,
+      first.dw.toFixed(0) + '×' + first.dh.toFixed(0));
+    const strips = wallP.slice(1);
+    check('其余都是卡纸顶部渐隐的窄条带（高 ≤ 10px）',
+      strips.every(c => c.dh <= 10), 'h=' + strips.map(c => Math.round(c.dh)).join(','));
+  }
   /* 老版对局页 drawBg(false) 走纯渐变：一条 linearGradient + 全屏 fillRect，没有任何 drawImage。
    * 现在必须有图 —— 这条同时钉住「不能再退回渐变」 */
   check('对局页背景不再是纯渐变', wallP.length > 0);

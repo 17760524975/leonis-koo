@@ -5478,6 +5478,7 @@
        * bgTop/bg/bgDeep 三层铺夜景，纹理交给背景特效粒子层。 */
       var bgh = DH();        // v0.31：底图/渐变铺到真实可用高度，细长屏不留边
       state.bgGeom = null;   // v0.81：只有墙面图路径才回填（见下方 drawImage 之后）
+      state.bgPic = null;    // v0.83：卡纸顶部渐隐要重画底图，得留着图与 cover 几何
       var img = withArt && !state.darkUi && env.images && env.images.home_bg;
       /* v0.81：墙面（关卡页 / 对局页）。两张图是同一面墙的「没拼」与「拼好了」两种状态，
        * 换页时背景刚好连续，像在同一间屋子里从选题走到动手。 */
@@ -5505,6 +5506,7 @@
          * 才能把网格排在画框下面。存 sc/dy 而不是算好的 y：同一个值在转屏、
          * 深浅皮肤切换后要跟着变，存几何比存结果稳。 */
         state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, ih: pic.height || 0 } : null;
+        state.bgPic = wall || null;
         /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出。
          * v0.80：照片背景不再叠罩（crisp），护眼深色模式本来就不走这条路。 */
         if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
@@ -6266,25 +6268,21 @@
        * 胶囊本身已经表明是哪一章，下面再写一遍属于重复信息，
        * 还占掉一行高度、把 4×5 的网格往下压。 */
 
-      /* 4 列网格 */
-      var cols = 4, cw = 160, chh = 196, gx = 16, gy2 = 16;
+      /* 4 列网格
+       * v0.83：卡片高 196→185。新关卡页背景是**纯墙**（用户把顶部相框去掉了），
+       * 20 关按 5 行排：5×185 + 4×16 = 989，从顶栏下方的 274 起到 1263；
+       * 木墙裙的顶沿在设计坐标 1279（实测 1310/1648 图高 × 1624）—— 留 16px 呼吸。
+       * 原来 196 会压过墙裙 40px，缝隙里露出木色横条，跟 v0.81
+       * 「画框从卡片缝里钻出来」是同一个毛病。
+       * 卡片内部的东西跟着上收 6~8px，底边留白才不会被压到 5px。 */
+      var cols = 4, cw = 160, chh = 185, gx = 16, gy2 = 16;
       var n = CH.count;
       var totalW = cols * cw + (cols - 1) * gx;
       var x0 = (C.DESIGN.w - totalW) / 2 + cw / 2;
       /* v0.50：字母章 26 关排 7 行，一屏放不下 → 网格区可上下拖动。
-       * 视口从章名下方开始，到底部安全区为止；内容高超出就出滚动。 */
+       * 视口从章名下方开始，到底部安全区为止；内容高超出就出滚动。
+       * v0.83：v0.81 那段「从画框下沿开始」已删除 —— 新图里没有画框了。 */
       var viewTop = py + ph / 2 + 26;
-      /* v0.81：有墙面背景时，网格从画框下沿开始。
-       * 背景是 3 列 × 2 行的空画框，网格是 4 列 × N 行 —— 两套格子对不齐，
-       * 叠在一起画框的棕色描边会从卡片缝里钻出来，像卡片长在框上。
-       * 画框在屏幕上的位置随 cover 缩放变化（转屏 / 不同机型），所以要按
-       * drawBg 记下的 sc/dy 现算，不能写死像素。素材缺失走渐变时 bgGeom 为 null，
-       * 退回原来的起始位置。 */
-      var WA = C.WALL_ART;
-      if (WA && state.bgGeom) {
-        var frameBottomY = WA.frameBottom * state.bgGeom.ih * state.bgGeom.sc + state.bgGeom.dy;
-        viewTop = Math.max(viewTop, Math.round(frameBottomY + (WA.gap || 0)));
-      }
       var viewBot = C.DESIGN.h - (view.safeBottom || 0) - 24;
       var viewH = Math.max(120, viewBot - viewTop);
       var rows = Math.ceil(n / cols);
@@ -6340,7 +6338,7 @@
             COL.targetFill, COL.targetEdge, lv.holes);
           var stars = state.save.starOf[String(idx + 1)] || 0;
           for (var s = 0; s < 3; s++) {
-            drawStar(cx - 40 + s * 40, cellY + 48, 17, s < stars);
+            drawStar(cx - 40 + s * 40, cellY + 42, 17, s < stars);
           }
           /* v0.40：已通关但还没满 3 星 → 关号右边标出「升下一星还能补多少」。
            * 不标出来，玩家根本不知道重玩老关有进账 —— 那这次改动就白做了。
@@ -6351,11 +6349,11 @@
             var paidN = (typeof sp[String(idx + 1)] === 'number')
               ? sp[String(idx + 1)] : (SRt[stars - 1] || 0);
             var rest = Math.max(0, (SRt[stars] || 0) - paidN);
-            if (rest > 0) drawStarGainTag(cx + 46, cellY + 82, rest);
+            if (rest > 0) drawStarGainTag(cx + 46, cellY + 74, rest);
           }
         }
         // 小字关号保留在星星行下方：报关号/对答案仍方便，且不与图案、星星重叠
-        text(String(idx + 1), cx, cellY + 82, 18, COL.textSub, 'center', '600');
+        text(String(idx + 1), cx, cellY + 74, 18, COL.textSub, 'center', '600');
         ctx.restore();
         /* 滚出视口的卡片不加热区（否则会点到底下看不见的关） */
         if (canScroll && (cellY + chh / 2 < viewTop + 4 || cellY - chh / 2 > viewBot - 4)) continue;
@@ -6944,10 +6942,61 @@
       ctx.restore();
     }
 
+    /* ---------- v0.83 卡纸顶部渐隐 ----------
+     * 对局页底图顶部有三幅挂画（设计坐标 y 80..304），拼图卡纸从 216 起 ——
+     * 卡纸那条 3px 的圆角直边正好横切过画框下半部，硬得像贴纸（用户：「过度很硬」）。
+     *
+     * 做法：卡纸画好之后，把底图**按行 alpha 重画一遍**，越靠顶越透，到 h 处完全不透。
+     * 卡纸顶边于是没有确切位置，画框从"上一半露一半"变成"从纸里透出来"。
+     *
+     * 为什么不用 destination-out 擦：同一张 canvas 上擦除会把底下的墙也一起擦掉，
+     * 擦出来的是画布底色（黑/透明），越擦越脏。分段重画底图则天然只影响纸面区域，
+     * 外层再 clip 一个「顶部圆角 + 底部直角」的形状，和卡纸圆角严格重合。
+     *
+     * 为什么 14 条：每条约 8.6px，相邻 alpha 差 0.06；墙色(233,206,189)到卡纸色
+     * (253,247,235)只差 ~20 级，0.06×20 ≈ 1.2 级，看不出横纹。8 条（11px 一条）
+     * 就会出可见的色阶。再往上加条数换不到观感，只是白烧 drawImage。
+     *
+     * 深色皮肤、素材缺失（bgGeom 为 null）时直接跳过，保持原来的实心卡纸。 */
+    function cardTopFade(B, h) {
+      var g = state.bgGeom, pic = state.bgPic;
+      if (!g || !pic || state.darkUi || !(h > 0)) return;
+      var sc = g.sc || 1, iw = pic.width || 1, ih = g.ih || (pic.height || 1);
+      var dx = (C.DESIGN.w - iw * sc) / 2, dy = g.dy || 0;
+      var N = 14, r = 28, a0 = 0.94;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(B.x, B.y + h);
+      ctx.lineTo(B.x, B.y + r);
+      ctx.arc(B.x + r, B.y + r, r, Math.PI, Math.PI * 1.5);
+      ctx.lineTo(B.x + B.size - r, B.y);
+      ctx.arc(B.x + B.size - r, B.y + r, r, Math.PI * 1.5, Math.PI * 2);
+      ctx.lineTo(B.x + B.size, B.y + h);
+      ctx.closePath();
+      ctx.clip();
+      for (var i = 0; i < N; i++) {
+        var sy = B.y + h * i / N, sh = h / N;
+        var t = (i + 0.5) / N;
+        var a = a0 * Math.pow(1 - t, 1.35);
+        if (a < 0.02) continue;
+        /* 把目标条带换算回底图坐标，并夹进图片边界内（宽屏时 cover 会左右裁很多） */
+        var sx = (B.x - dx) / sc, sw = B.size / sc;
+        var sy0 = (sy - dy) / sc, sh0 = (sh + 0.6) / sc;
+        var cx0 = Math.max(0, sx), cw0 = Math.min(iw, sx + sw) - cx0;
+        var cy0 = Math.max(0, sy0), ch0 = Math.min(ih, sy0 + sh0) - cy0;
+        if (cw0 <= 0 || ch0 <= 0) continue;
+        ctx.globalAlpha = a;
+        ctx.drawImage(pic, cx0, cy0, cw0, ch0,
+          B.x + (cx0 - sx) * sc, sy + (cy0 - sy0) * sc, cw0 * sc, ch0 * sc);
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
     function renderPlay() {
       var lv = LEVELS[state.levelIdx];
       /* v0.81：对局页铺「作品陈列墙」—— 同一面墙的已完成状态，抬头就能看见
-       * 六幅拼好的作品，暗示「这块板拼完也会挂上去」。素材缺失时自动回落渐变。 */
+       * 挂画，暗示「这块板拼完也会挂上去」。素材缺失时自动回落渐变。 */
       drawBg('play');
       /* v0.28：背景特效进入对局页，强度更低（0.45）避免干扰拼图辨识；
        * 画在底图之上、卡纸/板件之下，不写热区不吞点击。 */
@@ -7059,6 +7108,11 @@
       rr(B.x + 1, B.y + 1, B.size - 2, BH - 2, 27);
       ctx.stroke();
       ctx.restore();
+
+      /* v0.83：卡纸顶部渐隐（见 cardTopFade 顶部注释）。
+       * 必须画在「纸面 + 材质 + 内线」之后、「内容」之前 —— 纸底透出去，
+       * 纸上的关号/图案/胶带印章仍然实心，看起来就是一张"贴着墙的纸"。 */
+      cardTopFade(B, (C.CARD_FADE && C.CARD_FADE.h) || 0);
 
       /* v0.66：白纸模式 —— 纸面先铺一层淡点阵（只给尺度感，不含答案），
        * 返回键因为纸是后画的，必须在这里补画。 */

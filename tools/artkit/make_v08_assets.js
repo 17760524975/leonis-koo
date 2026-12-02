@@ -4,18 +4,18 @@
  *   logo_v080.png   1536×1536  纯 logo，背景是一层中性浅灰棋盘格（导出的「透明」被烘死成像素）
  *   boot_v080.png   1536×2720  加载页整图（logo + 房间 + 进入游戏按钮 + 进度条 + "正在加载资源… 75%"）
  *   home_v080.png   1536×2720  主页房间图（无任何 UI）
- *   level_v081.png   768×1360  关卡页挂画墙：六个**空**画框 + 木墙裙
- *   play_v081.png   1536×2752  对局页挂画墙：同样六框，框里是六幅拼好的作品
+ *   level_v083.png  1536×2752  关卡页墙：纯墙面 + 木墙裙，**一个画框都没有**（用户把顶部相框去掉了）
+ *   play_v083.png   1536×2752  对局页墙：顶部三幅挂画 + 木墙裙
  *
  * 输出（assets/img/ → 再拷进 miniprogram/preview）：
  *   logo.png     裁到内容 + 抠底出 alpha（奶油描边必须留住，那是 logo 的立体边框）
  *   boot_bg.jpg  擦掉「死的 75%」：进度槽里的金色填充 + 右侧 "75%" 数字，
  *                槽体的奶油内阴影/外圈高光/按钮投影全部原样保留 —— 运行时只往里画活的
  *   home_bg.jpg  主页整屏背景，高质量重编码
- *   level_wall.jpg 关卡页背景。768 宽铺 750 设计宽只差 2.4%，但细长屏（DH 1624）
- *                  cover 需要放大到 918 宽 —— 运行时再放大就是二次插值，所以这里先
- *                  lanczos 放大到 920 + 轻度 unsharp，运行期只缩不放，边缘才立得住。
- *   play_wall.jpg  对局页背景。1536 宽正好是 750 设计宽的 2x，运行期只缩不放，无需预处理。
+ *   level_wall.jpg 关卡页背景（纯墙，无画框）。源图 1536 宽，细长屏 cover 只需要 918 宽，
+ *                  这里先 lanczos 缩到 920（缩小也在构建期做，运行期只缩不放），
+ *                  再补一次很轻的 unsharp 把 lanczos 缩小后的软边收回来。
+ *   play_wall.jpg  对局页背景（顶部三幅挂画）。1536 宽正好是 750 设计宽的 2x，原样输出。
  *
  * 为什么加载页要「擦」而不是重画：进度条是 3D 起鼓的，外圈奶油环 + 内槽顶部内阴影 +
  * 底下落在木地板上的投影，靠 Canvas 复刻不出来。只擦「会变的那部分」（填充与数字），
@@ -41,11 +41,11 @@ const DROP = {
   logo: 'AnFLaiRLCtektX0oKvX3V.png',
   boot: 'Ql40V51yRaQ1GzGqqNLxb.png',
   home: '-NWFqvyV7jMqiXWytKRcg.png',
-  level: 'cfv6RGFwIaTBvscsFmL2z.png',
-  play: 'gPe2vURyZpEy8qlaOsAmm.png'
+  level: 'RCKxKz3E3a3-hkQaYdn8K.png',
+  play: 'H9raEQ_lfIBDltLX0eL18.png'
 };
 /* 每张源图的交付批次，src/ 里按 <key>_<batch>.png 落名 */
-const BATCH = { logo: 'v080', boot: 'v080', home: 'v080', level: 'v081', play: 'v081' };
+const BATCH = { logo: 'v080', boot: 'v080', home: 'v080', level: 'v083', play: 'v083' };
 
 const OUT = ['miniprogram/assets/img', 'preview/assets/img'];
 
@@ -512,7 +512,7 @@ function run() {
   log.push(`boot_bg.jpg   ${boot.w}×${boot.h}  ${(boot.bytes / 1024).toFixed(0)} KB`);
   const home = buildHome(pick('home'), path.join(IMG, 'home_bg.jpg'));
   log.push(`home_bg.jpg   ${home.w}×${home.h}  ${(home.bytes / 1024).toFixed(0)} KB`);
-  const level = buildWall(pick('level'), path.join(IMG, 'level_wall.jpg'), 920, 3, 0.55);
+  const level = buildWall(pick('level'), path.join(IMG, 'level_wall.jpg'), 920, 3, 0.35);
   log.push(`level_wall.jpg ${level.w}×${level.h}  ${(level.bytes / 1024).toFixed(0)} KB`);
   const play = buildWall(pick('play'), path.join(IMG, 'play_wall.jpg'), 0, 4, 0);
   log.push(`play_wall.jpg ${play.w}×${play.h}  ${(play.bytes / 1024).toFixed(0)} KB`);
