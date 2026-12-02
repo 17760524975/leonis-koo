@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方寸巧拼 · 文字样式模板（v0.88）</title>
+<style>
+@font-face{
+  font-family:'QiaoDisplay';
+  src:url('../../assets/fonts/qiao-display.ttf') format('truetype');
+  font-display:block;
+}
+:root{
+  --bg:#F7EBD7; --card:#FBF0DC; --cardEdge:#D9B98A; --rim:#FFFAEE;
+  --text:#4A3220; --sub:#8A7050; --line:#E4CCA6;
+  --wood:#8A5A33; --woodDark:#6B4223; --brass:#E8C88F;
+  --gold:#F5BE4E; --goldDeep:#E29320;
+  /* 正文体：按手机（微信）上的实际字形给 —— PingFang / 雅黑。
+     游戏里 Windows 预览会回退到幼圆，字距略宽、字形更圆，属于平台差异。 */
+  --body:'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
+  --disp:'QiaoDisplay','ZCOOL KuaiLe','Yuanti SC','PingFang SC',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  width:1180px; background:var(--bg); color:var(--text);
+  font-family:var(--body); padding:44px 48px 56px;
+  -webkit-font-smoothing:antialiased;
+}
+/* ---------- 页头 ---------- */
+header{display:flex;align-items:flex-end;justify-content:space-between;
+  padding-bottom:20px;border-bottom:2px solid var(--line);margin-bottom:26px}
+h1{font-family:var(--disp);font-size:46px;font-weight:700;letter-spacing:1px;line-height:1.1}
+h1 small{display:block;font-family:var(--body);font-size:17px;font-weight:500;
+  color:var(--sub);letter-spacing:0;margin-top:8px}
+.kpis{display:flex;gap:10px}
+.kpi{background:var(--card);border:1.5px solid var(--cardEdge);border-radius:14px;
+  padding:10px 16px;text-align:center;min-width:96px}
+.kpi b{display:block;font-family:var(--disp);font-size:30px;line-height:1}
+.kpi i{display:block;font-style:normal;font-size:13px;color:var(--sub);margin-top:6px}
+.kpi.bad b{color:#C0503A}
+.kpi.good b{color:#4E8B3A}
+
+/* ---------- 结论条 ---------- */
+.verdict{background:var(--card);border:2px solid var(--cardEdge);border-radius:18px;
+  padding:18px 22px;margin-bottom:28px;font-size:17px;line-height:1.85;
+  box-shadow:0 6px 18px rgba(120,86,52,.10)}
+.verdict b{color:#B0452E}
+.verdict em{font-style:normal;background:rgba(245,190,78,.28);padding:1px 5px;border-radius:5px}
+
+/* ---------- 样式行 ---------- */
+.row{display:grid;grid-template-columns:352px 1fr;gap:22px;align-items:stretch;
+  background:var(--card);border:2px solid var(--cardEdge);border-radius:20px;
+  padding:20px 22px;margin-bottom:16px;box-shadow:0 6px 16px rgba(120,86,52,.09)}
+.row.warn{border-color:#DDB07E}
+.row.bad{border-color:#D89478}
+
+.name{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.no{width:30px;height:30px;border-radius:9px;background:var(--wood);color:#FFF6E4;
+  font-family:var(--disp);font-size:19px;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.name h2{font-family:var(--disp);font-size:25px;font-weight:700;letter-spacing:.5px}
+.token{font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#7A5230;
+  background:rgba(232,200,143,.42);border-radius:6px;padding:3px 8px;margin-left:auto}
+
+table.spec{width:100%;border-collapse:collapse;font-size:14.5px}
+table.spec th{width:62px;text-align:left;color:var(--sub);font-weight:500;padding:3px 0;vertical-align:top}
+table.spec td{padding:3px 0;font-weight:600}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:13.5px}
+
+.drift{margin-top:11px;font-size:14px;line-height:1.65;padding:8px 11px;border-radius:10px}
+.drift.ok{background:rgba(120,170,90,.14);color:#3F6F2C}
+.drift.warn{background:rgba(226,147,32,.16);color:#8A5300}
+.drift.bad{background:rgba(192,80,58,.14);color:#96351F}
+
+.stage{display:flex;flex-direction:column;gap:10px}
+.demo{border-radius:14px;padding:16px 20px;display:flex;align-items:center;
+  justify-content:center;min-height:88px;overflow:hidden;
+  background:linear-gradient(180deg,#FFFCF3,#F8EAD2);border:1.5px solid rgba(217,185,138,.75)}
+.demo.photo{background:
+  radial-gradient(120% 80% at 18% 12%,#FFF9EC 0%,rgba(255,249,236,0) 55%),
+  linear-gradient(135deg,#E4CFA9,#C79E6D 55%,#A8794C)}
+.demo.wood{background:linear-gradient(180deg,#9C6A3E,#7A4E29)}
+.code{background:#3A2E22;color:#F2E6D2;border-radius:12px;padding:12px 15px;
+  font-family:ui-monospace,Consolas,monospace;font-size:13px;line-height:1.65;
+  white-space:pre-wrap;word-break:break-all}
+.code .k{color:#F5BE4E}.code .s{color:#A8D08D}.code .c{color:#9C8A74}
+
+/* ---------- 描边工具：底层描边 + 上层填充 ---------- */
+.tx{position:relative;display:inline-block;line-height:1.2;
+  font-family:var(--disp);white-space:nowrap}
+.tx::before{content:attr(data-t);position:absolute;left:0;top:0;
+  -webkit-text-stroke:var(--ow,0) var(--oc,transparent);
+  color:var(--oc,transparent);z-index:0}
+.tx span{position:relative;z-index:1}
+.tx.body{font-family:var(--body)}
+
+/* ---------- 字号阶 ---------- */
+.scale{margin-top:34px;border-top:2px solid var(--line);padding-top:24px}
+.scale h3{font-family:var(--disp);font-size:28px;margin-bottom:6px}
+.scale p.tip{font-size:15px;color:var(--sub);margin-bottom:18px}
+.steps{display:grid;grid-template-columns:repeat(10,1fr);gap:9px}
+.step{background:var(--card);border:1.5px solid var(--cardEdge);border-radius:14px;
+  padding:10px 6px;text-align:center}
+.step b{display:block;font-family:var(--disp);line-height:1}
+.step i{display:block;font-style:normal;font-size:12px;color:var(--sub);margin-top:7px;line-height:1.35;white-space:nowrap}
+.step u{display:block;text-decoration:none;font-family:ui-monospace,Consolas,monospace;
+  font-size:11px;color:#9A7B54;margin-top:6px}
+footer{margin-top:30px;padding-top:16px;border-top:1.5px dashed var(--line);
+  font-size:13px;color:var(--sub);display:flex;flex-wrap:wrap;gap:6px 26px;line-height:1.7}
+footer span:last-child{margin-left:auto}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>文字样式模板<small>方寸巧拼 · v0.88 · 全站 1546 笔上屏文字归成 10 类</small></h1>
+  <div class="kpis">
+    <div class="kpi good"><b>2</b><i>字族</i></div>
+    <div class="kpi good"><b>4</b><i>字重</i></div>
+    <div class="kpi bad"><b>25</b><i>字号</i></div>
+    <div class="kpi bad"><b>54</b><i>样式组合</i></div>
+  </div>
+</header>
+
+<div class="verdict">
+  <b>不统一的地方只在字号。</b>字族（展示体 / 正文体）和字重（400·500·600·700）是统一的，
+  但字号用了 <em>25 档</em>：同一类元素在不同页面各写一个值 —— 木牌标题 <em>36 / 38 / 40</em>、
+  主按钮 <em>28 / 30 / 32</em>、说明正文 <em>17~24</em>；还有 7 个字号是「只用过一两次」的一次性值
+  （15 / 21 / 25 / 31 / 47 / 52 / 54）。下面每一类给出一个标准模板，拿它当准绳。
+</div>
+
+<!-- 1 -->
+<div class="row">
+  <div>
+    <div class="name"><span class="no">1</span><h2>主页主标题</h2><span class="token">T.hero</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体 QiaoDisplay</td></tr>
+      <tr><th>字号</th><td>78</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>10px <span class="mono">#6B4223</span></td></tr>
+      <tr><th>字色</th><td><span class="mono">#FFF4D8</span></td></tr>
+    </table>
+    <div class="drift ok">✓ 现状一致：全站只有 78 这一个值</div>
+  </div>
+  <div class="stage">
+    <div class="demo photo">
+      <span class="tx" data-t="方寸巧拼" style="font-size:78px;font-weight:700;color:#FFF4D8;--oc:#6B4223;--ow:10px"><span>方寸巧拼</span></span>
+    </div>
+    <div class="code"><span class="c">// 主页标题：压在房间照片上，必须描边</span>
+textOutlined(<span class="s">'方寸巧拼'</span>, w/2, y, <span class="k">78</span>, <span class="s">'#FFF4D8'</span>,
+  <span class="s">'#6B4223'</span>, <span class="k">10</span>, <span class="s">'center'</span>, <span class="s">'700'</span>);</div>
+  </div>
+</div>
+
+<!-- 2 -->
+<div class="row">
+  <div>
+    <div class="name"><span class="no">2</span><h2>启动页品牌</h2><span class="token">T.brand</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字号</th><td>52</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>3.5px <span class="mono">rgba(255,250,238,.9)</span></td></tr>
+      <tr><th>字色</th><td><span class="mono">#4A3220</span></td></tr>
+    </table>
+    <div class="drift ok">✓ 独立场景（只在启动页出现），保持自己的档位</div>
+  </div>
+  <div class="stage">
+    <div class="demo">
+      <span class="tx" data-t="方寸巧拼" style="font-size:52px;font-weight:700;color:#4A3220;--oc:rgba(255,250,238,.92);--ow:3.5px"><span>方寸巧拼</span></span>
+    </div>
+    <div class="code"><span class="c">// 启动页木框里的品牌字：压奶油纸面，描一圈奶油白提亮</span>
+textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k">0.20</span>, <span class="k">52</span>, COL.text,
+  <span class="s">'rgba(255,250,238,0.9)'</span>, <span class="k">3.5</span>, <span class="s">'center'</span>, <span class="s">'700'</span>);</div>
+  </div>
+</div>
+
+<!-- 3 -->
+<div class="row bad">
+  <div>
+    <div class="name"><span class="no">3</span><h2>木牌标题</h2><span class="token">T.plate</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字号</th><td><b>40</b>（统一）</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>5px <span class="mono">rgba(58,34,14,.55)</span></td></tr>
+      <tr><th>字色</th><td><span class="mono">#FFFCF3</span></td></tr>
+    </table>
+    <div class="drift bad">✗ 现状三档：关卡页 36 · 结算页 38 · 其余 40<br>改法：<b>titlePlate() 删掉 size 参数、内部写死 40</b></div>
+  </div>
+  <div class="stage">
+    <div class="demo wood">
+      <span class="tx" data-t="拼好了！" style="font-size:40px;font-weight:700;color:#FFFCF3;--oc:rgba(58,34,14,.55);--ow:5px"><span>拼好了！</span></span>
+    </div>
+    <div class="code"><span class="c">// 所有页面/弹窗标题都走这个入口，不要自己传 size</span>
+<span class="k">function</span> sheetTitle(txt, cy, cardH) {
+  titlePlate(txt, C.DESIGN.w/<span class="k">2</span>, cy - cardH/<span class="k">2</span>, <span class="k">220</span>, <span class="k">88</span>, <span class="k">40</span>);
+}</div>
+  </div>
+</div>
+
+<!-- 4 -->
+<div class="row">
+  <div>
+    <div class="name"><span class="no">4</span><h2>板块标题</h2><span class="token">T.section</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字号</th><td>40</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>3px（比木牌细一档）</td></tr>
+      <tr><th>字色</th><td><span class="mono">#4A3220</span></td></tr>
+    </table>
+    <div class="drift warn">△ 现状 38。与木牌同字号，靠<b>无木牌 + 细描边</b>区分层级</div>
+  </div>
+  <div class="stage">
+    <div class="demo">
+      <span class="tx" data-t="四巧板" style="font-size:40px;font-weight:700;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>四巧板</span></span>
+      <span style="width:26px"></span>
+      <span class="tx" data-t="七巧板" style="font-size:40px;font-weight:700;color:#8A7050;--oc:rgba(255,250,238,.9);--ow:3px"><span>七巧板</span></span>
+    </div>
+    <div class="code"><span class="c">// 选中深墨、未选中浅墨 —— 只换颜色，不换字号</span>
+textOutlined(label, cx, y, <span class="k">40</span>, sel ? COL.text : COL.textSub,
+  <span class="s">'rgba(255,250,238,0.9)'</span>, <span class="k">3</span>, <span class="s">'center'</span>, <span class="s">'700'</span>);</div>
+  </div>
+</div>
+
+<!-- 5 -->
+<div class="row warn">
+  <div>
+    <div class="name"><span class="no">5</span><h2>副标与标签</h2><span class="token">T.sub / T.entry</span></div>
+    <table class="spec">
+      <tr><th>副标</th><td>展示 27 / 500 / 描边 4.5</td></tr>
+      <tr><th>入口</th><td>展示 20 / 500 / 描边 3</td></tr>
+      <tr><th>启动副标</th><td>正文 18 / 500 / 无</td></tr>
+      <tr><th>关名</th><td>正文 16 / 500 / 无</td></tr>
+      <tr><th>字色</th><td><span class="mono">#4A3220</span> · 选中 <span class="mono">#7A4A00</span></td></tr>
+    </table>
+    <div class="drift warn">△ 现状 4 档（26 / 20 / 18 / 16），副标 26→27 就近归位</div>
+  </div>
+  <div class="stage">
+    <div class="demo">
+      <span class="tx" data-t="四巧 · 七巧，拼出你的形状" style="font-size:27px;font-weight:500;color:#4A3220;--oc:rgba(255,250,238,.88);--ow:4.5px"><span>四巧 · 七巧，拼出你的形状</span></span>
+    </div>
+    <div class="demo">
+      <span class="tx" data-t="皮肤 / 邀请有礼 / 排行榜" style="font-size:20px;font-weight:500;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>皮肤 / 邀请有礼 / 排行榜</span></span>
+    </div>
+    <div class="code"><span class="c">// 入口标签：选中/未选中只换字色</span>
+textOutlined(label, x, y, <span class="k">20</span>, sel ? <span class="s">'#7A4A00'</span> : <span class="s">'#4A3220'</span>,
+  <span class="s">'rgba(255,250,238,0.9)'</span>, <span class="k">3</span>, <span class="s">'left'</span>, <span class="s">'500'</span>);</div>
+  </div>
+</div>
+
+<!-- 6 -->
+<div class="row bad">
+  <div>
+    <div class="name"><span class="no">6</span><h2>主按钮文字</h2><span class="token">T.btnPrimary</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字号</th><td><b>32</b>（统一）</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>3px <span class="mono">rgba(48,26,10,.42)</span></td></tr>
+      <tr><th>字色</th><td>随 tone.ink</td></tr>
+    </table>
+    <div class="drift bad">✗ 现状三档：28 · 30 · 32（各处自己传 size）<br>改法：<b>drawButton 写死 32</b>，调用点删掉 size</div>
+  </div>
+  <div class="stage">
+    <div class="demo" style="background:linear-gradient(180deg,#F8D07A,#E29320)">
+      <span class="tx" data-t="下一关" style="font-size:32px;font-weight:700;color:#4A2A06;--oc:rgba(48,26,10,.42);--ow:3px"><span>下一关</span></span>
+    </div>
+    <div class="code"><span class="c">// 主按钮：不传 size，走默认 32</span>
+drawButton({ id:<span class="s">'next'</span>, x, y, w:<span class="k">420</span>, h:<span class="k">104</span>,
+  label:<span class="s">'下一关'</span>, variant:<span class="s">'primary'</span> });</div>
+  </div>
+</div>
+
+<!-- 7 -->
+<div class="row bad">
+  <div>
+    <div class="name"><span class="no">7</span><h2>次按钮文字</h2><span class="token">T.btnSub</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字号</th><td><b>27</b>（统一）</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>3px</td></tr>
+      <tr><th>字色</th><td>随 tone.ink</td></tr>
+    </table>
+    <div class="drift bad">✗ 现状五档：22 · 24 · 26 · 27 · 28</div>
+  </div>
+  <div class="stage">
+    <div class="demo">
+      <span class="tx" data-t="分享图案" style="font-size:27px;font-weight:700;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>分享图案</span></span>
+      <span style="width:30px"></span>
+      <span class="tx" data-t="排行榜" style="font-size:27px;font-weight:700;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>排行榜</span></span>
+    </div>
+    <div class="code">drawButton({ id:<span class="s">'share'</span>, x, y, w:<span class="k">220</span>, h:<span class="k">88</span>, label:<span class="s">'分享图案'</span>,
+  variant:<span class="s">'secondary'</span>, size:<span class="k">27</span> });</div>
+  </div>
+</div>
+
+<!-- 8 -->
+<div class="row bad">
+  <div>
+    <div class="name"><span class="no">8</span><h2>大数字</h2><span class="token">T.num</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>字号</th><td><b>34</b>（统一）</td></tr>
+      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>描边</th><td>无</td></tr>
+      <tr><th>字色</th><td><span class="mono">#E29320</span> / <span class="mono">#4A3220</span></td></tr>
+    </table>
+    <div class="drift bad">✗ 现状七档：27 · 30 · 31 · 34 · 40 · 47 · 54<br>例外：全屏在线计时若嫌小，单独保留 54 一档</div>
+  </div>
+  <div class="stage">
+    <div class="demo">
+      <span style="font-size:34px;font-weight:700;color:#4A3220">04:00</span>
+      <span style="width:34px"></span>
+      <span style="font-size:34px;font-weight:700;color:#E29320">1280</span>
+    </div>
+    <div class="code"><span class="c">// 倒计时 / 巧币 / 价格 / 等级数：一律 34</span>
+text(String(n), x, y, <span class="k">34</span>, COL.goldDeep, <span class="s">'left'</span>, <span class="s">'700'</span>);</div>
+  </div>
+</div>
+
+<!-- 9 -->
+<div class="row warn">
+  <div>
+    <div class="name"><span class="no">9</span><h2>列表主行与数值</h2><span class="token">T.row</span></div>
+    <table class="spec">
+      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>字号</th><td><b>27</b>（统一，已是事实主线 161 笔）</td></tr>
+      <tr><th>字重</th><td>700 主行 / 600 次要</td></tr>
+      <tr><th>描边</th><td>无</td></tr>
+      <tr><th>字色</th><td><span class="mono">#4A3220</span> / <span class="mono">#8A7050</span></td></tr>
+    </table>
+    <div class="drift warn">△ 旁边还有 22 · 23 · 24 · 30 四档<br>改法：<b>次要的行降字重/降颜色，不降字号</b></div>
+  </div>
+  <div class="stage">
+    <div class="demo" style="flex-direction:column;align-items:flex-start;gap:6px">
+      <span style="font-size:27px;font-weight:700;color:#4A3220">第 3 关 · 平行四边形</span>
+      <span style="font-size:27px;font-weight:600;color:#8A7050">待解锁 · 通关上一关后开启</span>
+    </div>
+    <div class="code"><span class="c">// 主行 27/700，次要行同字号降字重降色 —— 行高才不会忽宽忽窄</span>
+text(item.name, x, y, <span class="k">27</span>, COL.text,    <span class="s">'left'</span>, <span class="s">'700'</span>);
+text(item.sub,  x, y, <span class="k">27</span>, COL.textSub, <span class="s">'left'</span>, <span class="s">'600'</span>);</div>
+  </div>
+</div>
+
+<!-- 10 -->
+<div class="row bad">
+  <div>
+    <div class="name"><span class="no">10</span><h2>说明与注释</h2><span class="token">T.note / T.tiny</span></div>
+    <table class="spec">
+      <tr><th>说明</th><td><b>19</b> / 400（统一）</td></tr>
+      <tr><th>角标</th><td><b>16</b> / 500（统一）</td></tr>
+      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>描边</th><td>无</td></tr>
+      <tr><th>字色</th><td><span class="mono">#8A7050</span></td></tr>
+    </table>
+    <div class="drift bad">✗ 现状九档：15 · 16 · 17 · 18 · 19 · 20 · 21 · 22 · 24</div>
+  </div>
+  <div class="stage">
+    <div class="demo" style="flex-direction:column;align-items:flex-start;gap:8px">
+      <span style="font-size:19px;font-weight:400;color:#8A7050">点工具栏的灯泡，可以看「某一块盖在图案的哪里」</span>
+      <span style="font-size:16px;font-weight:500;color:rgba(138,112,80,.75)">v0.88 · 方寸巧拼</span>
+    </div>
+    <div class="code">text(note, x, y, <span class="k">19</span>, COL.textSub, <span class="s">'left'</span>);            <span class="c">// 说明</span>
+text(ver,  x, y, <span class="k">16</span>, hexA(COL.textSub,<span class="k">.75</span>), <span class="s">'center'</span>, <span class="s">'500'</span>);  <span class="c">// 角标</span></div>
+  </div>
+</div>
+
+<!-- 字号阶 -->
+<div class="scale">
+  <h3>建议统一字号阶：25 档 → 10 档</h3>
+  <p class="tip">全部取自现状里已有的值，不引入新数字；每个字号只承担一类角色。</p>
+  <div class="steps">
+    <div class="step"><b style="font-size:38px">78</b><i>主页标题</i><u>T1</u></div>
+    <div class="step"><b style="font-size:30px">52</b><i>启动页品牌</i><u>T2</u></div>
+    <div class="step"><b style="font-size:28px">40</b><i>木牌·板块</i><u>T3</u></div>
+    <div class="step"><b style="font-size:25px">34</b><i>大数字</i><u>T4</u></div>
+    <div class="step"><b style="font-size:24px">32</b><i>主按钮</i><u>T5</u></div>
+    <div class="step"><b style="font-size:22px">27</b><i>列表·次按钮</i><u>T6</u></div>
+    <div class="step"><b style="font-size:20px">20</b><i>入口标签</i><u>T7</u></div>
+    <div class="step"><b style="font-size:19px">19</b><i>说明正文</i><u>T8</u></div>
+    <div class="step"><b style="font-size:18px">18</b><i>启动副标</i><u>T9</u></div>
+    <div class="step"><b style="font-size:16px">16</b><i>角标·版本</i><u>T10</u></div>
+  </div>
+</div>
+
+<footer>
+  <span>字族 2 种 · 字重 4 档（700 强 / 600 中 / 500 弱 / 400 正文）· 描边只给压在照片、木纹、彩色底上的字</span>
+  <span>本表按手机字形渲染；Windows 预览回退幼圆时字距略宽 · 盘点工具 node tools/audit_text.js</span>
+</footer>
+
+</body>
+</html>
