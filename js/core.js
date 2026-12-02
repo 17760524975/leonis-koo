@@ -6398,8 +6398,10 @@
             if (rest > 0) drawStarGainTag(cx + 46, cellY + 74, rest);
           }
         }
-        // 小字关号保留在星星行下方：报关号/对答案仍方便，且不与图案、星星重叠
-        text(String(idx + 1), cx, cellY + 74, 18, COL.textSub, 'center', '600');
+        /* v0.87：星星行下方的「小字关号」整颗删掉（用户要求「关卡下面的计数删掉」）。
+         * 关卡的身份已经是那颗目标图案（字母 / 生肖 / 舞者…），关号重复一遍只是噪音；
+         * 真要看关号，对局页卡纸顶部一直有「第 N 关 · 兔」。
+         * 右上角那枚「↑N」补星标签保留 —— 它是有用的账，不是计数。 */
         ctx.restore();
         /* 滚出视口的卡片不加热区（否则会点到底下看不见的关） */
         if (canScroll && (cellY + chh / 2 < viewTop + 4 || cellY - chh / 2 > viewBot - 4)) continue;
@@ -6517,9 +6519,13 @@
           ctx.font = font(fsz, M.fontWeight);
           var nw = meas(r.num);
           ctx.restore();
-          /* 分母压暗一点：一眼看到「现在还剩多少」，上限是次要信息 */
+          /* 分母压暗一点：一眼看到「现在还剩多少」，上限是次要信息。
+           * v0.87：原来是 rgba(255,255,255,0.72) —— 白字是 v0.38 深色胶囊时代留下的，
+           * 现在胶囊恒为奶油白（pillFill 0.95），白字压在奶油上等于没写，
+           * 真机上「/16」直接消失（用户截图反馈「体力后面的数字看不见了」）。
+           * 改成正文墨色 72%：仍是次要信息，对奶油底的对比度约 4.9:1，读得清。 */
           text(r.sub, x + M.padL + nw + 1, rowY + 2, subFs,
-            'rgba(255,255,255,0.72)', 'left', M.fontWeight);
+            hexA(M.textColor, 0.72), 'left', M.fontWeight);
         }
       }
     }

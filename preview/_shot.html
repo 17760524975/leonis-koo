@@ -54,7 +54,17 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
         /* v0.85：排行榜 / 邀请面板也要截图验收（图标替换覆盖面） */
         else if (want === 'rank') { s.page = 'home'; D.fireBtn('entry_rank'); }
         else if (want === 'invite') { s.page = 'home'; D.fireBtn('entry_invite'); }
-        else if (want === 'levels') { s.page = 'levels'; s.overlay = null; }
+        else if (want === 'levels') {
+          s.page = 'levels'; s.overlay = null;
+          /* v0.87：造一段假进度（?prog=40），才看得到「已通关 / 未满星 / ↑N 补星」
+           * 这几种卡片长什么样；不传就是新玩家（除第 1 关外全锁）。 */
+          var prog = parseInt(q.get('prog') || '0', 10);
+          if (prog > 0) {
+            s.save.unlockedMax = prog;
+            for (var pi = 1; pi < prog; pi++) s.save.starOf[String(pi)] = (pi % 3) + 1;
+            s.dirty = true;
+          }
+        }
         else if (want === 'play') {
           D.setupLevel(2); s.page = 'play'; s.overlay = null;
           var bg = q.get('bg');

@@ -186,7 +186,9 @@ section('E. 三端逐字节一致');
     check(`${pkg}/js/${f} ≡ js/${f}（语义）`, a === b, a.length + ' bytes');
   });
 });
-check('版本号已升到 v0.86', /version:\s*'v0\.86'/.test(cfgSrc));
+/* 不锁死小版本号：这一页的断言与后续版本无关，锁死只会每次升级都假红 */
+const verNum = parseFloat((cfgSrc.match(/version:\s*'v([\d.]+)'/) || [0, 0])[1]);
+check('版本号 ≥ v0.86', verNum >= 0.86, 'v' + verNum);
 
 console.log('\n' + (fail === 0
   ? `v0.86 皮肤面板删除配色验收全部通过（${total} 项）`

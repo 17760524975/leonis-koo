@@ -4819,7 +4819,6 @@ var rest = Math.max(0, (SRt[stars] || 0) - paidN);
 if (rest > 0) drawStarGainTag(cx + 46, cellY + 74, rest);
 }
 }
-text(String(idx + 1), cx, cellY + 74, 18, COL.textSub, 'center', '600');
 ctx.restore();
 if (canScroll && (cellY + chh / 2 < viewTop + 4 || cellY - chh / 2 > viewBot - 4)) continue;
 addHit(cx, cellY, cw, chh, 'lvl_' + (idx + 1), 'btn');
@@ -4913,7 +4912,7 @@ ctx.font = font(fsz, M.fontWeight);
 var nw = meas(r.num);
 ctx.restore();
 text(r.sub, x + M.padL + nw + 1, rowY + 2, subFs,
-'rgba(255,255,255,0.72)', 'left', M.fontWeight);
+hexA(M.textColor, 0.72), 'left', M.fontWeight);
 }
 }
 }
