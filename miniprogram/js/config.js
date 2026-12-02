@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.80',
+version: 'v0.81',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -604,6 +604,7 @@ files: {
 logo: 'logo.png',
 home_bg: 'home_bg.jpg',
 level_wall: 'level_wall.jpg',
+play_wall: 'play_wall.jpg',
 boot_bg: 'boot_bg.jpg',
 board_cream: 'board_cream.jpg',
 board_felt: 'board_felt.jpg',
@@ -622,6 +623,10 @@ fillTop: '#FDCA4B', fillMid: '#FDC23A', fillLow: '#FBAA25', fillEnd: '#F1991D',
 holdMs: 1400
 },
 HOME_LOGO: { w: 490, cy: 356 },
+WALL_ART: {
+frameBottom: 496 / 1629,
+gap: 26
+},
 AUDIO: {
 enabled: true,
 base: './assets/audio/',

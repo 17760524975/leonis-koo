@@ -5463,7 +5463,8 @@
     }
 
     /* v0.77：mode 取代原来的布尔入参 —— 'home' | 'levels' | 'play'（false 等价旧行为）。
-     * 主页铺房间图，关卡页铺挂画白墙，对局页仍是纯色渐变（把注意力留给卡纸）。 */
+     * v0.81：关卡页换成空画框墙，对局页也铺同一面墙上的「作品陈列墙」（play_wall），
+     * 两页从渐变底改成照片底；只有深色皮肤（夜间护眼）与素材缺失时才回落渐变。 */
     function drawBg(mode) {
       var withArt = (mode === true || mode === 'home');
       /* v0.6 底纹动效（纯 Canvas，零素材），两条背景路径共用：
@@ -5476,15 +5477,22 @@
        * 只会得到灰蒙蒙的脏色，护眼也做不到。深色皮肤直接走渐变分支，用皮肤自己的
        * bgTop/bg/bgDeep 三层铺夜景，纹理交给背景特效粒子层。 */
       var bgh = DH();        // v0.31：底图/渐变铺到真实可用高度，细长屏不留边
+      state.bgGeom = null;   // v0.81：只有墙面图路径才回填（见下方 drawImage 之后）
       var img = withArt && !state.darkUi && env.images && env.images.home_bg;
+      /* v0.81：墙面（关卡页 / 对局页）。两张图是同一面墙的「没拼」与「拼好了」两种状态，
+       * 换页时背景刚好连续，像在同一间屋子里从选题走到动手。 */
+      var wall = null;
+      if (!state.darkUi && env.images) {
+        if (mode === 'levels') wall = env.images.level_wall;
+        else if (mode === 'play') wall = env.images.play_wall;
+      }
       /* v0.80：有照片背景时整套「气氛层」全关（色罩 / Ken Burns / 光斑 / 扫光）。
        * 之前这几层是给渐变底加流动感的，铺到一张真实房间照片上只会把细节糊掉：
        * 34% 的暖白光斑盖住桌面、1.06 倍放大再做一次插值、色罩把木色压灰。
        * 用户明确要求「不要在图片上面再压一层糊的」，所以照片路径走干净版；
-       * 素材缺失的渐变兜底、以及夜间护眼（本来就不铺照片）保持原样。 */
-      var crisp = !!(img && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
-      /* v0.77：关卡页的挂画白墙。列表是静止的，所以不做 Ken Burns（滚动时背景跟着动会晕）。 */
-      var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
+       * 素材缺失的渐变兜底、以及夜间护眼（本来就不铺照片）保持原样。
+       * v0.81：墙面同理 —— 用户对这两张的原话是「背景图要清晰不需要虚化」。 */
+      var crisp = !!((img || wall) && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
       if (img || wall) {
         var pic = img || wall;
         var kb = (img && fx && !crisp) ? 1.06 : 1;
@@ -5493,22 +5501,17 @@
         var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
         var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
         ctx.drawImage(pic, dx, dy, dw, dh);
+        /* v0.81：把这一帧的 cover 几何留给页面逻辑 —— 关卡页要算「画框底在屏幕哪一行」
+         * 才能把网格排在画框下面。存 sc/dy 而不是算好的 y：同一个值在转屏、
+         * 深浅皮肤切换后要跟着变，存几何比存结果稳。 */
+        state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, ih: pic.height || 0 } : null;
         /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出。
          * v0.80：照片背景不再叠罩（crisp），护眼深色模式本来就不走这条路。 */
         if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
-        if (wall) {
-          /* 白墙上的挂画比较花：先压一层奶油薄纱把对比压平，再往下渐隐到
-           * 皮肤色 —— 关卡格一直排到屏幕底部，底部不压就压在护墙板上打架。 */
-          ctx.fillStyle = 'rgba(255,248,236,0.26)';
-          ctx.fillRect(0, 0, C.DESIGN.w, bgh);
-          ctx.fillStyle = grad('wallfade|' + Math.round(bgh) + '|' + (COL.bg || ''), function () {
-            var gg = ctx.createLinearGradient(0, bgh * 0.42, 0, bgh);
-            gg.addColorStop(0, 'rgba(247,235,215,0)');
-            gg.addColorStop(1, 'rgba(247,235,215,0.55)');
-            return gg;
-          });
-          ctx.fillRect(0, bgh * 0.42, C.DESIGN.w, bgh * 0.58);
-        }
+        /* v0.81：原来这里在关卡页压一层 26% 奶油薄纱 + 底部渐隐到 55%，
+         * 目的是压平旧白墙照片的对比、并让滚到底的关卡格不和护墙板打架。
+         * 新墙本身就是低对比的奶油调，再压就只剩一片奶白（用户的原话是
+         * 「背景图要清晰不需要虚化」），所以整套拿掉，可读性交给关卡卡纸自己。 */
       } else {
         /* v0.62：三段渐变每帧重建太浪费（深色皮肤 3 条主路径都走这里），
          * 按「皮肤 + 高度」缓存 —— 只有换肤 / 转屏才会失效。 */
@@ -6246,6 +6249,17 @@
       /* v0.50：字母章 26 关排 7 行，一屏放不下 → 网格区可上下拖动。
        * 视口从章名下方开始，到底部安全区为止；内容高超出就出滚动。 */
       var viewTop = py + ph / 2 + 26;
+      /* v0.81：有墙面背景时，网格从画框下沿开始。
+       * 背景是 3 列 × 2 行的空画框，网格是 4 列 × N 行 —— 两套格子对不齐，
+       * 叠在一起画框的棕色描边会从卡片缝里钻出来，像卡片长在框上。
+       * 画框在屏幕上的位置随 cover 缩放变化（转屏 / 不同机型），所以要按
+       * drawBg 记下的 sc/dy 现算，不能写死像素。素材缺失走渐变时 bgGeom 为 null，
+       * 退回原来的起始位置。 */
+      var WA = C.WALL_ART;
+      if (WA && state.bgGeom) {
+        var frameBottomY = WA.frameBottom * state.bgGeom.ih * state.bgGeom.sc + state.bgGeom.dy;
+        viewTop = Math.max(viewTop, Math.round(frameBottomY + (WA.gap || 0)));
+      }
       var viewBot = C.DESIGN.h - (view.safeBottom || 0) - 24;
       var viewH = Math.max(120, viewBot - viewTop);
       var rows = Math.ceil(n / cols);
@@ -6907,7 +6921,9 @@
 
     function renderPlay() {
       var lv = LEVELS[state.levelIdx];
-      drawBg(false);
+      /* v0.81：对局页铺「作品陈列墙」—— 同一面墙的已完成状态，抬头就能看见
+       * 六幅拼好的作品，暗示「这块板拼完也会挂上去」。素材缺失时自动回落渐变。 */
+      drawBg('play');
       /* v0.28：背景特效进入对局页，强度更低（0.45）避免干扰拼图辨识；
        * 画在底图之上、卡纸/板件之下，不写热区不吞点击。 */
       drawFxLayer(state.time / 1000, state.dt || 16, 0.45);

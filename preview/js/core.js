@@ -4141,9 +4141,14 @@ var withArt = (mode === true || mode === 'home');
 var fx = withArt && !state.reduceMotion;
 var t = state.time / 1000;
 var bgh = DH();
+state.bgGeom = null;
 var img = withArt && !state.darkUi && env.images && env.images.home_bg;
-var crisp = !!(img && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
-var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
+var wall = null;
+if (!state.darkUi && env.images) {
+if (mode === 'levels') wall = env.images.level_wall;
+else if (mode === 'play') wall = env.images.play_wall;
+}
+var crisp = !!((img || wall) && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
 if (img || wall) {
 var pic = img || wall;
 var kb = (img && fx && !crisp) ? 1.06 : 1;
@@ -4152,18 +4157,8 @@ var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
 var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
 var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
 ctx.drawImage(pic, dx, dy, dw, dh);
+state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, ih: pic.height || 0 } : null;
 if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
-if (wall) {
-ctx.fillStyle = 'rgba(255,248,236,0.26)';
-ctx.fillRect(0, 0, C.DESIGN.w, bgh);
-ctx.fillStyle = grad('wallfade|' + Math.round(bgh) + '|' + (COL.bg || ''), function () {
-var gg = ctx.createLinearGradient(0, bgh * 0.42, 0, bgh);
-gg.addColorStop(0, 'rgba(247,235,215,0)');
-gg.addColorStop(1, 'rgba(247,235,215,0.55)');
-return gg;
-});
-ctx.fillRect(0, bgh * 0.42, C.DESIGN.w, bgh * 0.58);
-}
 } else {
 ctx.fillStyle = grad('bg|' + (state.save.skin || '') + '|' + Math.round(bgh), function () {
 var g = ctx.createLinearGradient(0, 0, 0, bgh);
@@ -4725,6 +4720,11 @@ var n = CH.count;
 var totalW = cols * cw + (cols - 1) * gx;
 var x0 = (C.DESIGN.w - totalW) / 2 + cw / 2;
 var viewTop = py + ph / 2 + 26;
+var WA = C.WALL_ART;
+if (WA && state.bgGeom) {
+var frameBottomY = WA.frameBottom * state.bgGeom.ih * state.bgGeom.sc + state.bgGeom.dy;
+viewTop = Math.max(viewTop, Math.round(frameBottomY + (WA.gap || 0)));
+}
 var viewBot = C.DESIGN.h - (view.safeBottom || 0) - 24;
 var viewH = Math.max(120, viewBot - viewTop);
 var rows = Math.ceil(n / cols);
@@ -5261,7 +5261,7 @@ ctx.restore();
 }
 function renderPlay() {
 var lv = LEVELS[state.levelIdx];
-drawBg(false);
+drawBg('play');
 drawFxLayer(state.time / 1000, state.dt || 16, 0.45);
 var by = hudAnchorY();
 var capW = 240, capH = 56, capCx = C.DESIGN.w / 2, capL = capCx - capW / 2;

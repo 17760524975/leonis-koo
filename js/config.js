@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.80',
+    version: 'v0.81',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -1188,11 +1188,12 @@
 
     /* ---------- 美术素材 ----------
      * v0.80：用户重新设计了 logo / 加载页 / 主页背景，由
-     *   node tools/artkit/make_v08_assets.js 从 assets/img/src/*_v080.png 重建：
-     *   · logo.png     1000×589 PNG 带 alpha（原图是烘死的浅灰棋盘底，脚本按饱和度抠掉）
-     *   · boot_bg.jpg  1536×2720 加载页整图（进度条里的 75% 与数字已擦净）
-     *   · home_bg.jpg  1536×2720 主页整屏背景
-     *   · 底板材质 600×600 JPEG（对局页底板 734×842，2x 屏够用）
+     *   node tools/artkit/make_v08_assets.js 从 assets/img/src/*_v080.png 重建。
+     * v0.81：再加两张墙面背景（同一间屋子的两种状态）——
+     *   · level_wall.jpg  六个**空**画框 → 关卡页（还没拼完的作品位）
+     *   · play_wall.jpg   同六个框、框里是六幅拼好的作品 → 对局页（作品陈列墙）
+     *   两张都要求「清晰、不虚化」：drawBg 的色罩 / Ken Burns / 奶油薄纱 / 底部渐隐
+     *   在 wall 与 photo 路径上一律不叠（v0.80 的 photoCrisp 一并复用）。
      * 文件缺失时 run 期自动回退到程序化背景/文字标题，不会 404 崩掉。 */
     ART: {
       enabled: true,
@@ -1200,7 +1201,8 @@
       files: {
         logo: 'logo.png',                   // 品牌 logo（主页标题位）
         home_bg: 'home_bg.jpg',             // 暖光房间（主页整屏背景）
-        level_wall: 'level_wall.jpg',       // 挂画白墙（关卡页整屏背景）
+        level_wall: 'level_wall.jpg',       // 空画框挂画墙（关卡页整屏背景）
+        play_wall: 'play_wall.jpg',         // 作品陈列墙（对局页整屏背景）
         boot_bg: 'boot_bg.jpg',             // 加载页整图（含 logo / 房间 / 进入游戏按钮）
         /* 对局页底板材质：key 必须与 BOARD_BG 一一对应 */
         board_cream: 'board_cream.jpg',
@@ -1234,6 +1236,23 @@
      * w 是显示宽度（设计坐标 750 宽），cy 是中心 y；尺寸 490×289 是按「上不压 HUD
      * 胶囊（底 ≈208）、下不压墙上挂画（顶 ≈502）」卡出来的。 */
     HOME_LOGO: { w: 490, cy: 356 },
+
+    /* ---------- v0.81 墙面图几何（关卡页 / 对局页） ----------
+     * 两张墙图是同一面墙的两种状态：level_wall 六个空画框，play_wall 六框有画。
+     *
+     * frameBottom：画框区的下沿，**相对图片高度**的比例（源图 1629 高，画框底 496）。
+     *   关卡页的 4 列网格必须从这里往下排 —— 背景是 3 列 × 2 行的画框，
+     *   网格是 4 列 × N 行，两套格子永远对不齐，硬叠就是「画框边从卡片缝里钻出来」。
+     *   所以让画框完整露出来当装饰，卡片从它下面开始，互不打扰。
+     *   为什么不干脆把卡片塞进画框：一章 20 关要 5 行，而画框只有 2 行，
+     *   滚下去以后画框没了、后面的卡片就悬在空白墙上，反而更乱。
+     *
+     * gap：画框底到第一行卡片的间距（设计坐标）。
+     * 取值来自 tools/artkit/make_v08_assets.js 的实测：画框棕色描边 bbox 下沿 496/1629。 */
+    WALL_ART: {
+      frameBottom: 496 / 1629,
+      gap: 26
+    },
 
     /* ---------- 音频（v0.11：真人 BGM 5 首 + 3 个短音效） ----------
      * BGM：audio/ 原始 mp3 经 tools/audiokit/build.mjs 转成 90s / 48kbps / 单声道，

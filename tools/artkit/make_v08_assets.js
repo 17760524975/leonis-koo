@@ -1,15 +1,21 @@
-/* v0.80 素材构建：把用户交付的三张新设计图处理成游戏资产。
+/* v0.80 / v0.81 素材构建：把用户交付的新设计图处理成游戏资产。
  *
  * 输入（源图放 assets/img/src/，不进包）：
- *   logo_v080.png  1536×1536  纯 logo，背景是一层中性浅灰棋盘格（导出的「透明」被烘死成像素）
- *   boot_v080.png  1536×2720  加载页整图（logo + 房间 + 进入游戏按钮 + 进度条 + "正在加载资源… 75%"）
- *   home_v080.png  1536×2720  主页房间图（无任何 UI）
+ *   logo_v080.png   1536×1536  纯 logo，背景是一层中性浅灰棋盘格（导出的「透明」被烘死成像素）
+ *   boot_v080.png   1536×2720  加载页整图（logo + 房间 + 进入游戏按钮 + 进度条 + "正在加载资源… 75%"）
+ *   home_v080.png   1536×2720  主页房间图（无任何 UI）
+ *   level_v081.png   768×1360  关卡页挂画墙：六个**空**画框 + 木墙裙
+ *   play_v081.png   1536×2752  对局页挂画墙：同样六框，框里是六幅拼好的作品
  *
  * 输出（assets/img/ → 再拷进 miniprogram/preview）：
  *   logo.png     裁到内容 + 抠底出 alpha（奶油描边必须留住，那是 logo 的立体边框）
  *   boot_bg.jpg  擦掉「死的 75%」：进度槽里的金色填充 + 右侧 "75%" 数字，
  *                槽体的奶油内阴影/外圈高光/按钮投影全部原样保留 —— 运行时只往里画活的
  *   home_bg.jpg  主页整屏背景，高质量重编码
+ *   level_wall.jpg 关卡页背景。768 宽铺 750 设计宽只差 2.4%，但细长屏（DH 1624）
+ *                  cover 需要放大到 918 宽 —— 运行时再放大就是二次插值，所以这里先
+ *                  lanczos 放大到 920 + 轻度 unsharp，运行期只缩不放，边缘才立得住。
+ *   play_wall.jpg  对局页背景。1536 宽正好是 750 设计宽的 2x，运行期只缩不放，无需预处理。
  *
  * 为什么加载页要「擦」而不是重画：进度条是 3D 起鼓的，外圈奶油环 + 内槽顶部内阴影 +
  * 底下落在木地板上的投影，靠 Canvas 复刻不出来。只擦「会变的那部分」（填充与数字），
@@ -34,8 +40,12 @@ const FFPROBE = FF.replace(/ffmpeg\.exe$/i, 'ffprobe.exe');
 const DROP = {
   logo: 'AnFLaiRLCtektX0oKvX3V.png',
   boot: 'Ql40V51yRaQ1GzGqqNLxb.png',
-  home: '-NWFqvyV7jMqiXWytKRcg.png'
+  home: '-NWFqvyV7jMqiXWytKRcg.png',
+  level: 'cfv6RGFwIaTBvscsFmL2z.png',
+  play: 'gPe2vURyZpEy8qlaOsAmm.png'
 };
+/* 每张源图的交付批次，src/ 里按 <key>_<batch>.png 落名 */
+const BATCH = { logo: 'v080', boot: 'v080', home: 'v080', level: 'v081', play: 'v081' };
 
 const OUT = ['miniprogram/assets/img', 'preview/assets/img'];
 
@@ -330,11 +340,37 @@ function buildHome(srcFile, dst) {
   return { w, h, bytes: fs.statSync(dst).size };
 }
 
+/* ---------------- 4. 墙面背景（关卡页 / 对局页） ----------------
+ * 这两张的共同要求是「清晰」：不铺色罩、不做 Ken Burns、不加光斑（drawBg 里已按
+ * mode 关掉）。这里负责的是源图侧的清晰度 —— cover 铺满细长屏必然要放大，而
+ * 运行期 drawImage 的双线性插值会把线稿的描边糊成软边，所以放大放在构建期做，
+ * 用 lanczos 保留高频，再用一次很轻的 unsharp 把放大后的软边收回来。
+ *
+ * 目标宽度按「运行时只缩不放」反推：cover 缩放系数 = max(750/W, 1624/H)。
+ *   · level 768×1360 → 1.194 倍（细长屏）→ 输出 920 宽，运行期 0.82~1.00
+ *   · play 1536×2752 → 0.590 倍 → 已是 2x，原样输出，运行期只缩
+ * unsharp 只用 5×5 / 0.6，再高会在色块边缘rings（线稿的棕色描边最敏感）。 */
+function buildWall(srcFile, dst, targetW, q, sharpen) {
+  const { w, h } = probe(srcFile);
+  const vf = [];
+  if (targetW && targetW !== w) {
+    const targetH = Math.round(h * targetW / w);
+    vf.push(`scale=${targetW}:${targetH}:flags=lanczos`);
+  }
+  if (sharpen) vf.push('unsharp=5:5:' + sharpen + ':5:5:0');
+  const args = ['-y', '-loglevel', 'error', '-i', srcFile];
+  if (vf.length) args.push('-vf', vf.join(','));
+  args.push('-q:v', String(q), '-pix_fmt', 'yuvj420p', dst);
+  execFileSync(FF, args);
+  const out = probe(dst);
+  return { w: out.w, h: out.h, bytes: fs.statSync(dst).size };
+}
+
 /* ---------------- 主流程 ---------------- */
 function run() {
   /* 源图从 assets/img 挪进 src/，和既有素材一个规矩：src 不进包，产物才进包 */
   const pick = (k) => {
-    const inSrc = path.join(SRC, `${k}_v080.png`);
+    const inSrc = path.join(SRC, `${k}_${BATCH[k]}.png`);
     if (fs.existsSync(inSrc)) return inSrc;
     const dropped = path.join(IMG, DROP[k]);
     if (!fs.existsSync(dropped)) throw new Error(`找不到源图：${DROP[k]}`);
@@ -350,14 +386,17 @@ function run() {
   log.push(`boot_bg.jpg   ${boot.w}×${boot.h}  ${(boot.bytes / 1024).toFixed(0)} KB`);
   const home = buildHome(pick('home'), path.join(IMG, 'home_bg.jpg'));
   log.push(`home_bg.jpg   ${home.w}×${home.h}  ${(home.bytes / 1024).toFixed(0)} KB`);
+  const level = buildWall(pick('level'), path.join(IMG, 'level_wall.jpg'), 920, 3, 0.55);
+  log.push(`level_wall.jpg ${level.w}×${level.h}  ${(level.bytes / 1024).toFixed(0)} KB`);
+  const play = buildWall(pick('play'), path.join(IMG, 'play_wall.jpg'), 0, 4, 0);
+  log.push(`play_wall.jpg ${play.w}×${play.h}  ${(play.bytes / 1024).toFixed(0)} KB`);
 
   /* 同步进两个交付包 */
+  const FILES = ['logo.png', 'boot_bg.jpg', 'home_bg.jpg', 'level_wall.jpg', 'play_wall.jpg'];
   for (const rel of OUT) {
     const dir = path.join(ROOT, rel);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    for (const f of ['logo.png', 'boot_bg.jpg', 'home_bg.jpg']) {
-      fs.copyFileSync(path.join(IMG, f), path.join(dir, f));
-    }
+    for (const f of FILES) fs.copyFileSync(path.join(IMG, f), path.join(dir, f));
   }
   console.log(log.join('\n'));
   console.log('→ 已同步到 miniprogram/assets/img 与 preview/assets/img');
