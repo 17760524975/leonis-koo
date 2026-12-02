@@ -4496,7 +4496,10 @@ ctx.fillStyle = COL.card; ctx.fill();
 ctx.restore();
 }
 var eb = { id: id, x: ex, y: eyy, w: H.entryW, h: H.entryW, variant: 'tool', icon: icon };
-if (C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[icon]) eb.iconScale = 1.6;
+var icRec = C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[icon];
+if (icRec && env.images && env.images[icRec.key]) {
+eb.iconScale = H.entryIconScale || 2.2;
+}
 addHit(ex, eyy, H.entryW, H.entryW, id);
 drawButton(eb);
 textOutlined(label, ex, eyy + H.labelDy, H.labelSize,

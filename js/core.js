@@ -5980,9 +5980,17 @@
           ctx.restore();
         }
         var eb = { id: id, x: ex, y: eyy, w: H.entryW, h: H.entryW, variant: 'tool', icon: icon };
-        /* v0.85：换成彩色贴图后，37px 在 88 的白卡里显得空。入口图标放大到 52
-         * （0.59 卡宽）—— 只对 ICON_ART 里有的图标生效，返回/工具按钮不受影响。 */
-        if (C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[icon]) eb.iconScale = 1.6;
+        /* v0.85：换成彩色贴图后，37px 在 88 的白卡里显得空。
+         * v0.88：用户再提「圆形图标太小、留白太大」—— 贴图自带奶油圆底，圆底与卡片近乎
+         * 同色，1.6 时能看见的"实心"只有中间那颗图案，四周空一圈白。放大到 2.2（70.4px，
+         * 卡宽 80%），圆底边缘离卡边 8.8px，正好留一道白框当贴纸边。
+         * 放大**只对真有贴图的图标生效**：图还没加载到时会落回矢量分支，若也按 2.2 画，
+         * 一颗 70px 的深棕矢量奖杯会把整张卡糊满（截图里撞见过一次）。
+         * 所以这里连 env.images 一起判，图没到就维持矢量原尺寸 1。 */
+        var icRec = C.ICON_ART && C.ICON_ART.enabled && C.ICON_ART.map[icon];
+        if (icRec && env.images && env.images[icRec.key]) {
+          eb.iconScale = H.entryIconScale || 2.2;
+        }
         addHit(ex, eyy, H.entryW, H.entryW, id);
         drawButton(eb);
         /* 入口名压在照片上：奶油描边一圈，任何背景都读得出来 */

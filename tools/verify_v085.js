@@ -268,9 +268,14 @@ async function main() {
   check('巧币图标尺寸 = 32×1.45', coinCalls.length > 0 &&
     Math.abs(coinCalls[0].dw - 32 * CFG.LAYOUT.HUD.coinScale) < 0.01,
     coinCalls.length ? coinCalls[0].dw.toFixed(1) : '—');
-  const entryIcon = dIc.filter(c => c.tag === 'ic_rank' && c.dw > 40);
-  check('主页入口图标放大到 ~51（32×1.6）', entryIcon.length > 0 &&
-    Math.abs(entryIcon[0].dw - 51.2) < 0.2, entryIcon.length ? entryIcon[0].dw.toFixed(1) : '—');
+  /* 入口图标尺寸**读配置**，不抄数字 —— v0.88 把它从 1.6 调到 2.2，
+   * 抄死 51.2 的写法当场假红。这条守的是「入口图标用的是 entryIconScale」，
+   * 具体调多大属于视觉判断，归 verify_v088 断言区间。 */
+  const entryWant = 32 * CFG.LAYOUT.HOME.entryIconScale;
+  const entryIcon = dIc.filter(c => c.tag === 'ic_rank');
+  check('主页入口图标 = 32×entryIconScale', entryIcon.length === 1 &&
+    Math.abs(entryIcon[0].dw - entryWant) < 0.2,
+    entryIcon.length ? entryIcon[0].dw.toFixed(1) + ' / 期望 ' + entryWant.toFixed(1) : '—');
 
   const noIcons = await renderPage(mkImgs(false), 'home');
   const dNo = noIcons.rec.calls.filter(c => c.op === 'drawImage' && /^ic_/.test(String(c.tag)));

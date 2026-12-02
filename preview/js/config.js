@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.87',
+version: 'v0.88',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -48,6 +48,7 @@ BTN_EDGE: 2,
 MIN_HIT: 88,
 HOME: {
 entryX: 104, entryW: 88, entryY0: 430, entryGap: 142,
+entryIconScale: 2.2,
 labelDy: 68, labelSize: 20,
 startY: 1274, set4Y: 1030, set7Y: 1148,
 setW: 408, setH: 100,
