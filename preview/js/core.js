@@ -4200,6 +4200,21 @@ var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
 var dx = (w - dw) / 2, dy = (h - dh) / 2;
 ctx.drawImage(pic, dx, dy, dw, dh);
 var kx = dw / BA.src.w, ky = dh / BA.src.h;
+var lg = env.images && env.images.logo;
+var LO = BA.logo;
+if (lg && LO && LO.w) {
+var lw = LO.w * kx;
+var lh = lw * (lg.height || 1) / (lg.width || 1);
+var lcx = dx + (BA.src.w / 2) * kx;
+var lcy = dy + LO.cy * ky;
+if (lcy - lh / 2 < 6) lcy = 6 + lh / 2;
+ctx.save();
+ctx.shadowColor = 'rgba(120,78,40,0.16)';
+ctx.shadowBlur = qShadow(12);
+ctx.shadowOffsetY = 6;
+ctx.drawImage(lg, lcx - lw / 2, lcy - lh / 2, lw, lh);
+ctx.restore();
+}
 var B = BA.bar;
 var bx = dx + B.x0 * kx, by = dy + B.y0 * ky;
 var bw = (B.x1 - B.x0) * kx, bh = (B.y1 - B.y0) * ky;

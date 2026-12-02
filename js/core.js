@@ -5584,6 +5584,31 @@
       ctx.drawImage(pic, dx, dy, dw, dh);
 
       var kx = dw / BA.src.w, ky = dh / BA.src.h;
+
+      /* ---------- v0.82：顶部品牌 logo ----------
+       * 设计图原来把旧品牌（七巧板 / 拼图游戏 / 口号）烘死在墙面上，换名字以后
+       * 那坨像素就是死的。构建期已从墙面抹掉（eraseBrandBlock），logo 只从 logo.png 来：
+       * 一处素材、主页与加载页共用，改名只改图，不用再动设计稿。
+       * 坐标与进度槽同一套换算（BA.src 的图像像素 × cover 比例），换机型不会错位。
+       * 超宽屏（iPad 4:3 这类）cover 会从上下裁掉一大截，把 logo 顶夹回可见区 ——
+       * 底下只有墙，挪几像素看不出来，被裁掉半个字才是事故。 */
+      var lg = env.images && env.images.logo;
+      var LO = BA.logo;
+      if (lg && LO && LO.w) {
+        var lw = LO.w * kx;
+        var lh = lw * (lg.height || 1) / (lg.width || 1);
+        var lcx = dx + (BA.src.w / 2) * kx;
+        var lcy = dy + LO.cy * ky;
+        if (lcy - lh / 2 < 6) lcy = 6 + lh / 2;
+        ctx.save();
+        /* 与主页标题同一口径的极淡暖棕投影：墙是暖色，logo 的奶油边不落一点影会「贴不住」 */
+        ctx.shadowColor = 'rgba(120,78,40,0.16)';
+        ctx.shadowBlur = qShadow(12);
+        ctx.shadowOffsetY = 6;
+        ctx.drawImage(lg, lcx - lw / 2, lcy - lh / 2, lw, lh);
+        ctx.restore();
+      }
+
       var B = BA.bar;
       var bx = dx + B.x0 * kx, by = dy + B.y0 * ky;
       var bw = (B.x1 - B.x0) * kx, bh = (B.y1 - B.y0) * ky;

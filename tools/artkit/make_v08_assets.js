@@ -275,20 +275,146 @@ function fillHoles(mask, w, h) {
   return out;
 }
 
-/* ---------------- 2. 加载页：擦掉死的填充与百分比 ---------------- */
-/* 设计稿像素坐标（1536×2720，量自原图，见 docs/v0.80）：
- *   外圈胶囊  x 340..1196  y 2290..2368
- *   内槽      x 354..1195  y 2303..2354   （圆角半径 = 高度/2）
- *   数字 75%  x 937..1027  y 2417..2449
+/* ---------------- 2. 加载页：擦掉旧的烘焙品牌、填充与百分比 ----------------
+ * 设计稿像素坐标（1536×2720，量自原图，见 docs/v0.80）：
+ *   旧品牌区块   x 268..1334  y 124..762
+ *   外圈胶囊     x 340..1196  y 2290..2368
+ *   内槽         x 354..1195  y 2303..2354   （圆角半径 = 高度/2）
+ *   数字 75%     x 937..1027  y 2417..2449
  */
 const BAR = { x0: 340, x1: 1196, y0: 2290, y1: 2368 };
 const SLOT = { x0: 354, x1: 1195, y0: 2303, y1: 2354 };
 const PCT = { x0: 930, x1: 1035, y0: 2406, y1: 2458 };
 
+/* v0.82：旧品牌是烘死在墙上的（「七巧板 / 拼图游戏 / 用七块图形·拼出无限创意」），
+ * 换名字之后必须从墙面里抹掉，logo 改由运行期画 logo.png。
+ *
+ * 面墙是「窗口射入的暖光」，颜色随位置缓变、纹理极弱。试过三种填法：
+ *   · Coons 双线性 —— 四角留马鞍伪影，8bit 下看得见；
+ *   · 逐行插值   —— 左端点在窗杆阴影里，整行被带偏，出现横向暗带；
+ *   · 逐列插值   —— 每一列的两端都是这列真实的墙面，垂直渐变天然连续，胜出。
+ * 逐列插值的代价是「端点必须干净」，所以端点落在非墙像素上时，向左右找最近合格列替代。
+ *
+ * 左侧 x<452 的下方是窗杆（y≥700），这些列只能吃到 696；右侧可以吃满 764（口号底 708）。
+ * yB(x) 在 452..530 之间用 smoothstep 平滑换行 —— 直接分段会在换行处留一道竖缝。 */
+const ERASE = {
+  x0: 268, x1: 1334, y0: 124, y1: 690,   // 主区（下界止于窗杆之前）
+  x1b: 450, y1b: 762,                    // 右侧延伸区（口号与投影）
+  yTop: 100,                             // 上端点采样行（纯墙）
+  yBotL: 660, yBotR: 764, blendTo: 530   // 下端点行：左 676 → 右侧 764，530 之后固定
+};
+
+function eraseBrandBlock(data, w, h) {
+  const at = (x, y) => (y * w + x) * 3;
+  const px = (x, y) => { const i = at(x, y); return [data[i], data[i + 1], data[i + 2]]; };
+  const isWall = (x, y) => {
+    const c = px(x, y);
+    const s = Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
+    const l = (c[0] + c[1] + c[2]) / 3;
+    return l > 186 && l < 250 && s > 35 && s < 105;
+  };
+  const safe = (x, y) => {
+    if (isWall(x, y)) return px(x, y);
+    for (let r = 1; r <= 90; r++) {
+      if (isWall(x + r, y)) return px(x + r, y);
+      if (isWall(x - r, y)) return px(x - r, y);
+    }
+    return px(x, y);
+  };
+  /* 端点序列：不合格的列不是「就近抓一个替身」，而是沿 x 在左右最近的合格列之间线性插值。
+   * 就近抓替身看起来更省事，实测会在窗杆边缘产生 4px 周期的左右横跳（x=384 抓右边、
+   * x=388 抓左边），插值出来就是墙上一道 20 级的花纹 —— 比留一小块脏更难看。 */
+  const endpoints = (yOf) => {
+    const n = E.x1 - E.x0 + 1;
+    const arr = new Float64Array(n * 3);
+    const ok = new Uint8Array(n);
+    for (let x = E.x0; x <= E.x1; x++) {
+      const y = yOf(x), c = px(x, y), i = x - E.x0;
+      ok[i] = isWall(x, y) ? 1 : 0;
+      arr[i * 3] = c[0]; arr[i * 3 + 1] = c[1]; arr[i * 3 + 2] = c[2];
+    }
+    for (let i = 0; i < n; i++) {
+      if (ok[i]) continue;
+      let l = i - 1; while (l >= 0 && !ok[l]) l--;
+      let r = i + 1; while (r < n && !ok[r]) r++;
+      if (l < 0 && r >= n) continue;
+      const A = l < 0 ? r : l, B = r >= n ? l : r;
+      const t = (l < 0) ? 1 : (r >= n) ? 0 : (i - l) / (r - l);
+      for (let k = 0; k < 3; k++) {
+        arr[i * 3 + k] = arr[A * 3 + k] * (1 - t) + arr[B * 3 + k] * t;
+      }
+    }
+    return arr;
+  };
+  const E = ERASE;
+  const inside = (x, y) =>
+    (x >= E.x0 && x <= E.x1b && y >= E.y0 && y <= E.y1) ||
+    (x > E.x1b && x <= E.x1 && y >= E.y0 && y <= E.y1b);
+  const distIn = (x, y) => {
+    for (let r = 1; r <= 11; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) if (!inside(x + dx, y + dy)) return r;
+      }
+    }
+    return 11;
+  };
+  const yBot = (x) => {
+    if (x <= E.x1b) return E.yBotL;
+    if (x >= E.blendTo) return E.yBotR;
+    const t = (x - E.x1b) / (E.blendTo - E.x1b);
+    return Math.round(E.yBotL + (E.yBotR - E.yBotL) * t * t * (3 - 2 * t));
+  };
+
+  let seed = 20261202;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
+
+  /* 端点再走一遍 5 列中值滤波：上面那步保证了「没有跳变」，这一步把剩下的单列毛刺（JPEG
+   * 前就有的 1~2 级噪点）压平 —— 逐列插值对端点的噪声是「整列放大」的，2 级噪声会变成
+   * 一道看得见的竖纹。真实横向渐变是同向的，中值滤波不会动它。 */
+  const medFilter = (src, R) => {
+    const dst = new Float64Array(src.length);
+    const buf = [];
+    for (let x = E.x0; x <= E.x1; x++) {
+      const i = x - E.x0;
+      for (let k = 0; k < 3; k++) {
+        buf.length = 0;
+        for (let d = -R; d <= R; d++) {
+          const j = Math.max(0, Math.min(E.x1 - E.x0, i + d));
+          buf.push(src[j * 3 + k]);
+        }
+        buf.sort((p, q) => p - q);
+        dst[i * 3 + k] = buf[buf.length >> 1];
+      }
+    }
+    return dst;
+  };
+  const cTop = medFilter(endpoints(() => E.yTop), 2);
+  const cBot = medFilter(endpoints(yBot), 6);
+
+  for (let x = E.x0; x <= E.x1; x++) {
+    const yb = yBot(x), i = x - E.x0;
+    const ct = [cTop[i * 3], cTop[i * 3 + 1], cTop[i * 3 + 2]];
+    const cb = [cBot[i * 3], cBot[i * 3 + 1], cBot[i * 3 + 2]];
+    const yEnd = x <= E.x1b ? E.y1 : E.y1b;
+    for (let y = E.y0; y <= yEnd; y++) {
+      if (!inside(x, y)) continue;
+      const t = (y - E.yTop) / (yb - E.yTop);
+      const a = Math.min(1, distIn(x, y) / 11);   // 边缘羽化回原像素，台阶不成硬边
+      for (let k = 0; k < 3; k++) {
+        const v = ct[k] * (1 - t) + cb[k] * t + rnd() * 1.1;
+        const o = (y * w + x) * 3 + k;
+        data[o] = Math.round(v * a + data[o] * (1 - a));
+      }
+    }
+  }
+}
+
 function buildBoot(srcFile, dst) {
   const { w, h, data } = decodeRGB(srcFile);
   const at = (x, y) => (y * w + x) * 3;
   const r = (SLOT.y1 - SLOT.y0 + 1) / 2;      // 内槽是纯胶囊（高 52，两端半圆 r=26）
+
+  eraseBrandBlock(data, w, h);
 
   /* 内槽整段重刷：原先只覆盖「金色像素」，结果填充右端那圈 1px 抗锯齿
    * （金色和奶油混出来的中间色）留成一道淡淡的弧，左圆头也留了一滴金。

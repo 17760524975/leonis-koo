@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.81',
+version: 'v0.82',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -617,6 +617,7 @@ board_clay: 'board_clay.jpg'
 BOOT_ART: {
 src: { w: 1536, h: 2720 },
 bar: { x0: 354, y0: 2303, x1: 1195, y1: 2354 },
+logo: { w: 1000, cy: 404 },
 pct: { right: 1027, cy: 2433, size: 46 },
 pctColor: '#8B4109',
 fillTop: '#FDCA4B', fillMid: '#FDC23A', fillLow: '#FBAA25', fillEnd: '#F1991D',
