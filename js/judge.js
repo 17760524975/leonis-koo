@@ -341,6 +341,18 @@
     this.bandCells = 2;
     /* 原始对称差的上限：带子只管细缝，形状整体不对时必须还判错 */
     this.rawCapDiff = 0.25;
+    /* v0.78：逐块「离家距离」上限（单位＝这块板边长的倍数）。
+     *
+     * 为什么光看并集不够：并集是面积加权的，最小的那块板只占图案 6%。
+     * 玩家把一块板搬到别处、再让它压到邻板上，并集形状几乎不变（实测对称差 2.31%，
+     * 低于 3% 的通过线），但画面上明明缺了一块、还叠着好几层 —— 用户录屏里就是这种
+     * 「根本没拼出图案却直接通关」。面积指标天生看不见单块错误。
+     *
+     * 这个量对每块板单独算：在目标板里找跟自己重合最多的那块当「家」，
+     * 量两者面积质心的距离，除以 sqrt(这块板面积) 归一化 —— 也就是「偏了几个自己」。
+     * 实测（103 关）：合法手摆 ±0.10u 最大 0.153、±0.15u 最大 0.229、带 ±4° 最大 0.153；
+     * 漏放/错放一块 ≥ 0.75。取 0.40 两侧都有余量。 */
+    this.homeTol = 0.40;
     this.pass = 0.05;
     this.near = 0.09;
     this.rawDiff = 0;
@@ -369,7 +381,8 @@
     var res = {
       ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
       code: null, pieceOutside: [], isolated: [], overlaps: [],
-      n: polys.length, candPolys: null
+      n: polys.length, candPolys: null,
+      homeMax: 0, homeWorst: -1, homeDist: []
     };
     var good = [], i, j;
     for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
@@ -398,10 +411,19 @@
     res.extra = d0.extra;
     res.miss = d0.miss;
     res.rawDiff = this.rawDiff;
+    /* v0.78：先算逐块归位度（并把「跑偏最狠的那块」点出来），再定 ok。
+     * 顺序很重要 —— 这个量是硬门槛，必须参与 ok，不能只当诊断。 */
+    this._home(res, nrm);
+    var tolHome = this.homeTol == null ? 1 : this.homeTol;
     /* 通过只看**原朝向**：题目要的是那个朝向的图案，整体转 90° 拼对了也不算过
-     *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。 */
+     *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。
+     * 三条同时成立才算拼对：
+     *   ① 带容差的对称差够小（形状对得上，且允许另一种合法拼法）
+     *   ② 裸对称差没超上限（带子兜不住整体形状不对）
+     *   ③ 每块板都在自己家附近（面积指标看不见单块错误，这条补上） */
     var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-    res.ok = d0.diff <= pass && this.rawDiff <= cap;
+    res.ok = d0.diff <= pass && this.rawDiff <= cap &&
+      (res.homeMax == null || res.homeMax <= tolHome);
 
     if (!res.ok && opt.tryRotate !== false) {
       /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
@@ -503,6 +525,42 @@
     return m;
   };
 
+  /* v0.78：逐块「离家距离」。
+   * 对每块候选板，在目标板里找跟自己重合最多的那块（同形板互换、另一种合法拼法
+   * 都能自然匹配上），量面积质心距离，再除以 sqrt(这块板面积)。
+   * 结果单位是「这块板自己边长的倍数」，跨关卡、跨数据集可比。
+   * 一块都没压上任何目标板 → 记 99（必判错）。 */
+  FreeJudge.prototype._home = function (res, polys) {
+    var tg = this.targPolys || [], n = polys.length, i, j;
+    if (!tg.length) { res.homeMax = 0; res.homeWorst = -1; res.homeDist = []; return; }
+    var tC = new Array(tg.length);
+    for (j = 0; j < tg.length; j++) tC[j] = G.centroid(tg[j]);
+    var dist = new Array(n), worst = 0, wi = -1;
+    for (i = 0; i < n; i++) {
+      var p = polys[i];
+      if (!p || p.length < 3) { dist[i] = 0; continue; }
+      var a = G.area(p);
+      if (a <= 0) { dist[i] = 0; continue; }
+      var c = G.centroid(p), best = -1, bestOv = -1;
+      for (j = 0; j < tg.length; j++) {
+        var ov = G.overlapArea(p, tg[j]);
+        if (ov > bestOv) { bestOv = ov; best = j; }
+      }
+      if (best < 0 || bestOv <= 0) {
+        dist[i] = 99;                       // 完全没落在任何一块目标板上
+      } else {
+        dist[i] = Math.sqrt(
+          (c[0] - tC[best][0]) * (c[0] - tC[best][0]) +
+          (c[1] - tC[best][1]) * (c[1] - tC[best][1])
+        ) / Math.sqrt(a);
+      }
+      if (dist[i] > worst) { worst = dist[i]; wi = i; }
+    }
+    res.homeDist = dist;
+    res.homeMax = worst;
+    res.homeWorst = wi;
+  };
+
   FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
     var i, j, n = polys.length, self = this;
 
@@ -574,6 +632,15 @@
     /* 板全摊在下面还没动过：这不是「拼错了」，是「还没开始」 */
     if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
     if (res.isolated.length) { res.code = 'SPREAD'; return; }
+    /* v0.78：有板跑偏了。放在 OVERLAP 前面 —— 一块跑远的板必然压在别块身上，
+     * 但「叠在一起了」会让玩家去找那两块，而实际要做的是把跑远的那块搬回家。
+     * 也放在 NEAR 前面：这种局面整体差异往往不大，落 NEAR 会说「很接近了」，
+     * 玩家会以为只要动动边界，实际上有一块根本不在自己的位置上。 */
+    if (res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
+      res.worstPiece = res.homeWorst;
+      res.code = 'PIECE_FAR';
+      return;
+    }
     /* 压叠：在压住的那一对里挑更歪的那块点名（原来取 overlaps[0][0]，
      * 那是「先算到哪对就说哪块」，纯随机 —— 说出来的板往往不是玩家该动的那块） */
     if (res.overlaps.length) {

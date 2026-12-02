@@ -2401,10 +2401,29 @@
        * 玩家一块不差地摆出标准解也会有 5% 的缺口，永远判不过。 */
       if (FREE) {
         var FJ = new J.FreeJudge();
-        FJ.pass = C.FREE.passDiff;
-        FJ.near = C.FREE.nearDiff;
-        FJ.bandCells = C.FREE.bandCells == null ? 2 : C.FREE.bandCells;
-        FJ.rawCapDiff = C.FREE.rawCapDiff == null ? 0.22 : C.FREE.rawCapDiff;
+        /* v0.78：口径可以按关卡分类（chapter）覆盖。
+         * config.FREE.profiles[lv.chapter] 里写了的项优先生效，没写的用全局值。 */
+        var fp = (C.FREE.profiles && C.FREE.profiles[lv.chapter]) || {};
+        var pick = function (k, dft) {
+          var v = fp[k];
+          if (v == null) v = C.FREE[k];
+          return v == null ? dft : v;
+        };
+        FJ.pass = pick('passDiff', 0.03);
+        FJ.near = pick('nearDiff', 0.06);
+        /* v0.78：容差带按「世界单位」给（bandU），再按当前数据集的 unitScale 折算格数。
+         * 两个数据集的 unitScale 不同（四巧板 130 / 七巧板 96），
+         * 直接写死格数会让四巧板的容差被暗中收紧 26%。 */
+        var bandU = pick('bandU', null);
+        var unit = (DS && DS.unitScale) ? DS.unitScale : 96;
+        if (bandU != null) {
+          var cells = Math.round(bandU * unit / 4);
+          FJ.bandCells = Math.max(1, cells);
+        } else {
+          FJ.bandCells = pick('bandCells', 2);
+        }
+        FJ.rawCapDiff = pick('rawCapDiff', 0.25);
+        FJ.homeTol = pick('homeTol', 0.40);
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));
@@ -2774,6 +2793,12 @@
           var wid = order[r.worstPiece] || '';
           var nm = (DS.pieces[wid] && DS.pieces[wid].name) || '有一块';
           return nm + ' 放错位置了';
+        /* v0.78：有块板离它该在的地方很远（不在原位，还压着别的板）。
+         * 不能说「很接近了」—— 玩家会以为只要动动边界，实际上是整块搬错。 */
+        case 'PIECE_FAR':
+          var fid = order[r.homeWorst] || '';
+          var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
+          return fnm + ' 不在这里，搬到它该在的位置';
         case 'NEAR':
           return '已经很接近了，再挪一点点';
         case 'EXTRA':
@@ -2858,7 +2883,7 @@
       /* 扣时只扣「真的拼错」（位置错 / 压叠 / 方向错 / 有多有少）。
        * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
        * 那不是难度，是逼人乱按。 */
-      var hard = r.code === 'PIECE_OUT' || r.code === 'OVERLAP' ||
+      var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'OVERLAP' ||
         r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
         r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
       var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;

@@ -1736,10 +1736,24 @@ state.judge = new J.Judge();
 state.judge.setTarget(lv.outline, lv.holes);
 if (FREE) {
 var FJ = new J.FreeJudge();
-FJ.pass = C.FREE.passDiff;
-FJ.near = C.FREE.nearDiff;
-FJ.bandCells = C.FREE.bandCells == null ? 2 : C.FREE.bandCells;
-FJ.rawCapDiff = C.FREE.rawCapDiff == null ? 0.22 : C.FREE.rawCapDiff;
+var fp = (C.FREE.profiles && C.FREE.profiles[lv.chapter]) || {};
+var pick = function (k, dft) {
+var v = fp[k];
+if (v == null) v = C.FREE[k];
+return v == null ? dft : v;
+};
+FJ.pass = pick('passDiff', 0.03);
+FJ.near = pick('nearDiff', 0.06);
+var bandU = pick('bandU', null);
+var unit = (DS && DS.unitScale) ? DS.unitScale : 96;
+if (bandU != null) {
+var cells = Math.round(bandU * unit / 4);
+FJ.bandCells = Math.max(1, cells);
+} else {
+FJ.bandCells = pick('bandCells', 2);
+}
+FJ.rawCapDiff = pick('rawCapDiff', 0.25);
+FJ.homeTol = pick('homeTol', 0.40);
 FJ.setPieces(lv.solution.map(function (st) {
 return G.toWorld(LOCAL[st.id], st);
 }));
@@ -1987,6 +2001,10 @@ case 'PIECE_OUT':
 var wid = order[r.worstPiece] || '';
 var nm = (DS.pieces[wid] && DS.pieces[wid].name) || '有一块';
 return nm + ' 放错位置了';
+case 'PIECE_FAR':
+var fid = order[r.homeWorst] || '';
+var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
+return fnm + ' 不在这里，搬到它该在的位置';
 case 'NEAR':
 return '已经很接近了，再挪一点点';
 case 'EXTRA':
@@ -2048,7 +2066,7 @@ return;
 state.failN = (state.failN || 0) + 1;
 state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
 state.diffT = C.FREE.diffHold;
-var hard = r.code === 'PIECE_OUT' || r.code === 'OVERLAP' ||
+var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'OVERLAP' ||
 r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
 r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
 var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;

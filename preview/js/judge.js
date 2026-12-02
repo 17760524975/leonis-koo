@@ -262,6 +262,7 @@ this.targTotal = 0;
 this.targPolys = [];
 this.bandCells = 2;
 this.rawCapDiff = 0.25;
+this.homeTol = 0.40;
 this.pass = 0.05;
 this.near = 0.09;
 this.rawDiff = 0;
@@ -285,7 +286,8 @@ var near = opt.near == null ? this.near : opt.near;
 var res = {
 ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
 code: null, pieceOutside: [], isolated: [], overlaps: [],
-n: polys.length, candPolys: null
+n: polys.length, candPolys: null,
+homeMax: 0, homeWorst: -1, homeDist: []
 };
 var good = [], i, j;
 for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
@@ -307,8 +309,11 @@ res.diff = d0.diff;
 res.extra = d0.extra;
 res.miss = d0.miss;
 res.rawDiff = this.rawDiff;
+this._home(res, nrm);
+var tolHome = this.homeTol == null ? 1 : this.homeTol;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-res.ok = d0.diff <= pass && this.rawDiff <= cap;
+res.ok = d0.diff <= pass && this.rawDiff <= cap &&
+(res.homeMax == null || res.homeMax <= tolHome);
 if (!res.ok && opt.tryRotate !== false) {
 var rots = [90, 180, 270];
 var hit = null, k2;
@@ -380,6 +385,36 @@ else m[i] = 0;
 }
 return m;
 };
+FreeJudge.prototype._home = function (res, polys) {
+var tg = this.targPolys || [], n = polys.length, i, j;
+if (!tg.length) { res.homeMax = 0; res.homeWorst = -1; res.homeDist = []; return; }
+var tC = new Array(tg.length);
+for (j = 0; j < tg.length; j++) tC[j] = G.centroid(tg[j]);
+var dist = new Array(n), worst = 0, wi = -1;
+for (i = 0; i < n; i++) {
+var p = polys[i];
+if (!p || p.length < 3) { dist[i] = 0; continue; }
+var a = G.area(p);
+if (a <= 0) { dist[i] = 0; continue; }
+var c = G.centroid(p), best = -1, bestOv = -1;
+for (j = 0; j < tg.length; j++) {
+var ov = G.overlapArea(p, tg[j]);
+if (ov > bestOv) { bestOv = ov; best = j; }
+}
+if (best < 0 || bestOv <= 0) {
+dist[i] = 99;
+} else {
+dist[i] = Math.sqrt(
+(c[0] - tC[best][0]) * (c[0] - tC[best][0]) +
+(c[1] - tC[best][1]) * (c[1] - tC[best][1])
+) / Math.sqrt(a);
+}
+if (dist[i] > worst) { worst = dist[i]; wi = i; }
+}
+res.homeDist = dist;
+res.homeMax = worst;
+res.homeWorst = wi;
+};
 FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
 var i, j, n = polys.length, self = this;
 var areas = new Array(n);
@@ -423,6 +458,11 @@ if (res.pieceBad[i] > worst) { worst = res.pieceBad[i]; wi = i; }
 if (res.ok) { res.code = 'OK'; return; }
 if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
 if (res.isolated.length) { res.code = 'SPREAD'; return; }
+if (res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
+res.worstPiece = res.homeWorst;
+res.code = 'PIECE_FAR';
+return;
+}
 if (res.overlaps.length) {
 var p0 = res.overlaps[0][0], p1 = res.overlaps[0][1];
 res.worstPiece = (res.pieceBad[p1] || 0) > (res.pieceBad[p0] || 0) ? p1 : p0;

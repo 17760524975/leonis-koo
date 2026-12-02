@@ -115,8 +115,13 @@ check('体力数字已绘制', !!energyTxt, energyTxt ? `y=${energyTxt.y}` : 'mi
 check('两行字号完全一致', coinTxt && energyTxt && coinTxt.font === energyTxt.font,
   (coinTxt && coinTxt.font) + ' vs ' + (energyTxt && energyTxt.font));
 check('字号 = 配置值 30', coinTxt && coinTxt.font.indexOf('30px') >= 0, coinTxt && coinTxt.font);
-check('两行都是白字', coinTxt && energyTxt && coinTxt.color === '#FFFFFF' && energyTxt.color === '#FFFFFF',
-  (coinTxt && coinTxt.color) + '/' + (energyTxt && energyTxt.color));
+/* v0.76：奶油底改深棕字，v0.7 时写死的白字断言作废。
+ * 现在要验的是「两行同色、且都等于配置里的 textColor」——
+ * 这才是这条用例真正想守的「两行视觉一致」，而不是某个具体色值。 */
+const hudText = HU.textColor || '#4A3220';
+check('两行同色且等于配置色', coinTxt && energyTxt &&
+  coinTxt.color === hudText && energyTxt.color === hudText,
+  (coinTxt && coinTxt.color) + '/' + (energyTxt && energyTxt.color) + '  期望 ' + hudText);
 check('胶囊描边已绘制（两行各一次）',
   rec.strokes.filter(c => c === HU.pillStroke).length >= 2,
   '命中 ' + rec.strokes.filter(c => c === HU.pillStroke).length + ' 次');

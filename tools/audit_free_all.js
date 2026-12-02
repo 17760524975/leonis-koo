@@ -24,8 +24,15 @@ const SETS = global.TANGRAM_SETS || global.SETS;
 const FREE = CFG.FREE || {};
 const PASS = FREE.passDiff == null ? 0.05 : FREE.passDiff;
 const NEAR = FREE.nearDiff == null ? 0.09 : FREE.nearDiff;
+const BAND_U = FREE.bandU == null ? null : FREE.bandU;
 const BAND = FREE.bandCells == null ? 2 : FREE.bandCells;
 const CAP = FREE.rawCapDiff == null ? 0.22 : FREE.rawCapDiff;
+const HOMETOL = FREE.homeTol == null ? 1 : FREE.homeTol;
+/* v0.78：容差带按 bandU × unitScale 折算格数，和 core.js setupLevel 同口径 */
+function bandOf(item) {
+  if (BAND_U == null) return BAND;
+  return Math.max(1, Math.round(BAND_U * item.UNIT / 4));
+}
 
 /* ---- 把每个数据集展开成「可判定的关卡」 ---- */
 const LEVELS = [];
@@ -43,7 +50,8 @@ Object.keys(SETS).forEach(function (key) {
 function mkJudge(item) {
   const polys = item.lv.solution.map(function (st) { return G.toWorld(item.LOCAL[st.id], st); });
   const fj = new J.FreeJudge();
-  fj.pass = PASS; fj.near = NEAR; fj.bandCells = BAND; fj.rawCapDiff = CAP;
+  fj.pass = PASS; fj.near = NEAR; fj.bandCells = bandOf(item); fj.rawCapDiff = CAP;
+  fj.homeTol = HOMETOL;
   fj.setPieces(polys);
   return fj;
 }
@@ -56,7 +64,9 @@ function rnd(seed) {
 }
 
 /* ---------------- A. 标准解 ---------------- */
-console.log('口径：pass=' + PASS + ' near=' + NEAR + ' 容差带=' + BAND + ' 格  裸差上限=' + CAP);
+console.log('口径：pass=' + PASS + ' near=' + NEAR +
+  ' 容差带=' + (BAND_U == null ? BAND + ' 格' : BAND_U + 'u（按 unitScale 折算）') +
+  ' 裸差上限=' + CAP + ' 离家上限=' + HOMETOL);
 console.log('关卡总数 ' + LEVELS.length + '\n');
 
 let badA = 0;

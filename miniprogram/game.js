@@ -1114,6 +1114,21 @@ function boot() {
  * 再加载图片 —— 旧版是图片全到才 init，冷启动先看到 1~2 秒空白。 */
 boot();
 var _g0 = globalThis.__game;
+
+/* v0.78：启动页期间就把音频解锁掉。
+ *
+ * 症状：v0.77 加了启动页之后，进主页没有音乐，点了某个功能才响。
+ * 原因：解锁（audio.unlock）只挂在 core.js 的 onDown —— 也就是第一次触摸。
+ * 旧版没有启动页时，玩家进主页总要摸一下屏幕才玩得到东西；现在启动页是
+ * 自动做完就跳主页，中间一个手势都没有，unlocked 一直是 false，
+ * bgmSetScene('home') 直接 return，于是主页静音，直到玩家点了某个按钮。
+ *
+ * 小游戏端本来就不需要手势就能起播（InnerAudioContext / WebAudio 都允许），
+ * 所以这里主动解一次。unlock() 本身幂等：homeStart() 见到已有序列只同步音量，
+ * bgmPlay() 见到同一首在放不会从头开始，重复调用不会叠出两代音乐。
+ * 万一某个机型仍然拦，onDown 里每次触摸都会再调一次 unlock()，照样能响。 */
+try { audio.unlock(); } catch (e) {}
+
 if (_g0 && _g0.setBoot) _g0.setBoot(0.10, '正在加载材质…');
 loadArt(function () {
   if (_g0 && _g0.bootDone) _g0.bootDone();
