@@ -117,7 +117,8 @@ function boot(tut) {
     check('没有「重看教程」按钮（v0.25 已删）', tx.indexOf('重看教程') < 0, '(none)');
     check('热区里没有 reset_progress', ids.indexOf('reset_progress') < 0, ids.join(','));
     check('热区里没有 replay_tut', ids.indexOf('replay_tut') < 0, ids.join(','));
-    check('仍有「关闭」', tx.indexOf('关闭') >= 0, tx.join('|'));
+    /* v0.90：关闭件改成红色圆叉图标，只剩热区没有文字 */
+    check('仍有 close_settings 关闭热区', ids.indexOf('close_settings') >= 0, ids.join(','));
     const hc = D.hitList().find(h => h.id === 'close_settings');
     check('「关闭」水平居中', !!hc && Math.abs(hc.x + hc.w / 2 - DW / 2) < 1,
       hc ? `x=${(hc.x + hc.w / 2).toFixed(0)}/${DW / 2}` : 'missing');

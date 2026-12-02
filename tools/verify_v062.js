@@ -237,21 +237,24 @@ const p2 = particleCount(2), p0 = particleCount(0);
 check('低端档粒子数 ≈ 45%（高端 ' + p2 + ' → 低端 ' + p0 + '）',
   p2 > 6 && p0 === Math.max(1, Math.round(p2 * 0.45)), p0 + '/' + p2);
 
-section('C3. 静态浮层跳帧');
+section('C3. 浮层不再跳帧（v0.90 反转）');
+/* v0.62 这里验的是「静态浮层静置时零重画」。
+ * v0.90 按用户反馈「弹窗一开背景动画一卡一卡」把跳帧整块删了：
+ * 跳帧会让粒子时钟（drawFxLayer 里的 F.t）跟着绘制走 —— 不画就不推进，
+ * 1s 心跳补画一帧时粒子跳一大步，正是玩家看到的那一卡。
+ * 现在的要求反过来：浮层开着时每帧都要画，背景动画才连贯。 */
 curTier = 2; D.initQuality();
-S.save.bgFx = 'glow'; S.fxParts = null;
+S.save.bgFx = 'geometric'; S.fxParts = null;
 S.overlay = 'rank'; S.rankList = { list: [], me: null }; S.dirty = true;
 step(16);
 step(16);
 rec.draws = 0;
+const f0 = S.fxParts.t;
 for (let i = 0; i < 10; i++) step(16);      // 160ms 静置
-check('排行榜静置 160ms 内零重画（旧版 10 帧全画）', rec.draws === 0, 'draws=' + rec.draws);
-rec.draws = 0;
-step(1100);                                  // 1s 心跳
-check('心跳到点会重画一次（兜住异步数据）', rec.draws > 0, 'draws=' + rec.draws);
-S.dirty = true; rec.draws = 0; step(16);
-check('有输入/数据变化立刻重画', rec.draws > 0, 'draws=' + rec.draws);
-S.overlay = null; S.dirty = true; step(16);
+check('排行榜静置 160ms 内仍然每帧重画（背景动画要连贯）', rec.draws >= 10, 'draws=' + rec.draws);
+check('粒子时钟跟着真实时间推进（背景不会冻住）', S.fxParts.t - f0 > 0.1,
+  (S.fxParts.t - f0).toFixed(3));
+S.overlay = null; S.dirty = true; S.save.bgFx = 'glow'; S.fxParts = null; step(16);
 
 section('C4. trimMemory 释放缓存');
 S.page = 'play'; S.overlay = null; S.dirty = true; step(16);

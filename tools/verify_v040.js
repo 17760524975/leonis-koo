@@ -121,11 +121,12 @@ check('跨级 = 两段逐级之和（不会比逐级少）', STEP13 === STEP1 + 
 check('旧字段 coinFirst 已下线', E.coinFirst === undefined, String(E.coinFirst));
 /* v0.59：用户要求「看视频奖励翻十倍」—— 倍率 5 → 10 */
 check('结算翻倍为 ×10（v0.59）', E.coinWinAdMul === 10, String(E.coinWinAdMul));
-check('泡泡漂浮 100 巧币', CFG.BG_FX.bubbles.price === 100, String(CFG.BG_FX.bubbles.price));
-check('萤火之森 100 巧币', CFG.BG_FX.firefly.price === 100, String(CFG.BG_FX.firefly.price));
-/* v0.68：删掉四套背景（含 150 档的「星夜流萤」）→ 付费背景 4 套（2×150 + 2×100） */
-check('付费背景共 4 套（2×150 + 2×100）',
-  Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].price).length === 4,
+/* v0.90：用户统一定价 —— 背景除「暖木微光」外一律 300 巧币 */
+check('泡泡漂浮 300 巧币', CFG.BG_FX.bubbles.price === 300, String(CFG.BG_FX.bubbles.price));
+check('萤火之森 300 巧币', CFG.BG_FX.firefly.price === 300, String(CFG.BG_FX.firefly.price));
+check('付费背景共 5 套（一律 300）',
+  Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].price).length === 5 &&
+  Object.keys(CFG.BG_FX).every(k => !CFG.BG_FX[k].price || CFG.BG_FX[k].price === 300),
   Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].price).join(','));
 
 /* ================= 2. 首通 ================= */

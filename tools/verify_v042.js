@@ -81,13 +81,13 @@ section('1. 奖励 → 图标序列（不再有文字描述）');
 check('验收脚本拿得到 tierRewards', typeof D.tierRewards === 'function', typeof D.tierRewards);
 
 /* 与用户清单逐档对齐：30巧币+1道具 / 20体力+霓虹 / 水晶+泡泡 / 1道具+10体力 /
- * 马卡龙+10体力 / 1道具+50巧币 / 1道具+花瓣 / 荧光+1道具 */
+ * 玉石+10体力 / 1道具+50巧币 / 1道具+花瓣 / 荧光+1道具 */
 const WANT = [
   ['coin:30', 'hint:1'],
   ['energy:20', 'pstyle:neon:1'],
   ['pstyle:crystal:1', 'bgfx:bubbles:1'],
   ['energy:10', 'hint:1'],
-  ['energy:10', 'pstyle:pastel:1'],
+  ['energy:10', 'pstyle:jade:1'],
   ['coin:50', 'hint:1'],
   ['bgfx:petals:1', 'hint:1'],
   ['pstyle:glow:1', 'hint:1']

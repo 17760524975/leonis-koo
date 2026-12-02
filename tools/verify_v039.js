@@ -81,20 +81,24 @@ const S = game.state, D = game._debug;
 section('1. 配置：谁收费、收多少');
 const paidBg = Object.keys(CFG.BG_FX).filter(k => CFG.BG_FX[k].price);
 const paidPs = Object.keys(CFG.PIECE_STYLES).filter(k => CFG.PIECE_STYLES[k].price);
-/* v0.68：删掉四套背景（含原来 150 那档里的「星夜流萤」）→ 付费背景 4 套（2×150 + 2×100） */
-check('付费背景 4 套（花瓣 / 初雪 150，泡泡 / 萤火 100）',
-  paidBg.length === 4 && paidBg.join(',') === 'bubbles,petals,snow,firefly', paidBg.join(','));
-check('背景单价：花瓣/初雪 150，泡泡/萤火 100',
-  CFG.BG_FX.petals.price === 150 && CFG.BG_FX.snow.price === 150 &&
-  CFG.BG_FX.bubbles.price === 100 && CFG.BG_FX.firefly.price === 100,
+const paidBb = Object.keys(CFG.BOARD_BG).filter(k => CFG.BOARD_BG[k].price);
+/* v0.90：用户统一定价 —— 背景除暖木微光外 300，板件除经典外 200，底图除奶油漆面外 200 */
+check('付费背景 5 套（暖木微光外全部）',
+  paidBg.length === 5 && paidBg.join(',') === 'bubbles,petals,geometric,snow,firefly', paidBg.join(','));
+check('背景单价一律 300', paidBg.every(k => CFG.BG_FX[k].price === 300),
   paidBg.map(k => CFG.BG_FX[k].name + '=' + CFG.BG_FX[k].price).join(' '));
-check('付费板件 6 套', paidPs.length === 6 &&
-  paidPs.join(',') === 'neon,pastel,crystal,metal,jade,glow', paidPs.join(','));
-check('板件单价 100', paidPs.every(k => CFG.PIECE_STYLES[k].price === 100),
+check('付费板件 5 套（糖果 / 马卡龙 / 金属 已删）', paidPs.length === 5 &&
+  paidPs.join(',') === 'wood,neon,crystal,jade,glow', paidPs.join(','));
+check('板件单价 200', paidPs.every(k => CFG.PIECE_STYLES[k].price === 200),
   paidPs.map(k => CFG.PIECE_STYLES[k].name + '=' + CFG.PIECE_STYLES[k].price).join(' '));
+check('三套看不出区别的板件已删除',
+  !CFG.PIECE_STYLES.candy && !CFG.PIECE_STYLES.pastel && !CFG.PIECE_STYLES.metal);
+check('付费底图 5 套 ×200', paidBb.length === 5 && paidBb.every(k => CFG.BOARD_BG[k].price === 200),
+  paidBb.join(','));
 const freePs = Object.keys(CFG.PIECE_STYLES).filter(k => !CFG.PIECE_STYLES[k].price);
-check('第一行三套仍免费', freePs.join(',') === 'classic,candy,wood', freePs.join(','));
-check('默认背景（几何轻舞）免费', !CFG.BG_FX.geometric.price, String(CFG.BG_FX.geometric.price));
+check('只有经典板件免费', freePs.join(',') === 'classic', freePs.join(','));
+check('默认背景（暖木微光）免费', !CFG.BG_FX.classic.price, String(CFG.BG_FX.classic.price));
+check('默认底图（奶油漆面）免费', !CFG.BOARD_BG.cream.price, String(CFG.BOARD_BG.cream.price));
 
 /* ================= 2. 初始锁定状态 ================= */
 section('2. 锁定判定：没买过就是锁着的');
@@ -102,18 +106,21 @@ delete store[D.shopKey];
 check('初始未拥有霓虹', !D.ownsItem('pstyle', 'neon'));
 check('霓虹 = 锁定 / 经典 = 未锁',
   D.itemLocked('pstyle', 'neon') === true && D.itemLocked('pstyle', 'classic') === false);
-check('花瓣飘落锁定、单价 150',
-  D.itemLocked('bgfx', 'petals') === true && D.itemPrice('bgfx', 'petals') === 150,
+check('花瓣飘落锁定、单价 300',
+  D.itemLocked('bgfx', 'petals') === true && D.itemPrice('bgfx', 'petals') === 300,
   String(D.itemPrice('bgfx', 'petals')));
+check('底图也进商店：毛毡锁定、奶油未锁',
+  D.itemLocked('boardbg', 'felt') === true && D.itemLocked('boardbg', 'cream') === false &&
+  D.itemPrice('boardbg', 'felt') === 200, String(D.itemPrice('boardbg', 'felt')));
 
 /* ================= 3. 点锁定项：只进确认页，不扣钱 ================= */
 section('3. 点已锁项 → 确认页');
-S.save.coin = 200;
+S.save.coin = 400;
 S.page = 'home'; S.overlay = 'skin'; S.skinTab = 1;   // v0.86：板件页 = 1（配色页已删）
 const coin0 = S.save.coin;
 D.pickSkinItem('pstyle', 'neon');
 check('进了确认页', S.overlay === 'buy', String(S.overlay));
-check('待购项记对了', !!S.buyItem && S.buyItem.key === 'neon' && S.buyItem.price === 100,
+check('待购项记对了', !!S.buyItem && S.buyItem.key === 'neon' && S.buyItem.price === 200,
   S.buyItem ? `${S.buyItem.kind}:${S.buyItem.key} ${S.buyItem.price}` : 'null');
 check('没扣巧币', S.save.coin === coin0, String(S.save.coin));
 check('没偷偷切换板件', S.save.pieceStyle !== 'neon', S.save.pieceStyle);
@@ -121,7 +128,7 @@ check('没偷偷切换板件', S.save.pieceStyle !== 'neon', S.save.pieceStyle);
 /* ================= 4. 确认购买 ================= */
 section('4. 立即解锁：扣款 / 记录 / 应用');
 D.buySkinItem();
-check('扣了 100 巧币', S.save.coin === coin0 - 100, `${coin0} → ${S.save.coin}`);
+check('扣了 200 巧币', S.save.coin === coin0 - 200, `${coin0} → ${S.save.coin}`);
 check('已记入解锁表（全局键）', D.ownsItem('pstyle', 'neon'),
   String(store[D.shopKey] || ''));
 check('已应用到板件', S.save.pieceStyle === 'neon', S.save.pieceStyle);
@@ -138,15 +145,15 @@ check('不再扣钱', S.save.coin === coin1, String(S.save.coin));
 
 /* ================= 6. 巧币不足 ================= */
 section('6. 巧币不足：不扣、不解锁、留在确认页');
-S.save.coin = 50;
+S.save.coin = 100;
 delete store[D.shopKey];
 D.pickSkinItem('bgfx', 'petals');
 check('进确认页', S.overlay === 'buy' && S.buyItem.key === 'petals');
 D.buySkinItem();
-check('没扣币', S.save.coin === 50, String(S.save.coin));
+check('没扣币', S.save.coin === 100, String(S.save.coin));
 check('没解锁', !D.ownsItem('bgfx', 'petals'));
 check('仍停在确认页', S.overlay === 'buy', String(S.overlay));
-check('提示里带差额 100', !!S.toast && /还需\s*100/.test(S.toast.text), S.toast ? S.toast.text : 'no toast');
+check('提示里带差额 200', !!S.toast && /还需\s*200/.test(S.toast.text), S.toast ? S.toast.text : 'no toast');
 
 /* ================= 7. 老存档播种 ================= */
 section('7. 老存档：正在用的付费项自动视为已购');
@@ -162,8 +169,8 @@ S.overlay = 'skin'; S.skinTab = 1; S.page = 'home'; S.fade = 1;
 delete store[D.shopKey];
 rec.texts.length = 0;
 step(16);
-const priceTags = rec.texts.filter(t => t.s === '100');
-check('板件页 6 个 100 价签', priceTags.length === 6, String(priceTags.length));
+const priceTags = rec.texts.filter(t => t.s === '200');
+check('板件页 5 个 200 价签', priceTags.length === 5, String(priceTags.length));
 /* 价签在卡片右上角（名称上方 122px），不能压住名称/描述：
  * 每个价签往下 100~140px 必须能找到该卡的名称文字 */
 const names = rec.texts.filter(t => Object.keys(CFG.PIECE_STYLES).some(k => CFG.PIECE_STYLES[k].name === t.s));
@@ -173,9 +180,14 @@ check('价签都在卡片上半部（不压名称/描述）',
 S.skinTab = 0;
 rec.texts.length = 0;
 step(16);
-const bgTags = rec.texts.filter(t => t.s === '150');
-/* v0.68：150 档从 3 套（星夜 / 花瓣 / 初雪）变成 2 套（花瓣 / 初雪） */
-check('背景页 2 个 150 价签', bgTags.length === 2, String(bgTags.length));
+const bgTags = rec.texts.filter(t => t.s === '300');
+check('背景页 5 个 300 价签', bgTags.length === 5, String(bgTags.length));
+S.skinTab = 2;
+rec.texts.length = 0;
+step(16);
+check('底图页 5 个 200 价签',
+  rec.texts.filter(t => t.s === '200').length === 5,
+  String(rec.texts.filter(t => t.s === '200').length));
 
 /* ================= 9. 在线奖励：图标化 ================= */
 section('9. 在线奖励：汉字换图标');

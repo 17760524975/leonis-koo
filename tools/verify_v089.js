@@ -203,7 +203,7 @@ const judgeSrc = src('js/judge.js');
   });
   check('已删：启动页状态字不再上屏', coreSrc.indexOf('text(bt.label') < 0);
   check('保留功能性文案（价格 / 规则 / 状态）',
-    coreSrc.indexOf('带价签的板件需花巧币解锁') >= 0 &&
+    coreSrc.indexOf('带价签的要花巧币解锁') >= 0 &&
     coreSrc.indexOf('通关一关即可上榜') >= 0 &&
     coreSrc.indexOf('邀请的好友需完成任意') >= 0);
 
@@ -214,7 +214,7 @@ const judgeSrc = src('js/judge.js');
     check(f + ' 含 holeTol 注入', s.indexOf("pick('holeTol'") >= 0);
     check(f + ' 含 PIECE_HOLE 文案', s.indexOf('的位置还空着') >= 0);
   });
-  check('版本号 v0.89', CFG.version === 'v0.89', CFG.version);
+  check('版本号 ≥ v0.89', /^v0\.(8[9]|[9-9]\d|\d{2,})$/.test(CFG.version), CFG.version);
   /* 产物是 strip 后的（删注释、折叠空白），不能整文比对；只核关键判据在不在 */
   ['preview/js/judge.js', 'miniprogram/js/judge.js'].forEach(function (f) {
     const s2 = src(f);

@@ -349,6 +349,9 @@
        *   custom 玩家自己起的名字
        * auth 只表示「微信资料已授权」，与 src=wx 不完全等价（授权后改过名仍是 auth=true）。 */
       me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
+      /* v0.90：进主页的微信授权浮层 —— authShown 保证本次启动只问一次，
+       * authBtnRect 是画布上那枚「使用微信昵称头像」的矩形（原生按钮按它定位）。 */
+      authShown: false, authBtnRect: null,
       rankList: null,         // null=未拉取；{list,me,nextResetAt,weekKey}=云榜结果（只放「当前页签」那一份）
       rankErr: '',
       rankLoading: false,
@@ -505,7 +508,9 @@
      * 更新完突然被锁在门外、还要再付一遍巧币，是明显的体验倒退。
      * 不迁移任何未选中的项 —— 没买过的还是没买过。 */
     var SHOP_KEY = 'tangram_shop_v1';
-    var SHOP_MAP = { bgfx: 'BG_FX', pstyle: 'PIECE_STYLES' };
+    /* v0.90：底板材质（BOARD_BG）也进商店 —— 用户定「底图默认奶油漆面，其他 200 巧币」。
+     * kind 名沿用面板热区前缀（boardbg），与 bgfx / pstyle 并列。 */
+    var SHOP_MAP = { bgfx: 'BG_FX', pstyle: 'PIECE_STYLES', boardbg: 'BOARD_BG' };
     function loadShop() {
       var raw = null;
       try { raw = env.storage.get(SHOP_KEY); } catch (e) { raw = null; }
@@ -541,6 +546,9 @@
       if (!loadShop()) writeShop({});
       if (s.bgFx && itemPrice('bgfx', s.bgFx) > 0) grantItem('bgfx', s.bgFx);
       if (s.pieceStyle && itemPrice('pstyle', s.pieceStyle) > 0) grantItem('pstyle', s.pieceStyle);
+      /* v0.90：底图材质开始收费（其余 5 张 200）—— 老玩家正在用的那张记为已购，
+       * 否则更新完当场被锁在自己挑了半年的纸上。 */
+      if (s.boardBg && itemPrice('boardbg', s.boardBg) > 0) grantItem('boardbg', s.boardBg);
     }
 
     /* ---------------- v0.36 全局在线状态 ----------------
@@ -632,7 +640,9 @@
         inviteCount: 0, invitePend: [], inviteGot: [],
         skin: 'warm',
         /* v0.27 视觉升级：三类独立风格，缺省为经典组合 */
-        bgFx: 'geometric',        // v0.31：默认「几何轻舞」（用户指定），全局生效
+        /* v0.90：默认背景回到「暖木微光」（用户指定）。几何轻舞原本是 v0.31 定的默认，
+         * 现在降为 300 巧币的付费项，新玩家不再从它起步。 */
+        bgFx: 'classic',          // 默认「暖木微光」（用户指定），全局生效
         pieceStyle: 'classic',    // 板件样式（见 C.PIECE_STYLES）
         sfxStyle: 'wood',         // 音效风格（v0.77 起不再暴露 UI，恒为木质）
         /* v0.77：对局页底板材质（见 C.BOARD_BG），只换拼图卡纸那张「纸」 */
@@ -655,6 +665,8 @@
         resume: null,
         /* v0.14 玩家资料缓存：断网 / 云端不可用时也能显示自己的昵称头像 */
         profile: null,
+        /* v0.90：进主页授权浮层的「以后再说」时间戳（ms）。0 = 从没拒绝过 */
+        authSkipAt: 0,
         updatedAt: Date.now()        // v0.9：云端合并按这份时间戳判新旧
       };
     }
@@ -701,12 +713,19 @@
               ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
             /* v0.14：老存档没有 profile，留 null 让登录后由云端补 */
             s.profile = (o.profile && typeof o.profile === 'object') ? o.profile : null;
+            /* v0.90：授权浮层的「以后再说」冷却时间戳。不迁就等于每次启动都重新问 ——
+             * 玩家点过的「以后再说」必须记住。 */
+            s.authSkipAt = (typeof o.authSkipAt === 'number') ? o.authSkipAt : 0;
             /* v0.86：皮肤面板删掉「配色」页签（用户要求）—— 配色不再是玩家选项，
              * 存档里遗留的 mint / night 一律回落暖木。不回落的话，老玩家会永远停在
              * 薄荷/夜空那层色罩上，而面板里已经没有入口能改回来。 */
             s.skin = 'warm';
             /* v0.27：老存档缺视觉风格字段 → 缺省经典组合；非法值也收敛，避免渲染分支落空 */
-            s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
+            s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'classic';
+            /* v0.90：几何轻舞从「默认项」变成 300 巧币的付费项。老存档里凡是停在它的，
+             * 一律迁到新默认「暖木微光」—— 它当初是白送的默认值、没有购买记录，
+             * 留着等于「没花钱还在用付费皮肤」，面板上也会显示成已选中的锁项。 */
+            if (s.bgFx === 'geometric') s.bgFx = 'classic';
             s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
             s.sfxStyle = (C.SFX_STYLES && C.SFX_STYLES[o.sfxStyle]) ? o.sfxStyle : 'wood';
             s.boardBg = (C.BOARD_BG && C.BOARD_BG[o.boardBg]) ? o.boardBg : 'cream';
@@ -804,9 +823,11 @@
       }
       s.streakSeen = seen;
       /* v0.31：全局视觉设置优先于「这套存档自己的」设置 —— 四巧板 / 七巧板共用一份。
-       * 没有全局键（首次升级）时保持本档的配色/板件/音效，但背景统一落到「几何轻舞」，
-       * 这就是用户说的「进游戏默认几何轻舞」。 */
-      if (!applyVisualTo(s)) s.bgFx = 'geometric';
+       * 没有全局键（首次升级）时保持本档的配色/板件/音效，但背景统一落到新默认「暖木微光」。
+       * v0.90：默认背景由几何轻舞改成暖木微光；全局键里遗留的 geometric 也要收敛
+       * （它现在是付费项，且当初只是默认值），随后由 init 的 saveVisual() 写回归正。 */
+      if (!applyVisualTo(s)) s.bgFx = 'classic';
+      if (s.bgFx === 'geometric') s.bgFx = 'classic';
       /* v0.71：音效 / 音乐开关同样全局优先；首次升级用当前存档播种全局键 */
       if (!applyAudioPrefsTo(s)) saveAudioPrefs(s.settings);
       /* v0.34：巧币 / 体力一律以全局钱包为准 —— 切数据集不再换余额 */
@@ -923,13 +944,15 @@
         height: h * view.scale
       };
     }
-    /* 只有「设置页开着 + 还没授权 + 平台支持授权」时才需要这个原生按钮 */
+    /* 只有「授权浮层开着 + 还没授权 + 平台支持授权」时才需要这个原生按钮。
+     * v0.90：从设置页挪到进主页的授权浮层（renderAuth 把按钮矩形写进 state.authBtnRect）。 */
     function syncProfileButton() {
       if (!PROFILE || !PROFILE.place) return;
-      var need = state.overlay === 'settings' && profileCanAuth() && !state.me.auth;
+      var r0 = state.authBtnRect;
+      var need = state.overlay === 'auth' && r0 && profileCanAuth() && !state.me.auth;
       if (!need) { hideProfileButton(); return; }
       var P = C.PLAYER;
-      var r = cssRect(C.DESIGN.w / 2, DH() / 2 + P.authBtn.dy, P.authBtn.w, P.authBtn.h);
+      var r = cssRect(r0.x, r0.y, r0.w, r0.h);
       r.label = P.authLabel;
       r.fontSize = Math.round(28 * view.scale);
       try { PROFILE.place(r); } catch (e) { /* 老基础库没有这个 API，退回纯画布按钮 */ }
@@ -953,6 +976,8 @@
           return;
         }
         applyProfile(p);
+        /* v0.90：授权成功了就把浮层收掉，别让玩家还盯着那张卡 */
+        if (state.me.auth && state.overlay === 'auth') { state.overlay = null; hideProfileButton(); }
         toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
         syncProfileButton();
       });
@@ -1359,7 +1384,8 @@
       state.dirty = true;
     }
 
-    /* 云同步状态一句话（设置页显示） */
+    /* 云同步状态一句话。v0.90：设置页那行「云端存档：已同步」已按用户要求删除，
+     * 这个函数只剩调试入口（_debug.netText）与将来可能的云端提示在用。 */
     function netText() {
       /* 已登录优先：云端临时抖动时不要显示成"未开启"，那会让玩家以为存档丢了 */
       if (state.net.ready && (state.net.nick || state.me.nick)) {
@@ -1646,9 +1672,10 @@
       if (state.darkSkin && C.DARK_PAL) { for (k in C.DARK_PAL) COL[k] = C.DARK_PAL[k]; }
       for (k in sk) { if (k !== 'name' && k !== 'dark') COL[k] = sk[k]; }
       /* v0.68：被删掉的四套背景（aurora / stars / rain / nebula）如果还留在存档里，
-       * 就地回落成默认的「几何轻舞」—— 与 readSave 的校验一致，这里是第二道。 */
+       * 就地回落成默认的「暖木微光」—— 与 readSave 的校验一致，这里是第二道。
+       * v0.90：回落目标由几何轻舞改成暖木微光；几何轻舞本身仍可用（现在要花巧币买）。 */
       var fxKey = state.save.bgFx;
-      if (!C.BG_FX || !C.BG_FX[fxKey]) { fxKey = 'geometric'; state.save.bgFx = fxKey; }
+      if (!C.BG_FX || !C.BG_FX[fxKey]) { fxKey = 'classic'; state.save.bgFx = fxKey; }
       var fx = C.BG_FX && C.BG_FX[fxKey];
       state.darkFx = !!(fx && fx.dark);
       if (state.darkFx && C.DARK_PAL) {
@@ -1747,10 +1774,9 @@
       state.dirty = true;
     }
 
-    /* 静态浮层：没有动画也没有倒计时，画一帧就能停（1s 心跳兜住异步数据：头像 / 榜单） */
-    /* settings 特意**不**列入：它的头像/授权状态是异步到达的，
-     * 而且原生授权按钮是浮在画布上的，少画一帧就会露馅。 */
-    var STATIC_OVERLAY = { rank: 1, skin: 1, buy: 1, energy: 1, online: 1, invite: 1 };
+    /* v0.90：v0.62 那份「静态浮层白名单」（rank / skin / buy / energy / online / invite）
+     * 已删除 —— 跳帧会让弹窗底下的背景动画停住再跳步，见 frame() 里的说明。
+     * state.dirty 保留：输入、异步数据到达时仍会置位（现在只作语义标记，不再决定是否重画）。 */
 
     function initSkin() {
       /* v0.27：视觉风格三件套随存档恢复。板件样式/背景特效是纯绘制状态，
@@ -1808,7 +1834,7 @@
      * 购买成功后 key 进全局解锁表，之后两边（四巧/七巧）都是已购状态。 */
     function pickSkinItem(kind, key) {
       if (!itemLocked(kind, key)) {
-        if (kind === 'bgfx') applyBgFx(key); else applyPieceStyle(key);
+        applySkinKind(kind, key);
         return;
       }
       var m = C[SHOP_MAP[kind]], it = m && m[key];
@@ -1817,6 +1843,12 @@
       state.buyItem = { kind: kind, key: key, price: it.price || 0, name: it.name, desc: it.desc };
       state.overlay = 'buy';
     }
+    /* v0.90：三类皮肤项统一应用入口（底图也走这里，别再各写一支分支） */
+    function applySkinKind(kind, key) {
+      if (kind === 'bgfx') applyBgFx(key);
+      else if (kind === 'boardbg') applyBoardBg(key);
+      else applyPieceStyle(key);
+    }
     function buySkinItem() {
       var it = state.buyItem, s = state.save;
       if (!it) { state.overlay = 'skin'; return; }
@@ -1824,7 +1856,7 @@
       s.coin -= it.price;
       persist();                     // 扣币立刻落盘（writeLocal 会同步全局钱包）
       grantItem(it.kind, it.key);
-      if (it.kind === 'bgfx') applyBgFx(it.key); else applyPieceStyle(it.key);
+      applySkinKind(it.kind, it.key);
       state.buyItem = null;
       state.overlay = 'skin';
       env.audio.play('sfx_win');
@@ -2212,8 +2244,9 @@
         else if (page === 'play') env.audio.setScene(bgmSceneKey());
       }
       if (page !== 'play') { state.running = false; }
-      /* v0.14：切页就撤掉盖在画布上的原生授权按钮，别让它留在别的页面上 */
-      if (state.overlay !== 'settings') hideProfileButton();
+      /* v0.14：切页就撤掉盖在画布上的原生授权按钮，别让它留在别的页面上
+       * v0.90：授权按钮跟着授权浮层走（设置页不再有它） */
+      if (state.overlay !== 'auth') hideProfileButton();
       /* v0.6：离开对局页就收掉通关鲜花/结算态，避免下次进来还在飘 */
       if (page !== 'play') { state.win = null; state.flower = null; state.winFx = null; state.petalScene = null; }
       // 进关卡页：优先回到「上次从这一章进的关」，没有记录才跳到当前进度章
@@ -2228,6 +2261,8 @@
           state.lvScroll = 0;
         }
       }
+      /* v0.90：进主页就弹微信授权（用户要求从设置页挪出来） */
+      if (page === 'home') askAuthOnHome();
     }
 
     /* ---------------- v0.26 中途续玩 ----------------
@@ -3537,9 +3572,9 @@
         }
         case 'settings': state.overlay = 'settings'; break;
         case 'close_settings': state.overlay = null; hideProfileButton(); break;
-        /* v0.14 玩家资料 */
-        case 'profile_auth': requestProfile(); break;
-        case 'profile_rename': renameProfile(); break;
+        /* v0.90 进主页的微信授权浮层（原「设置页资料按钮」已下线） */
+        case 'auth_ok': requestProfile(); break;
+        case 'auth_skip': closeAuthPrompt(true); break;
         case 'toggle_sfx':
           state.settingsFx = !state.settingsFx;
           state.save.settings.sfx = state.settingsFx;
@@ -3691,8 +3726,10 @@
           }
           /* v0.27：皮肤面板页签 + 三类风格项（前缀统一分发） */
           if (id.indexOf('skin_tab_') === 0) { state.skinTab = +id.slice(9) || 0; break; }
-          /* v0.77：底图页签的 6 张材质（不带前缀的老写法 sfx_ 一并作废） */
-          if (id.indexOf('boardbg_') === 0) { applyBoardBg(id.slice(8)); break; }
+          /* v0.77：底图页签的 6 张材质（不带前缀的老写法 sfx_ 一并作废）
+           * v0.90：底图也开始收费 —— 和背景 / 板件一样先查解锁状态，
+           * 已锁的进购买确认页，不再一点就换纸。 */
+          if (id.indexOf('boardbg_') === 0) { pickSkinItem('boardbg', id.slice(8)); break; }
           /* v0.39：付费项先查解锁状态 —— 已锁的进确认页，没锁的直接应用 */
           if (id.indexOf('bgfx_') === 0) { pickSkinItem('bgfx', id.slice(5)); break; }
           if (id.indexOf('pstyle_') === 0) { pickSkinItem('pstyle', id.slice(7)); break; }
@@ -7512,23 +7549,9 @@
        * 拖动时只有正在动的那块每帧新增 2 个 key。坐标取整到 1px，肉眼无差。 */
       var GK = 'pc|' + pstyle + '|' + Math.round(px0) + '|' + Math.round(py0) + '|' +
         Math.round(px1) + '|' + Math.round(py1);
-      if (pstyle === 'candy' || pstyle === 'pastel') {
-        // 糖果/马卡龙：斜向明→暗渐变，顶部加一层柔亮
-        ctx.fillStyle = grad(GK + '|c', function () {
-          var cg = ctx.createLinearGradient(px0, py0, px1, py1);
-          if (pstyle === 'candy') {
-            cg.addColorStop(0, 'rgba(255,255,255,0.42)');
-            cg.addColorStop(0.45, 'rgba(255,255,255,0.02)');
-            cg.addColorStop(1, 'rgba(0,0,0,0.18)');
-          } else {
-            cg.addColorStop(0, 'rgba(255,255,255,0.30)');
-            cg.addColorStop(0.6, 'rgba(255,255,255,0)');
-            cg.addColorStop(1, 'rgba(255,255,255,0.12)');
-          }
-          return cg;
-        });
-        ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
-      } else if (pstyle === 'wood') {
+      /* v0.90：糖果 / 马卡龙 / 金属三套板件已按用户要求删除（看不出区别），
+       * 对应的纹理分支一并移除，不是隐藏。 */
+      if (pstyle === 'wood') {
         // 原木：沿 y 方向的细密木纹条 + 顶部受光
         ctx.fillStyle = grad(GK + '|w', function () {
           var wg = ctx.createLinearGradient(px0, py0, px1, py0);
@@ -7558,22 +7581,6 @@
         var cmx = (px0 + px1) / 2, cmy = (py0 + py1) / 2;
         ctx.beginPath(); ctx.moveTo(px0, cmy); ctx.lineTo(cmx, py0); ctx.lineTo(px1, cmy);
         ctx.moveTo(cmx, py0); ctx.lineTo(cmx, py1); ctx.stroke();
-      } else if (pstyle === 'metal') {
-        // v0.28 金属：多档明暗横带模拟拉丝反光
-        ctx.fillStyle = grad(GK + '|m', function () {
-          var mg = ctx.createLinearGradient(px0, py0, px0, py1);
-          mg.addColorStop(0, 'rgba(255,255,255,0.55)');
-          mg.addColorStop(0.22, 'rgba(0,0,0,0.20)');
-          mg.addColorStop(0.46, 'rgba(255,255,255,0.28)');
-          mg.addColorStop(0.70, 'rgba(0,0,0,0.16)');
-          mg.addColorStop(1, 'rgba(255,255,255,0.34)');
-          return mg;
-        });
-        ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
-        ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
-        for (var my = py0 + 3; my < py1; my += 4) {
-          ctx.beginPath(); ctx.moveTo(px0, my); ctx.lineTo(px1, my); ctx.stroke();
-        }
       } else if (pstyle === 'jade') {
         // v0.28 玉石：柔和云纹 + 边缘内阴影，温润感
         ctx.fillStyle = grad(GK + '|j', function () {
@@ -7639,7 +7646,6 @@
       ctx.lineWidth = glowing ? C.PIECE.strokeW + 0.6 : C.PIECE.strokeW;
       ctx.strokeStyle = glowing ? def.color
         : pstyle === 'crystal' ? 'rgba(255,255,255,0.85)'
-        : pstyle === 'metal' ? 'rgba(255,255,255,0.55)'
         : (def.stroke || '#000000');
       ctx.lineJoin = 'round';
       ctx.stroke();
@@ -8809,74 +8815,40 @@
     }
 
 
+    /* v0.90 设置页改版（用户三条要求一次落地）：
+     *   ① 关闭按钮换成和其他弹窗一致的红色圆叉（sheetClose），不再是底部金色大按钮；
+     *   ② 去掉「云端存档：已同步」那行小字 —— 解释性文案统一清掉；
+     *   ③ 授权与改昵称都不在这里做了：微信授权改到「进主页就弹」（见 renderAuth），
+     *      改昵称功能按用户要求删除。设置页只剩「我是谁 + 两个开关」。
+     * 卡片高度随内容收缩（812 → 600），不再留一大截空白。 */
     function renderSettings() {
       var P = C.PLAYER;
-      ctx.fillStyle = COL.mask;
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
-      /* v0.14：加了一张「玩家资料」卡 + 一个授权按钮，卡片从 620 长到 812。
-       * 设计稿 1624 高，卡片上下各留 406，仍不会压到安全区。 */
-      drawCard(C.DESIGN.w / 2, DH() / 2, 588, 812, 32);
-      var cy = DH() / 2;
-      /* v0.76：标题搬到卡顶做成木牌，卡内原来那行 44px 大字的位置让给资料卡 */
-      titlePlate('设置', C.DESIGN.w / 2, cy - 406, 214, 84, 40);
+      /* 授权浮层的原生按钮绝不能留在设置页上（两个浮层都在画布之上，原生层不会被遮罩盖住） */
+      hideProfileButton();
+      var CH = 600, cxs = C.DESIGN.w / 2;
+      var cy = sheetBg(588, CH);
+      /* v0.76：标题是压住卡顶边的木牌 */
+      titlePlate('设置', cxs, cy - CH / 2, 214, 84, 40);
 
-      /* ---- 玩家资料卡：头像 + 昵称 + 一行状态 ---- */
-      var cw = P.card.w, ch = P.card.h, ccy = cy + P.card.dy;
-      rr(C.DESIGN.w / 2 - cw / 2, ccy - ch / 2, cw, ch, 24);
-      /* v0.47：底走 COL.surface —— 原来是写死的浅米色，深色皮肤下昵称/状态
-       * 两行近白字压上去完全看不见（和排行榜同一类问题）。 */
+      /* ---- 玩家资料卡：头像 + 昵称（只读，没有改名入口） ---- */
+      var cw = P.card.w, ch = 160, ccy = cy - 166;
+      rr(cxs - cw / 2, ccy - ch / 2, cw, ch, 24);
+      /* v0.47：底走 COL.surface —— 深色皮肤下才有正确的对比度 */
       ctx.fillStyle = COL.surface; ctx.fill();
-      var ax = C.DESIGN.w / 2 - cw / 2 + 34 + P.card.avatarR;
+      var ax = cxs - cw / 2 + 34 + P.card.avatarR;
       drawAvatar(ax, ccy, P.card.avatarR, meNick(), meAvatarUrl(), COL.gold);
       var nx = ax + P.card.avatarR + P.card.gap;
-      /* 主按钮已经叫「改昵称」时，卡片右上角就不再重复一个入口 */
-      var authable = profileCanAuth() && !state.me.auth;
-      var ebx = C.DESIGN.w / 2 + cw / 2 - 74;
-      var nickMaxW = authable ? (ebx - nx - 16) : (C.DESIGN.w / 2 + cw / 2 - 24 - nx);
       /* v0.49：资料卡与排行榜同属「内容面」，字色必须跟着面走 */
-      var cardInk = inkOnSurface(false, false);
-      var cardSub = inkOnSurface(false, true);
-      textFit(meNick(), nx, ccy - 26, 30, cardInk, 'left', '700', nickMaxW);
-      if (authable) {
-        text(P.editLabel, ebx, ccy - 26, 20,
-          bestInk(COL.surface, COL.card, [COL.goldDeep, COL.inkOnLight || '#202A36']), 'center', '600');
-        addHit(ebx, ccy - 26, 120, 56, 'profile_rename');
-      }
-      textFit(profileStateText(), nx, ccy + 22, 18,
-        state.me.err ? bestInk(COL.surface, COL.card, [COL.dangerText, cardInk])
-          : cardSub, 'left', null, C.DESIGN.w / 2 + cw / 2 - 24 - nx);
+      textFit(meNick(), nx, ccy + 1, 32, inkOnSurface(false, false), 'left', '700',
+        cxs + cw / 2 - 24 - nx);
 
-      /* ---- 主操作：未授权 → 用微信昵称头像；已授权 / 不支持 → 改昵称 ---- */
-      var b1 = { id: authable ? 'profile_auth' : 'profile_rename',
-        x: C.DESIGN.w / 2, y: cy + P.authBtn.dy,
-        w: P.authBtn.w, h: P.authBtn.h,
-        label: authable ? P.authLabel : (state.me.auth ? '改昵称' : P.editLabel),
-        variant: 'secondary', size: 26 };
-      addHit(b1.x, b1.y, b1.w, b1.h, b1.id);
-      drawButton(b1);
-      /* v0.14：能授权时，真正的点击目标是一枚盖在画布按钮上的原生 UserInfoButton
-       * （wx.createUserInfoButton 必须由用户点原生按钮才弹授权，画布手势不算）。 */
-      syncProfileButton();
-
-      /* v0.26：设置页不再提供「重置进度」。
-       * 玩家不该在设置里一键把整个游戏清零 —— 这是不可逆的破坏性操作，
-       * 放哪个层级都容易误触，误触一次等于从头再来。
-       * 教学也不再依赖它：第 1 关永远是教学形式（见 makeTutorial），
-       * 想复习直接点进第 1 关就行，不需要"重置"这种核弹。 */
-      var r2 = { id: 'close_settings', x: C.DESIGN.w / 2, y: cy + 246, w: 340, h: 92, label: '关闭', variant: 'primary', size: 32 };
-      addHit(r2.x, r2.y, r2.w, r2.h, 'close_settings');
-      drawButton(r2);
-
-      /* v0.9：让玩家看得见「我的进度已存到云上」——这是接云开发后的信任基础 */
-      text('云端存档：' + netText(), C.DESIGN.w / 2, cy - 38, 19,
-        state.net.err ? (COL.dangerText || '#E5484D') : COL.textSub, 'center');
-
+      /* v0.26：设置页不提供「重置进度」（不可逆操作，误触一次等于从头再来） */
       var rows = [
         { label: '音效', id: 'toggle_sfx', on: state.settingsFx },
         { label: '音乐', id: 'toggle_bgm', on: state.settingsBgm }
       ];
       for (var i = 0; i < rows.length; i++) {
-        var y = cy + 40 + i * 110;
+        var y = cy - 16 + i * 110;
         text(rows[i].label, 190, y, 32, COL.text, 'left');
         // 开关
         var sw = 108, sh = 56, sx = 480;
@@ -8888,6 +8860,58 @@
         ctx.fillStyle = '#FFFFFF'; ctx.fill();
         addHit(sx + sw / 2, y, sw + 40, 88, rows[i].id);
       }
+      /* 底部红色圆叉：与排行榜 / 皮肤 / 邀请等所有弹窗同一套关闭件 */
+      sheetClose(cy + CH / 2 - 56, 'close_settings');
+    }
+
+    /* ==================== v0.90 进主页的微信授权 ====================
+     * 用户要求「获取微信用户登录授权改为进入游戏主页就调用，不要在设置里授权」。
+     *
+     * 平台限制（写下来免得以后有人以为可以更「自动」）：小游戏从 2022-10-25 起
+     * 拿不到静默资料，唯一入口是 wx.createUserInfoButton —— 必须玩家亲手点那枚
+     * 原生按钮才会弹授权，画布手势、启动代码都不算。所以这里的做法是：
+     * 进主页 → 弹一张极简卡片，把原生授权按钮摆在卡片中间当作主操作。
+     * 玩家点了就拿到昵称头像，点「以后再说」则 7 天后才会再问一次
+     * （authSkipAt 存进存档，避免每次启动都堵在脸上）。 */
+    var AUTH_RETRY_MS = 7 * 24 * 3600 * 1000;
+
+    function wantAuthPrompt() {
+      if (!profileCanAuth() || state.me.auth) return false;
+      if (state.authShown) return false;               // 本次启动只问一次
+      var skipAt = state.save.authSkipAt || 0;
+      return !(skipAt && (Date.now() - skipAt) < AUTH_RETRY_MS);
+    }
+    function askAuthOnHome() {
+      if (!wantAuthPrompt()) return;
+      state.authShown = true;
+      state.overlay = 'auth';
+    }
+    function closeAuthPrompt(skipDays) {
+      if (skipDays) { state.save.authSkipAt = Date.now(); persist(); }
+      if (state.overlay === 'auth') state.overlay = null;
+      hideProfileButton();
+    }
+
+    function renderAuth() {
+      var cxs = C.DESIGN.w / 2, CH = 500, cy = sheetBg(600, CH);
+      titlePlate('微信登录', cxs, cy - CH / 2, 220, 84, 40);
+      drawAvatar(cxs, cy - 142, 54, meNick(), meAvatarUrl(), COL.gold);
+      textFit(meNick(), cxs, cy - 54, 30, COL.text, 'center', '700', 420);
+      text('用微信头像昵称，和朋友一起上榜', cxs, cy - 14, 22, COL.textSub, 'center');
+
+      /* 主操作：画布按钮只是「底」，真正接收点击的是盖在上面的原生按钮 */
+      var P0 = C.PLAYER, bx = cxs, by = cy + 60;
+      var bw = P0.authBtn.w || 420, bh = P0.authBtn.h || 96;
+      drawButton({ id: 'auth_ok', x: bx, y: by, w: bw, h: bh,
+        label: C.PLAYER.authLabel, variant: 'secondary', size: 26 });
+      addHit(bx, by, bw, bh, 'auth_ok');
+      state.authBtnRect = { x: bx, y: by, w: bw, h: bh };
+      syncProfileButton();
+
+      /* 放弃入口做成一行文字：两个一模一样的胶囊按钮会让「以后再说」看起来
+       * 和主操作同等重要，反而把玩家劝退。 */
+      text('以后再说', cxs, cy + 158, 26, COL.textSub, 'center', '600');
+      addHit(cxs, cy + 158, 220, 72, 'auth_skip');
     }
 
     /* ==================== v0.5 弹窗 ==================== */
@@ -9451,8 +9475,8 @@
     }
     /* 板件图标的预览色：与皮肤面板同一套固定色板，霓虹 / 水晶才一眼可辨 */
     var PS_ICON_COL = {
-      classic: '#4FA8E0', candy: '#F5A623', wood: '#C08850', neon: '#8A6BF0',
-      pastel: '#F5A0B8', crystal: '#3E9BD6', metal: '#98A6B4', jade: '#3FAF7C', glow: '#57D48C'
+      classic: '#4FA8E0', wood: '#C08850', neon: '#8A6BF0',
+      crystal: '#3E9BD6', jade: '#3FAF7C', glow: '#57D48C'
     };
     /* 单个奖励图标：巧币 / 体力 / 查找道具直接用游戏里那套徽章图标；
      * 板件 / 背景没有现成图标，这里画「能认出是什么」的小样 ——
@@ -9768,9 +9792,11 @@
           text(C.PIECE_STYLES[k].name, x, y + 46, 22, COL.text, 'center', '600');
           text(C.PIECE_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
         }, 'pstyle_');
-        /* v0.39：第 2 行起带价签 —— 说清「要花钱」和「只花一次」 */
-        text('带价签的板件需花巧币解锁 · 买一次四巧 / 七巧都能用',
-          C.DESIGN.w / 2, top + CH - 92, 20, COL.textSub, 'center');
+        /* v0.39：第 2 行起带价签 —— 说清「要花钱」和「只花一次」
+         * v0.90：板件只剩 2 行（6 套），原来写死的 top+CH-92 会贴到关闭圆叉上，
+         * 改成按网格底边定位：网格最后一行底 + 44。 */
+        text('带价签的要花巧币解锁 · 买一次四巧 / 七巧都能用',
+          C.DESIGN.w / 2, gridTop + (rows0 - 1) * 182 + 168 + 44, 20, COL.textSub, 'center');
 
       } else {
         /* v0.77：音效页 → 底图页。音效只保留一套（见 config.AUDIO），不再让玩家挑音色；
@@ -9832,6 +9858,23 @@
         ctx.save(); rr(px - 90, py - 60, 180, 120, 16); ctx.clip();
         drawFxPreview(mode, px, py);
         ctx.restore();
+      } else if (it.kind === 'boardbg') {
+        /* v0.90：底图材质直接铺贴图（与面板缩略图同一套 cover 取样），所见即所得 */
+        rr(px - 90, py - 60, 180, 120, 16);
+        ctx.fillStyle = COL.board; ctx.fill();
+        var bbimg = env.images && env.images['board_' + it.key];
+        if (bbimg) {
+          ctx.save(); rr(px - 90, py - 60, 180, 120, 16); ctx.clip();
+          var bW = bbimg.width || 1, bH = bbimg.height || 1;
+          var bS = Math.max(180 / bW, 120 / bH) * 1.6;
+          ctx.drawImage(bbimg, px - bW * bS / 2, py - bH * bS / 2, bW * bS, bH * bS);
+          ctx.globalAlpha = 0.5;
+          ctx.fillStyle = (C.BOARD_BG[it.key] || {}).veil || 'rgba(255,250,240,0.1)';
+          ctx.fillRect(px - 90, py - 60, 180, 120);
+          ctx.restore();
+        }
+        ctx.lineWidth = 1.5; ctx.strokeStyle = COL.line;
+        rr(px - 90, py - 60, 180, 120, 16); ctx.stroke();
       } else {
         rr(px - 90, py - 60, 180, 120, 16);
         ctx.fillStyle = COL.card; ctx.fill();
@@ -9869,7 +9912,9 @@
      * v0.39：带 price 且未解锁的项在卡片右上角挂一枚巧币价签；
      * 解锁后价签消失，选中时该位置换回对勾（两者不会同时出现）。 */
     function drawSkinGrid(keys, gridTop, curKey, drawCell, idPrefix) {
-      var kind = idPrefix === 'bgfx_' ? 'bgfx' : (idPrefix === 'pstyle_' ? 'pstyle' : null);
+      var kind = idPrefix === 'bgfx_' ? 'bgfx'
+        : idPrefix === 'pstyle_' ? 'pstyle'
+        : idPrefix === 'boardbg_' ? 'boardbg' : null;
       var cols = 3, cw = 178, ch = 168, gx = 14, gy = 14;
       var startX = C.DESIGN.w / 2 - (cols * cw + (cols - 1) * gx) / 2 + cw / 2;
       for (var i = 0; i < keys.length; i++) {
@@ -9989,11 +10034,7 @@
       } else ctx.fillStyle = color;
       ctx.fill(); ctx.shadowBlur = qShadow(0);
       ctx.save(); ctx.clip();
-      if (style === 'candy' || style === 'pastel') {
-        var g = ctx.createLinearGradient(-r, -r, r, r);
-        g.addColorStop(0, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(0,0,0,0.18)');
-        ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
-      } else if (style === 'wood') {
+      if (style === 'wood') {
         ctx.strokeStyle = 'rgba(90,52,20,0.18)'; ctx.lineWidth = 1;
         for (var yy = -r; yy < r; yy += 5) { ctx.beginPath(); ctx.moveTo(-r, yy); ctx.lineTo(r, yy); ctx.stroke(); }
       } else if (style === 'crystal') {
@@ -10003,10 +10044,6 @@
         ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.4;
         ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(0, -r); ctx.lineTo(r, 0);
         ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
-      } else if (style === 'metal') {
-        var mg = ctx.createLinearGradient(0, -r, 0, r);
-        mg.addColorStop(0, 'rgba(255,255,255,0.6)'); mg.addColorStop(0.4, 'rgba(0,0,0,0.22)');
-        mg.addColorStop(1, 'rgba(255,255,255,0.4)'); ctx.fillStyle = mg; ctx.fillRect(-r, -r, r * 2, r * 2);
       } else if (style === 'jade') {
         var jg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r * 2);
         jg.addColorStop(0, 'rgba(255,255,255,0.45)'); jg.addColorStop(1, 'rgba(10,70,50,0.24)');
@@ -10057,6 +10094,7 @@
       if (state.overlay === 'result') renderResult();
       else if (state.overlay === 'rank') renderRank();
       else if (state.overlay === 'settings') renderSettings();
+      else if (state.overlay === 'auth') renderAuth();
       else if (state.overlay === 'fail') renderFail();
       else if (state.overlay === 'hint') renderHint();
       else if (state.overlay === 'qhint') renderQHint();
@@ -10132,8 +10170,9 @@
       LAY.BOARD.y = BASE_BOARD_Y + nudge;
       LAY.BOARD.h = BASE_BOARD_H - nudge;
       view.boardNudge = nudge;
-      /* v0.14：原生授权按钮同理，重算一次位置（不然转屏后会错位） */
-      if (state.overlay === 'settings') syncProfileButton();
+      /* v0.14：原生授权按钮同理，重算一次位置（不然转屏后会错位）
+       * v0.90：按钮现在挂在进主页的授权浮层上 */
+      if (state.overlay === 'auth') syncProfileButton();
       clearGrads();                  // v0.62：尺寸变了（转屏 / 分屏），按尺寸缓存的渐变作废
       clearTextW();
       var cv = ctx.canvas;
@@ -10147,7 +10186,8 @@
     /* ---------------- 启动 ---------------- */
     var lastT = 0;
     var fpsAvg = 0;
-    var lastPaint = 0, lastScene = '';   // v0.62：静态浮层跳帧用
+    /* v0.90：低帧率判定的滞回计数器（见 frame() 里的注释） */
+    var lowStreak = 0, highStreak = 0;
     /* v0.66：改用 globalThis —— 旧写法里的 root 在 factory 作用域内并不存在，
      * 只因为浏览器/微信一定有 requestAnimationFrame 短路掉它才没暴露；
      * 在任何没有 rAF 的宿主（Node 自检脚本）里会直接 ReferenceError。 */
@@ -10164,39 +10204,39 @@
       if (!(dt > 0)) dt = 0;
       if (dt > 64) dt = 64;
       lastT = ts;
-      /* v0.3.4 A4a 降级：平滑帧间隔 >25ms（<40fps）→ 卫星花 6→3、关自转 */
+      /* v0.3.4 A4a 降级：平滑帧间隔 >25ms（<40fps）→ 卫星花 6→3、关自转。
+       * v0.90 修「弹窗一开背景就一卡一卡」：旧版是单阈值 + 0.1 的 EMA，
+       * fps 只要在 40 上下抖，lowFps 就会逐帧翻转 —— 每翻一次，
+       * 粒子数就在「全量 / 减半」之间跳一次（drawFxLayer 的 step、drawHomeGlow 的 n），
+       * 视觉上正是「一卡一卡」。改成带滞回的两档：
+       *   连续 15 帧都慢于 26ms 才降档，连续 40 帧都快于 20ms 才升档，
+       *   中间带（20~26ms）不动 —— 档位切换最多一秒一次，不会再抖。 */
       fpsAvg = fpsAvg ? fpsAvg * 0.9 + dt * 0.1 : dt;
-      state.lowFps = fpsAvg > 25;
+      if (fpsAvg > 26) { lowStreak++; highStreak = 0; }
+      else if (fpsAvg < 20) { highStreak++; lowStreak = 0; }
+      else { lowStreak = 0; highStreak = 0; }
+      if (!state.lowFps && lowStreak >= 15) { state.lowFps = true; lowStreak = 0; }
+      else if (state.lowFps && highStreak >= 40) { state.lowFps = false; highStreak = 0; }
       update(dt);
       var dpr = view.dpr || 1;
 
-      /* v0.62 空转跳帧：设置 / 排行榜 / 皮肤 / 商店等**静态浮层**没有动画也没有倒计时，
-       * 画一帧就可以停。Canvas 内容会保留，所以停画不会黑屏。
-       * 保底 1s 重画一次，兜住异步到达的数据（头像 / 榜单 / 云端余额）。
-       * 主页 / 关卡列表 / 对局都有持续动画与倒计时，不在这个分支里。 */
-      var sceneKey = state.page + '/' + (state.overlay || '');
-      var staticScene = !!(state.overlay && STATIC_OVERLAY[state.overlay]);
-      var need = true;
-      if (staticScene && sceneKey === lastScene && !state.dirty && !state.toast &&
-          !state.winFx && state.fade >= 1 && dt < 64 && (ts - lastPaint) < 1000) {
-        need = false;
+      /* v0.90：撤掉 v0.62 的「静态浮层跳帧」。
+       * 跳帧的代价是背景动画彻底停住 —— 粒子时钟跟着绘制走（drawFxLayer 里 F.t += dt），
+       * 不画就不推进，于是 1s 心跳补画一帧时粒子跳一大步，看着就是「一卡一卡」。
+       * 弹窗底下本来就是会动的主页背景（光晕呼吸 + 11s 一次的柔光扫过 + 粒子），
+       * 只要弹窗做半透明遮罩，背景就必须每帧重画；省掉的那点填充率不值这个手感。 */
+      state.dirty = false;
+      /* v0.31：先把整块画布铺成当前皮肤的深底色，再上设计坐标系。
+       * 细长屏（宽受限）时 oy=0 不会留边；方屏 / 平板（高受限）左右会有 ox>0 的边，
+       * 这一层保证那些边也是游戏底色，而不是页面默认的米白色。 */
+      var cv0 = ctx.canvas;
+      if (cv0 && cv0.width && cv0.height) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
+        ctx.fillRect(0, 0, cv0.width, cv0.height);
       }
-      if (need) {
-        lastScene = sceneKey;
-        lastPaint = ts;
-        state.dirty = false;
-        /* v0.31：先把整块画布铺成当前皮肤的深底色，再上设计坐标系。
-         * 细长屏（宽受限）时 oy=0 不会留边；方屏 / 平板（高受限）左右会有 ox>0 的边，
-         * 这一层保证那些边也是游戏底色，而不是页面默认的米白色。 */
-        var cv0 = ctx.canvas;
-        if (cv0 && cv0.width && cv0.height) {
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
-          ctx.fillRect(0, 0, cv0.width, cv0.height);
-        }
-        ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
-        render();
-      }
+      ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
+      render();
       rafFn(frame);
     }
 
@@ -10220,8 +10260,15 @@
         try { PROFILE.restore(state.save.profile || null); } catch (e) {}
       }
       if (profileOn() && PROFILE.onChange) {
-        /* 平台层异步变化（已授权用户静默刷新到头像、或授权成功后回调） */
-        PROFILE.onChange(function (p) { applyProfile(p); syncProfileButton(); });
+        /* 平台层异步变化（已授权用户静默刷新到头像、或授权成功后回调）
+         * v0.90：原生授权按钮点成功后也走这条路 —— 授权到手就把授权浮层收掉。 */
+        PROFILE.onChange(function (p) {
+          applyProfile(p);
+          if (state.me.auth && state.overlay === 'auth') {
+            state.overlay = null; hideProfileButton(); toast('已使用微信昵称头像');
+          }
+          syncProfileButton();
+        });
       }
       /* v0.65：头像图加载完成要立刻重绘。榜单有 7~8 个远端头像，
        * 旧版只能等 1s 保底重画时集体补上 —— 打开榜单头一秒全是"首字头像"，

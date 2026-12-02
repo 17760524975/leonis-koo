@@ -102,7 +102,7 @@ S.skinTab = 0; draw();
 section('B. 三页内容各就各位，页签等宽等距');
 const pages = [
   { tab: 0, rese: /^bgfx_/, n: 6, name: '背景' },
-  { tab: 1, rese: /^pstyle_/, n: 9, name: '板件' },
+  { tab: 1, rese: /^pstyle_/, n: 6, name: '板件' },   // v0.90：删掉糖果/马卡龙/金属 → 6 套
   { tab: 2, rese: /^boardbg_/, n: 6, name: '底图' }
 ];
 pages.forEach(p => {

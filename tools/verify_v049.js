@@ -259,10 +259,10 @@ function drawSettings(skin) {
   check(`${skin}：设置页昵称对比度 ≥ 4.5`,
     !!name && contrast(name.color, F.card) >= 4.5,
     name ? `${name.s}=${name.color} c=${f2(contrast(name.color, F.card))}` : '没找到昵称');
-  const namer = rec.texts.find(t => t.s === '改昵称');
-  check(`${skin}：「改昵称」对比度 ≥ 3`,
-    !!namer && contrast(namer.color, F.card) >= 3,
-    namer ? namer.color + ' c=' + f2(contrast(namer.color, F.card)) : '没找到');
+  /* v0.90：改昵称入口与「云端存档」文案都按用户要求删掉了，这里反过来验它们不在 */
+  check(`${skin}：设置页没有「改昵称」入口`, !rec.texts.some(t => t.s === '改昵称'));
+  check(`${skin}：设置页没有「云端存档」文案`,
+    !rec.texts.some(t => t.s.indexOf('云端存档') >= 0));
 });
 
 /* 邀请面板的进度数字画在「轨道」上：深色皮肤的轨道是**浅半透明**，

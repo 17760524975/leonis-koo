@@ -209,7 +209,7 @@ check('已经不再引用 dusk 的任何渲染分支',
   !/skin_dusk|SKINS\.dusk|COLORS\.dusk/.test(coreSrc));
 S.skinTab = 1; step(16);
 const psCells = D.hitList().filter(h => /^pstyle_/.test(h.id));
-check('板件页 9 个格子（删掉的款式不再露面）', psCells.length === 9,
+check('板件页 6 个格子（v0.90 又删了糖果/马卡龙/金属）', psCells.length === 6,
   psCells.map(h => h.id).join(','));
 
 /* ================= G. 老存档回落 ================= */

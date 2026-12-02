@@ -115,7 +115,8 @@ screen.w = 1260; screen.h = 2800; game.resize(); step(16);
 
 /* ================= 2. 视觉设置全局化 ================= */
 console.log('\n==== 2. 皮肤类设置作用于整个游戏 ====');
-check('默认背景是「几何轻舞」', S.save.bgFx === 'geometric', S.save.bgFx);
+/* v0.90：默认背景改为「暖木微光」，几何轻舞降为 300 巧币的付费项 */
+check('默认背景是「暖木微光」', S.save.bgFx === 'classic', S.save.bgFx);
 check('全局视觉键已写入', !!store.tangram_visual_v1, String(store.tangram_visual_v1).slice(0, 80));
 
 D.applySkin('mint');

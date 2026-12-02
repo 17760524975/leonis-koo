@@ -44,6 +44,8 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
           s.boot.ended = false; s.boot.real = 0; g.bootDone = function () {};
         }
         else if (want === 'home') { s.page = 'home'; s.overlay = null; }
+        /* v0.90：进主页的微信授权浮层（浏览器里没有 wx，只画卡片本身） */
+        else if (want === 'auth') { s.page = 'home'; s.overlay = 'auth'; }
         else if (want === 'settings') { s.page = 'home'; D.fireBtn('settings'); }
         else if (want === 'shop') { s.page = 'home'; D.fireBtn('entry_skin'); }
         /* v0.86：配色页签已删，页签序号整体前移（0 背景 / 1 板件 / 2 底图） */

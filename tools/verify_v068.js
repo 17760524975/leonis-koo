@@ -122,19 +122,19 @@ check('旧 key 也不会画出全屏深色底', darkFull.every(r => {
 }), darkFull.map(r => r.fill).join(' | ') || 'none');
 
 /* ================= D. 老存档回落 ================= */
-section('D. 老存档 bgFx 指向被删项 → 回落几何轻舞');
+section('D. 老存档 bgFx 指向被删项 → 回落暖木微光');
 const colBefore = game._debug.COLORS.bg;
 GONE.forEach(k => {
   S.save.bgFx = k;
   D.applySkin('warm');                 // 任何换肤都会触发 refreshPalette
-  check(`[${k}] 存档被改写为 geometric`, S.save.bgFx === 'geometric', S.save.bgFx);
+  check(`[${k}] 存档被改写为 classic`, S.save.bgFx === 'classic', S.save.bgFx);  // v0.90：默认改暖木微光
   check(`[${k}] 配色没被拽走`, game._debug.COLORS.bg === CFG.SKINS.warm.bg, colBefore);
 });
 /* 视觉键里存着旧值也不行：applyVisualTo 查不到就跳过，不覆盖默认值 */
 store['tangram_visual_v1'] = JSON.stringify({ skin: 'warm', bgFx: 'nebula',
   pieceStyle: 'classic', sfxStyle: 'wood' });
 D.useSet('tangram7'); step(16);
-check('全局视觉键里的旧值不覆盖默认值', S.save.bgFx === 'geometric', S.save.bgFx);
+check('全局视觉键里的旧值不覆盖默认值', S.save.bgFx === 'classic', S.save.bgFx);
 D.useSet('tangram4'); step(16);
 
 /* ================= E. 商店：买过被删项也不出错 ================= */

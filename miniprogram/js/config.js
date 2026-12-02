@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.89',
+version: 'v0.90',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -347,8 +347,8 @@ nickMax: 12,
 defaultName: '巧手',
 authLabel: '使用微信昵称头像',
 editLabel: '改昵称',
-card: { w: 496, h: 168, dy: -246, avatarR: 46, gap: 20 },
-authBtn: { w: 340, h: 76, dy: -104 },
+card: { w: 496, h: 160, dy: -166, avatarR: 46, gap: 20 },
+authBtn: { w: 420, h: 96, dy: 0 },
 rankAvatarR: 26
 },
 ADS: {
@@ -457,7 +457,7 @@ tiers: [
 { n: 2, energy: 20, pstyle: 'neon', label: '20 体力 + 霓虹板件' },
 { n: 3, pstyle: 'crystal', bgfx: 'bubbles', label: '水晶板件 + 泡泡漂浮背景' },
 { n: 4, hint: 1, energy: 10, label: '1 查找道具 + 10 体力' },
-{ n: 5, pstyle: 'pastel', energy: 10, label: '马卡龙板件 + 10 体力' },
+{ n: 5, pstyle: 'jade', energy: 10, label: '玉石板件 + 10 体力' },
 { n: 6, hint: 1, coin: 50, label: '1 查找道具 + 50 巧币' },
 { n: 7, hint: 1, bgfx: 'petals', label: '1 查找道具 + 花瓣飘落背景' },
 { n: 8, pstyle: 'glow', hint: 1, label: '荧光板件 + 1 查找道具' }
@@ -536,11 +536,11 @@ tint: 'rgba(112,98,205,0.18)'
 },
 BG_FX: {
 classic: { name: '暖木微光', desc: '原版柔光', mode: 'glow' },
-bubbles: { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 100 },
-petals: { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals', price: 150 },
-geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric' },
-snow: { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow', price: 150 },
-firefly: { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 100 }
+bubbles: { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 300 },
+petals: { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals', price: 300 },
+geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric', price: 300 },
+snow: { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow', price: 300 },
+firefly: { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 300 }
 },
 BG_FX_PARTS: {
 bubbles: { count: 32 },
@@ -551,22 +551,19 @@ firefly: { count: 40 }
 },
 PIECE_STYLES: {
 classic: { name: '经典', desc: '纯色白边' },
-candy: { name: '糖果', desc: '糖果渐变' },
-wood: { name: '原木', desc: '木质纹理' },
-neon: { name: '霓虹', desc: '暗底发光', price: 100 },
-pastel: { name: '马卡龙', desc: '柔和粉彩', price: 100 },
-crystal: { name: '水晶', desc: '通透高光棱面', price: 100 },
-metal: { name: '金属', desc: '拉丝银灰光泽', price: 100 },
-jade: { name: '玉石', desc: '温润云纹玉质', price: 100 },
-glow: { name: '荧光', desc: '亮色柔光描边', price: 100 }
+wood: { name: '原木', desc: '木质纹理', price: 200 },
+neon: { name: '霓虹', desc: '暗底发光', price: 200 },
+crystal: { name: '水晶', desc: '通透高光棱面', price: 200 },
+jade: { name: '玉石', desc: '温润云纹玉质', price: 200 },
+glow: { name: '荧光', desc: '亮色柔光描边', price: 200 }
 },
 BOARD_BG: {
 cream: { name: '奶油漆面', desc: '哑光暖白', veil: 'rgba(255,250,240,0.08)' },
-felt: { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)' },
-cork: { name: '软木', desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)' },
-oak: { name: '浅橡木', desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)' },
-wood: { name: '木桌面', desc: '暖木台面', veil: 'rgba(255,246,230,0.30)' },
-clay: { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)' }
+felt: { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)', price: 200 },
+cork: { name: '软木', desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)', price: 200 },
+oak: { name: '浅橡木', desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)', price: 200 },
+wood: { name: '木桌面', desc: '暖木台面', veil: 'rgba(255,246,230,0.30)', price: 200 },
+clay: { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)', price: 200 }
 },
 SFX_STYLES: {
 wood: { name: '木质', desc: '梆子·笃', wave: 'sine', pitch: 1.00, decay: 1.00, bell: false },

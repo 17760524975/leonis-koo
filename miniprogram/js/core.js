@@ -252,7 +252,7 @@ rankBack: null,
 rankT: 0,
 net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
 me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
-rankList: null,
+authShown: false, authBtnRect: null, rankList: null,
 rankErr: '',
 rankLoading: false,
 rankCache: {},
@@ -359,7 +359,7 @@ if (w[f] !== undefined && w[f] !== null) s[f] = w[f];
 return true;
 }
 var SHOP_KEY = 'tangram_shop_v1';
-var SHOP_MAP = { bgfx: 'BG_FX', pstyle: 'PIECE_STYLES' };
+var SHOP_MAP = { bgfx: 'BG_FX', pstyle: 'PIECE_STYLES', boardbg: 'BOARD_BG' };
 function loadShop() {
 var raw = null;
 try { raw = env.storage.get(SHOP_KEY); } catch (e) { raw = null; }
@@ -394,6 +394,7 @@ function seedShop(s) {
 if (!loadShop()) writeShop({});
 if (s.bgFx && itemPrice('bgfx', s.bgFx) > 0) grantItem('bgfx', s.bgFx);
 if (s.pieceStyle && itemPrice('pstyle', s.pieceStyle) > 0) grantItem('pstyle', s.pieceStyle);
+if (s.boardBg && itemPrice('boardbg', s.boardBg) > 0) grantItem('boardbg', s.boardBg);
 }
 var ONLINE_KEY = 'tangram_online_v1';
 function loadOnline() {
@@ -458,7 +459,7 @@ onlineDay: '', onlineSec: 0, onlineGot: {},
 hintItems: 0,
 inviteCount: 0, invitePend: [], inviteGot: [],
 skin: 'warm',
-bgFx: 'geometric',
+bgFx: 'classic',
 pieceStyle: 'classic',
 sfxStyle: 'wood',
 boardBg: 'cream',
@@ -468,6 +469,7 @@ bestStreak: 0,
 streakSeen: [],
 resume: null,
 profile: null,
+authSkipAt: 0,
 updatedAt: Date.now()
 };
 }
@@ -504,8 +506,10 @@ s.invitePend = Array.isArray(o.invitePend)
 s.inviteGot = Array.isArray(o.inviteGot)
 ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
 s.profile = (o.profile && typeof o.profile === 'object') ? o.profile : null;
+s.authSkipAt = (typeof o.authSkipAt === 'number') ? o.authSkipAt : 0;
 s.skin = 'warm';
-s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
+s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'classic';
+if (s.bgFx === 'geometric') s.bgFx = 'classic';
 s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
 s.sfxStyle = (C.SFX_STYLES && C.SFX_STYLES[o.sfxStyle]) ? o.sfxStyle : 'wood';
 s.boardBg = (C.BOARD_BG && C.BOARD_BG[o.boardBg]) ? o.boardBg : 'cream';
@@ -577,7 +581,8 @@ seenMap[sk2] = 1;
 seen.push(sk2);
 }
 s.streakSeen = seen;
-if (!applyVisualTo(s)) s.bgFx = 'geometric';
+if (!applyVisualTo(s)) s.bgFx = 'classic';
+if (s.bgFx === 'geometric') s.bgFx = 'classic';
 if (!applyAudioPrefsTo(s)) saveAudioPrefs(s.settings);
 applyWalletTo(s);
 applyOnlineTo(s);
@@ -642,10 +647,11 @@ height: h * view.scale
 }
 function syncProfileButton() {
 if (!PROFILE || !PROFILE.place) return;
-var need = state.overlay === 'settings' && profileCanAuth() && !state.me.auth;
+var r0 = state.authBtnRect;
+var need = state.overlay === 'auth' && r0 && profileCanAuth() && !state.me.auth;
 if (!need) { hideProfileButton(); return; }
 var P = C.PLAYER;
-var r = cssRect(C.DESIGN.w / 2, DH() / 2 + P.authBtn.dy, P.authBtn.w, P.authBtn.h);
+var r = cssRect(r0.x, r0.y, r0.w, r0.h);
 r.label = P.authLabel;
 r.fontSize = Math.round(28 * view.scale);
 try { PROFILE.place(r); } catch (e) { }
@@ -667,6 +673,7 @@ syncProfileButton();
 return;
 }
 applyProfile(p);
+if (state.me.auth && state.overlay === 'auth') { state.overlay = null; hideProfileButton(); }
 toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
 syncProfileButton();
 });
@@ -1185,7 +1192,7 @@ state.darkSkin = !!sk.dark;
 if (state.darkSkin && C.DARK_PAL) { for (k in C.DARK_PAL) COL[k] = C.DARK_PAL[k]; }
 for (k in sk) { if (k !== 'name' && k !== 'dark') COL[k] = sk[k]; }
 var fxKey = state.save.bgFx;
-if (!C.BG_FX || !C.BG_FX[fxKey]) { fxKey = 'geometric'; state.save.bgFx = fxKey; }
+if (!C.BG_FX || !C.BG_FX[fxKey]) { fxKey = 'classic'; state.save.bgFx = fxKey; }
 var fx = C.BG_FX && C.BG_FX[fxKey];
 state.darkFx = !!(fx && fx.dark);
 if (state.darkFx && C.DARK_PAL) {
@@ -1254,7 +1261,6 @@ clearTextW();
 state.fxParts = null;
 state.dirty = true;
 }
-var STATIC_OVERLAY = { rank: 1, skin: 1, buy: 1, energy: 1, online: 1, invite: 1 };
 function initSkin() {
 refreshPalette();
 state.fxParts = null;
@@ -1292,7 +1298,7 @@ env.audio.play('sfx_pick');
 }
 function pickSkinItem(kind, key) {
 if (!itemLocked(kind, key)) {
-if (kind === 'bgfx') applyBgFx(key); else applyPieceStyle(key);
+applySkinKind(kind, key);
 return;
 }
 var m = C[SHOP_MAP[kind]], it = m && m[key];
@@ -1301,6 +1307,11 @@ env.audio.play('sfx_tap');
 state.buyItem = { kind: kind, key: key, price: it.price || 0, name: it.name, desc: it.desc };
 state.overlay = 'buy';
 }
+function applySkinKind(kind, key) {
+if (kind === 'bgfx') applyBgFx(key);
+else if (kind === 'boardbg') applyBoardBg(key);
+else applyPieceStyle(key);
+}
 function buySkinItem() {
 var it = state.buyItem, s = state.save;
 if (!it) { state.overlay = 'skin'; return; }
@@ -1308,7 +1319,7 @@ if ((s.coin || 0) < it.price) { toast('巧币不足，还需 ' + (it.price - (s.
 s.coin -= it.price;
 persist();
 grantItem(it.kind, it.key);
-if (it.kind === 'bgfx') applyBgFx(it.key); else applyPieceStyle(it.key);
+applySkinKind(it.kind, it.key);
 state.buyItem = null;
 state.overlay = 'skin';
 env.audio.play('sfx_win');
@@ -1585,7 +1596,7 @@ if (page === 'home' || page === 'levels') env.audio.setScene('home');
 else if (page === 'play') env.audio.setScene(bgmSceneKey());
 }
 if (page !== 'play') { state.running = false; }
-if (state.overlay !== 'settings') hideProfileButton();
+if (state.overlay !== 'auth') hideProfileButton();
 if (page !== 'play') { state.win = null; state.flower = null; state.winFx = null; state.petalScene = null; }
 if (page === 'levels') {
 var mem = state.lvMem && state.lvMem[state.setKey];
@@ -1598,6 +1609,7 @@ state.lvPage = chapterOf(um - 1);
 state.lvScroll = 0;
 }
 }
+if (page === 'home') askAuthOnHome();
 }
 function isTutLevel(idx) {
 var T = C.TUTORIAL;
@@ -2555,8 +2567,8 @@ break;
 }
 case 'settings': state.overlay = 'settings'; break;
 case 'close_settings': state.overlay = null; hideProfileButton(); break;
-case 'profile_auth': requestProfile(); break;
-case 'profile_rename': renameProfile(); break;
+case 'auth_ok': requestProfile(); break;
+case 'auth_skip': closeAuthPrompt(true); break;
 case 'toggle_sfx':
 state.settingsFx = !state.settingsFx;
 state.save.settings.sfx = state.settingsFx;
@@ -2671,7 +2683,7 @@ if (rCl.tiers.length) toast('邀请奖励到账 ' + rCl.tiers.length + ' 档');
 break;
 }
 if (id.indexOf('skin_tab_') === 0) { state.skinTab = +id.slice(9) || 0; break; }
-if (id.indexOf('boardbg_') === 0) { applyBoardBg(id.slice(8)); break; }
+if (id.indexOf('boardbg_') === 0) { pickSkinItem('boardbg', id.slice(8)); break; }
 if (id.indexOf('bgfx_') === 0) { pickSkinItem('bgfx', id.slice(5)); break; }
 if (id.indexOf('pstyle_') === 0) { pickSkinItem('pstyle', id.slice(7)); break; }
 if (id.indexOf('online_o') === 0) { onlineClaim(id.slice(7)); break; }
@@ -5624,22 +5636,7 @@ ctx.save();
 path(); ctx.clip();
 var GK = 'pc|' + pstyle + '|' + Math.round(px0) + '|' + Math.round(py0) + '|' +
 Math.round(px1) + '|' + Math.round(py1);
-if (pstyle === 'candy' || pstyle === 'pastel') {
-ctx.fillStyle = grad(GK + '|c', function () {
-var cg = ctx.createLinearGradient(px0, py0, px1, py1);
-if (pstyle === 'candy') {
-cg.addColorStop(0, 'rgba(255,255,255,0.42)');
-cg.addColorStop(0.45, 'rgba(255,255,255,0.02)');
-cg.addColorStop(1, 'rgba(0,0,0,0.18)');
-} else {
-cg.addColorStop(0, 'rgba(255,255,255,0.30)');
-cg.addColorStop(0.6, 'rgba(255,255,255,0)');
-cg.addColorStop(1, 'rgba(255,255,255,0.12)');
-}
-return cg;
-});
-ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
-} else if (pstyle === 'wood') {
+if (pstyle === 'wood') {
 ctx.fillStyle = grad(GK + '|w', function () {
 var wg = ctx.createLinearGradient(px0, py0, px1, py0);
 wg.addColorStop(0, 'rgba(120,72,32,0.16)');
@@ -5667,21 +5664,6 @@ ctx.strokeStyle = 'rgba(255,255,255,0.42)'; ctx.lineWidth = 2;
 var cmx = (px0 + px1) / 2, cmy = (py0 + py1) / 2;
 ctx.beginPath(); ctx.moveTo(px0, cmy); ctx.lineTo(cmx, py0); ctx.lineTo(px1, cmy);
 ctx.moveTo(cmx, py0); ctx.lineTo(cmx, py1); ctx.stroke();
-} else if (pstyle === 'metal') {
-ctx.fillStyle = grad(GK + '|m', function () {
-var mg = ctx.createLinearGradient(px0, py0, px0, py1);
-mg.addColorStop(0, 'rgba(255,255,255,0.55)');
-mg.addColorStop(0.22, 'rgba(0,0,0,0.20)');
-mg.addColorStop(0.46, 'rgba(255,255,255,0.28)');
-mg.addColorStop(0.70, 'rgba(0,0,0,0.16)');
-mg.addColorStop(1, 'rgba(255,255,255,0.34)');
-return mg;
-});
-ctx.fillRect(px0, py0, px1 - px0, py1 - py0);
-ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1;
-for (var my = py0 + 3; my < py1; my += 4) {
-ctx.beginPath(); ctx.moveTo(px0, my); ctx.lineTo(px1, my); ctx.stroke();
-}
 } else if (pstyle === 'jade') {
 ctx.fillStyle = grad(GK + '|j', function () {
 var jg = ctx.createRadialGradient(px0 + (px1 - px0) * 0.35, py0 + (py1 - py0) * 0.3, 4,
@@ -5739,7 +5721,6 @@ var glowing = pstyle === 'neon' || pstyle === 'glow';
 ctx.lineWidth = glowing ? C.PIECE.strokeW + 0.6 : C.PIECE.strokeW;
 ctx.strokeStyle = glowing ? def.color
 : pstyle === 'crystal' ? 'rgba(255,255,255,0.85)'
-: pstyle === 'metal' ? 'rgba(255,255,255,0.55)'
 : (def.stroke || '#000000');
 ctx.lineJoin = 'round';
 ctx.stroke();
@@ -6649,50 +6630,24 @@ toast('已唤起分享');
 }
 function renderSettings() {
 var P = C.PLAYER;
-ctx.fillStyle = COL.mask;
-ctx.fillRect(0, 0, C.DESIGN.w, DH());
-drawCard(C.DESIGN.w / 2, DH() / 2, 588, 812, 32);
-var cy = DH() / 2;
-titlePlate('设置', C.DESIGN.w / 2, cy - 406, 214, 84, 40);
-var cw = P.card.w, ch = P.card.h, ccy = cy + P.card.dy;
-rr(C.DESIGN.w / 2 - cw / 2, ccy - ch / 2, cw, ch, 24);
+hideProfileButton();
+var CH = 600, cxs = C.DESIGN.w / 2;
+var cy = sheetBg(588, CH);
+titlePlate('设置', cxs, cy - CH / 2, 214, 84, 40);
+var cw = P.card.w, ch = 160, ccy = cy - 166;
+rr(cxs - cw / 2, ccy - ch / 2, cw, ch, 24);
 ctx.fillStyle = COL.surface; ctx.fill();
-var ax = C.DESIGN.w / 2 - cw / 2 + 34 + P.card.avatarR;
+var ax = cxs - cw / 2 + 34 + P.card.avatarR;
 drawAvatar(ax, ccy, P.card.avatarR, meNick(), meAvatarUrl(), COL.gold);
 var nx = ax + P.card.avatarR + P.card.gap;
-var authable = profileCanAuth() && !state.me.auth;
-var ebx = C.DESIGN.w / 2 + cw / 2 - 74;
-var nickMaxW = authable ? (ebx - nx - 16) : (C.DESIGN.w / 2 + cw / 2 - 24 - nx);
-var cardInk = inkOnSurface(false, false);
-var cardSub = inkOnSurface(false, true);
-textFit(meNick(), nx, ccy - 26, 30, cardInk, 'left', '700', nickMaxW);
-if (authable) {
-text(P.editLabel, ebx, ccy - 26, 20,
-bestInk(COL.surface, COL.card, [COL.goldDeep, COL.inkOnLight || '#202A36']), 'center', '600');
-addHit(ebx, ccy - 26, 120, 56, 'profile_rename');
-}
-textFit(profileStateText(), nx, ccy + 22, 18,
-state.me.err ? bestInk(COL.surface, COL.card, [COL.dangerText, cardInk])
-: cardSub, 'left', null, C.DESIGN.w / 2 + cw / 2 - 24 - nx);
-var b1 = { id: authable ? 'profile_auth' : 'profile_rename',
-x: C.DESIGN.w / 2, y: cy + P.authBtn.dy,
-w: P.authBtn.w, h: P.authBtn.h,
-label: authable ? P.authLabel : (state.me.auth ? '改昵称' : P.editLabel),
-variant: 'secondary', size: 26 };
-addHit(b1.x, b1.y, b1.w, b1.h, b1.id);
-drawButton(b1);
-syncProfileButton();
-var r2 = { id: 'close_settings', x: C.DESIGN.w / 2, y: cy + 246, w: 340, h: 92, label: '关闭', variant: 'primary', size: 32 };
-addHit(r2.x, r2.y, r2.w, r2.h, 'close_settings');
-drawButton(r2);
-text('云端存档：' + netText(), C.DESIGN.w / 2, cy - 38, 19,
-state.net.err ? (COL.dangerText || '#E5484D') : COL.textSub, 'center');
+textFit(meNick(), nx, ccy + 1, 32, inkOnSurface(false, false), 'left', '700',
+cxs + cw / 2 - 24 - nx);
 var rows = [
 { label: '音效', id: 'toggle_sfx', on: state.settingsFx },
 { label: '音乐', id: 'toggle_bgm', on: state.settingsBgm }
 ];
 for (var i = 0; i < rows.length; i++) {
-var y = cy + 40 + i * 110;
+var y = cy - 16 + i * 110;
 text(rows[i].label, 190, y, 32, COL.text, 'left');
 var sw = 108, sh = 56, sx = 480;
 rr(sx, y - sh / 2, sw, sh, sh / 2);
@@ -6703,6 +6658,40 @@ ctx.arc(rows[i].on ? sx + sw - sh / 2 : sx + sh / 2, y, sh / 2 - 5, 0, Math.PI *
 ctx.fillStyle = '#FFFFFF'; ctx.fill();
 addHit(sx + sw / 2, y, sw + 40, 88, rows[i].id);
 }
+sheetClose(cy + CH / 2 - 56, 'close_settings');
+}
+var AUTH_RETRY_MS = 7 * 24 * 3600 * 1000;
+function wantAuthPrompt() {
+if (!profileCanAuth() || state.me.auth) return false;
+if (state.authShown) return false;
+var skipAt = state.save.authSkipAt || 0;
+return !(skipAt && (Date.now() - skipAt) < AUTH_RETRY_MS);
+}
+function askAuthOnHome() {
+if (!wantAuthPrompt()) return;
+state.authShown = true;
+state.overlay = 'auth';
+}
+function closeAuthPrompt(skipDays) {
+if (skipDays) { state.save.authSkipAt = Date.now(); persist(); }
+if (state.overlay === 'auth') state.overlay = null;
+hideProfileButton();
+}
+function renderAuth() {
+var cxs = C.DESIGN.w / 2, CH = 500, cy = sheetBg(600, CH);
+titlePlate('微信登录', cxs, cy - CH / 2, 220, 84, 40);
+drawAvatar(cxs, cy - 142, 54, meNick(), meAvatarUrl(), COL.gold);
+textFit(meNick(), cxs, cy - 54, 30, COL.text, 'center', '700', 420);
+text('用微信头像昵称，和朋友一起上榜', cxs, cy - 14, 22, COL.textSub, 'center');
+var P0 = C.PLAYER, bx = cxs, by = cy + 60;
+var bw = P0.authBtn.w || 420, bh = P0.authBtn.h || 96;
+drawButton({ id: 'auth_ok', x: bx, y: by, w: bw, h: bh,
+label: C.PLAYER.authLabel, variant: 'secondary', size: 26 });
+addHit(bx, by, bw, bh, 'auth_ok');
+state.authBtnRect = { x: bx, y: by, w: bw, h: bh };
+syncProfileButton();
+text('以后再说', cxs, cy + 158, 26, COL.textSub, 'center', '600');
+addHit(cxs, cy + 158, 220, 72, 'auth_skip');
 }
 function sheetBg(w, h) {
 ctx.fillStyle = COL.mask;
@@ -7100,8 +7089,8 @@ if (t.bgfx) out.push({ kind: 'bgfx', key: t.bgfx, n: 1 });
 return out;
 }
 var PS_ICON_COL = {
-classic: '#4FA8E0', candy: '#F5A623', wood: '#C08850', neon: '#8A6BF0',
-pastel: '#F5A0B8', crystal: '#3E9BD6', metal: '#98A6B4', jade: '#3FAF7C', glow: '#57D48C'
+classic: '#4FA8E0', wood: '#C08850', neon: '#8A6BF0',
+crystal: '#3E9BD6', jade: '#3FAF7C', glow: '#57D48C'
 };
 function drawRewardIcon(kind, key, x, y, box) {
 if (kind === 'coin' || kind === 'energy' || kind === 'hint') {
@@ -7350,8 +7339,8 @@ if (sel) skinCheck(x, y, 170, 160);
 text(C.PIECE_STYLES[k].name, x, y + 46, 22, COL.text, 'center', '600');
 text(C.PIECE_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
 }, 'pstyle_');
-text('带价签的板件需花巧币解锁 · 买一次四巧 / 七巧都能用',
-C.DESIGN.w / 2, top + CH - 92, 20, COL.textSub, 'center');
+text('带价签的要花巧币解锁 · 买一次四巧 / 七巧都能用',
+C.DESIGN.w / 2, gridTop + (rows0 - 1) * 182 + 168 + 44, 20, COL.textSub, 'center');
 } else {
 var curBb = state.save.boardBg || 'cream';
 var bbKeys = Object.keys(C.BOARD_BG);
@@ -7395,6 +7384,22 @@ ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = COL.line; ctx.stroke();
 ctx.save(); rr(px - 90, py - 60, 180, 120, 16); ctx.clip();
 drawFxPreview(mode, px, py);
 ctx.restore();
+} else if (it.kind === 'boardbg') {
+rr(px - 90, py - 60, 180, 120, 16);
+ctx.fillStyle = COL.board; ctx.fill();
+var bbimg = env.images && env.images['board_' + it.key];
+if (bbimg) {
+ctx.save(); rr(px - 90, py - 60, 180, 120, 16); ctx.clip();
+var bW = bbimg.width || 1, bH = bbimg.height || 1;
+var bS = Math.max(180 / bW, 120 / bH) * 1.6;
+ctx.drawImage(bbimg, px - bW * bS / 2, py - bH * bS / 2, bW * bS, bH * bS);
+ctx.globalAlpha = 0.5;
+ctx.fillStyle = (C.BOARD_BG[it.key] || {}).veil || 'rgba(255,250,240,0.1)';
+ctx.fillRect(px - 90, py - 60, 180, 120);
+ctx.restore();
+}
+ctx.lineWidth = 1.5; ctx.strokeStyle = COL.line;
+rr(px - 90, py - 60, 180, 120, 16); ctx.stroke();
 } else {
 rr(px - 90, py - 60, 180, 120, 16);
 ctx.fillStyle = COL.card; ctx.fill();
@@ -7423,7 +7428,9 @@ label: poor ? '巧币不足' : '立即解锁', variant: 'primary', size: 30, dis
 addHit(cx + 126, top + 518, bw, 92, 'buy_confirm');
 }
 function drawSkinGrid(keys, gridTop, curKey, drawCell, idPrefix) {
-var kind = idPrefix === 'bgfx_' ? 'bgfx' : (idPrefix === 'pstyle_' ? 'pstyle' : null);
+var kind = idPrefix === 'bgfx_' ? 'bgfx'
+: idPrefix === 'pstyle_' ? 'pstyle'
+: idPrefix === 'boardbg_' ? 'boardbg' : null;
 var cols = 3, cw = 178, ch = 168, gx = 14, gy = 14;
 var startX = C.DESIGN.w / 2 - (cols * cw + (cols - 1) * gx) / 2 + cw / 2;
 for (var i = 0; i < keys.length; i++) {
@@ -7528,11 +7535,7 @@ ctx.shadowColor = color; ctx.shadowBlur = qShadow(9); ctx.fillStyle = color;
 } else ctx.fillStyle = color;
 ctx.fill(); ctx.shadowBlur = qShadow(0);
 ctx.save(); ctx.clip();
-if (style === 'candy' || style === 'pastel') {
-var g = ctx.createLinearGradient(-r, -r, r, r);
-g.addColorStop(0, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(0,0,0,0.18)');
-ctx.fillStyle = g; ctx.fillRect(-r, -r, r * 2, r * 2);
-} else if (style === 'wood') {
+if (style === 'wood') {
 ctx.strokeStyle = 'rgba(90,52,20,0.18)'; ctx.lineWidth = 1;
 for (var yy = -r; yy < r; yy += 5) { ctx.beginPath(); ctx.moveTo(-r, yy); ctx.lineTo(r, yy); ctx.stroke(); }
 } else if (style === 'crystal') {
@@ -7542,10 +7545,6 @@ cg.addColorStop(1, 'rgba(0,40,90,0.2)'); ctx.fillStyle = cg; ctx.fillRect(-r, -r
 ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.4;
 ctx.beginPath(); ctx.moveTo(-r, 0); ctx.lineTo(0, -r); ctx.lineTo(r, 0);
 ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
-} else if (style === 'metal') {
-var mg = ctx.createLinearGradient(0, -r, 0, r);
-mg.addColorStop(0, 'rgba(255,255,255,0.6)'); mg.addColorStop(0.4, 'rgba(0,0,0,0.22)');
-mg.addColorStop(1, 'rgba(255,255,255,0.4)'); ctx.fillStyle = mg; ctx.fillRect(-r, -r, r * 2, r * 2);
 } else if (style === 'jade') {
 var jg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r * 2);
 jg.addColorStop(0, 'rgba(255,255,255,0.45)'); jg.addColorStop(1, 'rgba(10,70,50,0.24)');
@@ -7583,6 +7582,7 @@ if (state.overlay) hits = [];
 if (state.overlay === 'result') renderResult();
 else if (state.overlay === 'rank') renderRank();
 else if (state.overlay === 'settings') renderSettings();
+else if (state.overlay === 'auth') renderAuth();
 else if (state.overlay === 'fail') renderFail();
 else if (state.overlay === 'hint') renderHint();
 else if (state.overlay === 'qhint') renderQHint();
@@ -7630,7 +7630,7 @@ var nudge = Math.max(0, Math.min(BOARD_MAX_NUDGE, needTop - BASE_BOARD_Y));
 LAY.BOARD.y = BASE_BOARD_Y + nudge;
 LAY.BOARD.h = BASE_BOARD_H - nudge;
 view.boardNudge = nudge;
-if (state.overlay === 'settings') syncProfileButton();
+if (state.overlay === 'auth') syncProfileButton();
 clearGrads();
 clearTextW();
 var cv = ctx.canvas;
@@ -7642,7 +7642,7 @@ if (cv.style) { cv.style.width = s.w + 'px'; cv.style.height = s.h + 'px'; }
 }
 var lastT = 0;
 var fpsAvg = 0;
-var lastPaint = 0, lastScene = '';
+var lowStreak = 0, highStreak = 0;
 var rafHost = (typeof globalThis !== 'undefined' && globalThis) || null;
 var rafFn = (typeof requestAnimationFrame !== 'undefined' && requestAnimationFrame) ||
 (rafHost && rafHost.requestAnimationFrame && rafHost.requestAnimationFrame.bind(rafHost)) ||
@@ -7654,19 +7654,13 @@ if (!(dt > 0)) dt = 0;
 if (dt > 64) dt = 64;
 lastT = ts;
 fpsAvg = fpsAvg ? fpsAvg * 0.9 + dt * 0.1 : dt;
-state.lowFps = fpsAvg > 25;
+if (fpsAvg > 26) { lowStreak++; highStreak = 0; }
+else if (fpsAvg < 20) { highStreak++; lowStreak = 0; }
+else { lowStreak = 0; highStreak = 0; }
+if (!state.lowFps && lowStreak >= 15) { state.lowFps = true; lowStreak = 0; }
+else if (state.lowFps && highStreak >= 40) { state.lowFps = false; highStreak = 0; }
 update(dt);
 var dpr = view.dpr || 1;
-var sceneKey = state.page + '/' + (state.overlay || '');
-var staticScene = !!(state.overlay && STATIC_OVERLAY[state.overlay]);
-var need = true;
-if (staticScene && sceneKey === lastScene && !state.dirty && !state.toast &&
-!state.winFx && state.fade >= 1 && dt < 64 && (ts - lastPaint) < 1000) {
-need = false;
-}
-if (need) {
-lastScene = sceneKey;
-lastPaint = ts;
 state.dirty = false;
 var cv0 = ctx.canvas;
 if (cv0 && cv0.width && cv0.height) {
@@ -7676,7 +7670,6 @@ ctx.fillRect(0, 0, cv0.width, cv0.height);
 }
 ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
 render();
-}
 rafFn(frame);
 }
 function toDesign(cssX, cssY) {
@@ -7695,7 +7688,13 @@ if (profileOn() && PROFILE.restore) {
 try { PROFILE.restore(state.save.profile || null); } catch (e) {}
 }
 if (profileOn() && PROFILE.onChange) {
-PROFILE.onChange(function (p) { applyProfile(p); syncProfileButton(); });
+PROFILE.onChange(function (p) {
+applyProfile(p);
+if (state.me.auth && state.overlay === 'auth') {
+state.overlay = null; hideProfileButton(); toast('已使用微信昵称头像');
+}
+syncProfileButton();
+});
 }
 if (profileOn() && PROFILE.onImg) {
 try { PROFILE.onImg(function () { state.dirty = true; }); } catch (e) {}

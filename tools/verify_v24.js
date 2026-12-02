@@ -247,8 +247,10 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
     rec.texts.map(t => t.s).filter(t => /重置|教程|关闭/.test(t)).join('|'));
   check('设置页没有「重看教程」', !rec.texts.some(t => t.s === '重看教程'),
     rec.texts.map(t => t.s).filter(t => /重置|教程|关闭/.test(t)).join('|'));
-  check('设置页仍有「关闭」', rec.texts.some(t => t.s === '关闭'),
-    rec.texts.map(t => t.s).filter(t => /重置|教程|关闭/.test(t)).join('|'));
+  /* v0.90：关闭件从金色大按钮改成和其他弹窗一致的红色圆叉（无文字） */
+  check('设置页仍有 close_settings 关闭热区',
+    D.hitList().some(h => h.id === 'close_settings'),
+    D.hitList().map(h => h.id).join(','));
   const sIds = D.hitList().map(h => h.id);
   check('热区里没有 reset_progress / replay_tut',
     sIds.indexOf('reset_progress') < 0 && sIds.indexOf('replay_tut') < 0, sIds.join(','));

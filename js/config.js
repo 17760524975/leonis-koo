@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.89',
+    version: 'v0.90',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -727,9 +727,12 @@
       defaultName: '巧手',       // 云还没登录时的占位名（云函数会补 4 位数字）
       authLabel: '使用微信昵称头像',
       editLabel: '改昵称',
-      /* 设置页资料卡（设计坐标，相对卡片中心 cy 的纵向偏移） */
-      card: { w: 496, h: 168, dy: -246, avatarR: 46, gap: 20 },
-      authBtn: { w: 340, h: 76, dy: -104 },
+      /* 设置页资料卡（设计坐标：宽度 / 头像半径 / 图文间距；v0.90 起卡高与纵向位置
+       * 由 renderSettings 内联算，这里只留还能复用的三个值） */
+      card: { w: 496, h: 160, dy: -166, avatarR: 46, gap: 20 },
+      /* v0.90：授权按钮搬到进主页的浮层里（420×96 写在 renderAuth 内联），
+       * 这三个值只留给历史上引用过它的位置，不再参与布局。 */
+      authBtn: { w: 420, h: 96, dy: 0 },
       /* 榜单每行头像半径（rankRow 里用） */
       rankAvatarR: 26
     },
@@ -932,7 +935,7 @@
         { n: 2, energy: 20, pstyle: 'neon',         label: '20 体力 + 霓虹板件' },
         { n: 3, pstyle: 'crystal', bgfx: 'bubbles', label: '水晶板件 + 泡泡漂浮背景' },
         { n: 4, hint: 1, energy: 10,                label: '1 查找道具 + 10 体力' },
-        { n: 5, pstyle: 'pastel', energy: 10,       label: '马卡龙板件 + 10 体力' },
+        { n: 5, pstyle: 'jade', energy: 10,         label: '玉石板件 + 10 体力' },
         { n: 6, hint: 1, coin: 50,                  label: '1 查找道具 + 50 巧币' },
         { n: 7, hint: 1, bgfx: 'petals',            label: '1 查找道具 + 花瓣飘落背景' },
         { n: 8, pstyle: 'glow', hint: 1,            label: '荧光板件 + 1 查找道具' }
@@ -1112,22 +1115,26 @@
      * 低帧率自动减半粒子（state.lowFps），reduceMotion 全停。
      *
      * v0.39 付费皮肤：带 price 的项需要花巧币解锁（一次买断、全游戏通用）。
-     *   · 背景 2 套 × 150 巧币：花瓣飘落 / 初雪纷飞（原「星夜流萤」150 那档已被 v0.68 删除）
-     *   · 泡泡漂浮 / 萤火之森 各 100 巧币，其余不带 price 的一律免费（默认 0）
+     * v0.90：用户统一定价 —— 只有 classic（暖木微光）免费，其余 5 套一律 300 巧币。
      * 解锁记录不进单份存档，统一存全局键 tangram_shop_v1（见 core.js），
      * 四巧板 / 七巧板共用一份，不会一边买了另一边还要再买。 */
     /* v0.68：用户要求「直接把星夜流萤、星云流转、流光溢彩、烟雨绵绵背景直接删除掉」。
      * 这四套（stars / nebula / aurora / rain）连同它们的粒子参数、生成分支、
      * 绘制分支、商店小样一并删除，不是隐藏也不是下架。
      * 剩下的 6 套都是「浅底上看得见」的粒子：暖木微光为纯柔光不撒粒子。
-     * 老存档里存了被删的 key 时，读档校验查不到就回落到默认的 geometric（见 core.js）。 */
+     * 老存档里存了被删的 key 时，读档校验查不到就回落到默认的 classic（见 core.js）。 */
     BG_FX: {
+      /* v0.90：用户重定价格 —— 「背景默认暖木微光，其他一律 300 巧币」。
+       * 原来的 100/150 分档、以及「几何轻舞免费」一并作废：几何轻舞曾是新玩家默认项，
+       * 现在默认回到 classic（暖木微光），它自己降为付费项。
+       * 老存档里 bgFx='geometric' 的玩家在 loadSave 里一次性迁到 classic（见 core.js），
+       * 不当作「已购」送出去 —— 那是旧默认值，不是玩家的选择。 */
       classic:   { name: '暖木微光', desc: '原版柔光',     mode: 'glow' },
-      bubbles:   { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 100 },
-      petals:    { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals',  price: 150 },
-      geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric' },
-      snow:      { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow',    price: 150 },
-      firefly:   { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 100 }
+      bubbles:   { name: '泡泡漂浮', desc: '彩色气泡上浮', mode: 'bubbles', price: 300 },
+      petals:    { name: '花瓣飘落', desc: '花瓣随风飘落', mode: 'petals',  price: 300 },
+      geometric: { name: '几何轻舞', desc: '碎片漂浮旋转', mode: 'geometric', price: 300 },
+      snow:      { name: '初雪纷飞', desc: '白雪缓缓飘落', mode: 'snow',    price: 300 },
+      firefly:   { name: '萤火之森', desc: '林间点点萤火', mode: 'firefly', price: 300 }
     },
     BG_FX_PARTS: {
       bubbles:   { count: 32 },
@@ -1138,33 +1145,34 @@
     },
 
     /* ---------- 七巧板 / 四巧板 板件样式（只改绘制，不动几何/判定/热区） ----------
-     * v0.39 付费板件：第 2 行起 6 套 × 100 巧币（用户指定），一次买断全游戏通用。
-     * 第一行（经典 / 糖果 / 原木）保持免费 —— 玩家不花巧币也有三套可选。 */
+     * v0.90：用户要求「糖果 / 马卡龙 / 金属 三套删掉，看不出区别」——
+     * 三套连同 config 条目与绘制分支一并删除，不是隐藏。
+     * 价格也从「6 套 × 100」统一成「除经典外一律 200」：
+     *   · classic 是默认项，永远免费；
+     *   · 其余 5 套全部带 price:200。 */
     PIECE_STYLES: {
       classic: { name: '经典', desc: '纯色白边' },
-      candy:   { name: '糖果', desc: '糖果渐变' },
-      wood:    { name: '原木', desc: '木质纹理' },
-      neon:    { name: '霓虹', desc: '暗底发光',     price: 100 },
-      pastel:  { name: '马卡龙', desc: '柔和粉彩',   price: 100 },
-      /* v0.28 新增 4 套质感 */
-      crystal: { name: '水晶', desc: '通透高光棱面', price: 100 },
-      metal:   { name: '金属', desc: '拉丝银灰光泽', price: 100 },
-      jade:    { name: '玉石', desc: '温润云纹玉质', price: 100 },
-      glow:    { name: '荧光', desc: '亮色柔光描边', price: 100 }
+      wood:    { name: '原木', desc: '木质纹理', price: 200 },
+      neon:    { name: '霓虹', desc: '暗底发光', price: 200 },
+      crystal: { name: '水晶', desc: '通透高光棱面', price: 200 },
+      jade:    { name: '玉石', desc: '温润云纹玉质', price: 200 },
+      glow:    { name: '荧光', desc: '亮色柔光描边', price: 200 }
     },
 
     /* ---------- v0.77 对局页底板材质（皮肤面板第 4 页签「底图」） ----------
      * 用户交付的 6 张材质图，直接铺在拼图卡纸上（cover 裁切，不拉伸变形）。
      * veil 是压在材质上的一层奶油色薄纱：材质本身颜色越深、颗粒越重，
      * veil 越厚 —— 否则 22px 的关号和目标轮廓会糊进背景里。
-     * 所有材质都走同一套判定/几何/热区，只换「纸」不换玩法。 */
+     * 所有材质都走同一套判定/几何/热区，只换「纸」不换玩法。
+     * v0.90：用户要求「底图默认奶油漆面，其他 200 巧币购买」—— cream 免费，
+     * 其余 5 张带 price:200（解锁记录同皮肤，走全局键 tangram_shop_v1）。 */
     BOARD_BG: {
       cream: { name: '奶油漆面', desc: '哑光暖白', veil: 'rgba(255,250,240,0.08)' },
-      felt:  { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)' },
-      cork:  { name: '软木',     desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)' },
-      oak:   { name: '浅橡木',   desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)' },
-      wood:  { name: '木桌面',   desc: '暖木台面', veil: 'rgba(255,246,230,0.30)' },
-      clay:  { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)' }
+      felt:  { name: '毛毡棉麻', desc: '细麻纹理', veil: 'rgba(255,246,226,0.34)', price: 200 },
+      cork:  { name: '软木',     desc: '颗粒软木', veil: 'rgba(255,247,232,0.40)', price: 200 },
+      oak:   { name: '浅橡木',   desc: '竖纹木片', veil: 'rgba(255,248,236,0.22)', price: 200 },
+      wood:  { name: '木桌面',   desc: '暖木台面', veil: 'rgba(255,246,230,0.30)', price: 200 },
+      clay:  { name: '亚光陶土', desc: '赤陶素坯', veil: 'rgba(255,244,226,0.42)', price: 200 }
     },
 
     /* ---------- 交互音效风格（影响 game.js 合成音的音色） ----------

@@ -237,24 +237,36 @@ async function main() {
 
   check('默认身份是占位名（云端化名前）', /巧手/.test(D.meNick()), D.meNick());
 
-  /* 2.1 设置页版式 */
-  S.overlay = 'settings';
+  /* 2.1 v0.90：授权从设置页搬到「进主页就弹」 */
+  const txt = () => rec.texts.map(t => t.s).join('|');
+  D.go('home');
+  step(16);
   rec.texts.length = 0; rec.ops.length = 0;
   step(16);
-  const txt = () => rec.texts.map(t => t.s).join('|');
-  check('设置页有「玩家资料」状态文案', /未授权|系统化名/.test(txt()), txt().slice(-90));
-  check('未授权时主按钮是「使用微信昵称头像」', txt().indexOf(CFG.PLAYER.authLabel) >= 0);
+  check('进主页自动弹微信授权浮层', S.overlay === 'auth', String(S.overlay));
+  check('浮层上有「使用微信昵称头像」', txt().indexOf(CFG.PLAYER.authLabel) >= 0, txt().slice(0, 80));
+  check('浮层上有「以后再说」', txt().indexOf('以后再说') >= 0);
   const coreBtn = WX.btns[WX.btns.length - 1];
   check('画布按钮上盖了原生按钮', !!coreBtn && coreBtn.shown === true && coreBtn.opt.text === CFG.PLAYER.authLabel);
-  const expW = CFG.PLAYER.authBtn.w * SCALE;
+  const expW = CFG.PLAYER.authBtn.w * SCALE;   // v0.90：浮层主按钮宽取配置（420）
   check('原生按钮宽度与画布按钮一致', !!coreBtn && Math.abs(coreBtn.opt.style.width - expW) < 1.5,
     coreBtn ? `${coreBtn.opt.style.width.toFixed(1)} vs ${expW.toFixed(1)}` : 'no btn');
   check('原生按钮位置落在画布按钮中心', !!coreBtn &&
     Math.abs((coreBtn.opt.style.left + coreBtn.opt.style.width / 2) - (CFG.DESIGN.w / 2) * SCALE) < 2,
     coreBtn ? String(coreBtn.opt.style.left) : '');
-  /* 卡片不越界：设计稿 1624 高 */
-  const cardTop = CFG.DESIGN.h / 2 - 406, cardBottom = CFG.DESIGN.h / 2 + 406;
-  check('设置卡片在画布内', cardTop > 0 && cardBottom < CFG.DESIGN.h, `${cardTop}~${cardBottom}`);
+  /* 卡片不越界：浮层卡片 600×560，设计稿 1624 高 */
+  const cardTop = CFG.DESIGN.h / 2 - 280, cardBottom = CFG.DESIGN.h / 2 + 280;
+  check('授权卡片在画布内', cardTop > 0 && cardBottom < CFG.DESIGN.h, `${cardTop}~${cardBottom}`);
+
+  /* 2.1b 设置页：不再有授权按钮 / 改昵称 / 云端存档文案 */
+  S.overlay = 'settings';
+  rec.texts.length = 0;
+  step(16);
+  check('设置页不再出现授权按钮文案', txt().indexOf(CFG.PLAYER.authLabel) < 0);
+  check('设置页不再出现「改昵称」', txt().indexOf('改昵称') < 0);
+  check('设置页不再有「云端存档」文案', txt().indexOf('云端存档') < 0);
+  check('设置页没有挂原生授权按钮', WX.btns[WX.btns.length - 1].destroyed === true);
+  S.overlay = 'auth'; step(16);          // 回到授权浮层继续 2.2
 
   /* 2.2 授权成功 → 名字/头像/落盘 */
   coreBtn.tap({ userInfo: { nickName: '古月三金', avatarUrl: url }, errMsg: 'getUserInfo:ok' });
@@ -267,22 +279,26 @@ async function main() {
   check('本地 JSON 里也有 profile', !!stored.profile && stored.profile.nick === '古月三金');
   rec.texts.length = 0;
   step(16);
-  check('设置页改显示「微信昵称头像已授权」', txt().indexOf('微信昵称头像已授权') >= 0, txt().slice(0, 80));
-  check('已授权后主按钮变「改昵称」', txt().indexOf('改昵称') >= 0);
+  check('授权成功后浮层自动关闭', S.overlay !== 'auth', String(S.overlay));
   check('已授权后撤掉原生按钮', coreBtn.destroyed === true);
 
   /* 2.3 头像真的画出来了（drawImage 而不是只有首字） */
   await delay(10);
+  S.overlay = 'settings';
+  step(16);                    // 首帧只是发起 createImage
+  await delay(10);             // 等 onload
   rec.imgs.length = 0;
   step(16);
   check('设置页头像用 drawImage 画微信头像', rec.imgs.length >= 1, 'imgs=' + rec.imgs.length);
 
-  /* 2.4 改昵称 */
+  /* 2.4 改昵称：v0.90 UI 入口已删除，只剩平台适配层能力（榜单用例还要用到改名） */
+  check('设置页没有改名入口（只有一个资料卡）',
+    !/addHit\([^)]*profile_rename/.test(fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8')));
   D.renameProfile();
   await delay(10);
   WX.kbConfirm({ value: '七巧小将' });
   await delay(10);
-  check('改昵称生效', D.meNick() === '七巧小将', D.meNick());
+  check('平台层改名仍然生效（入口下线，能力保留）', D.meNick() === '七巧小将', D.meNick());
   check('改名后仍是已授权（头像保留）', S.me.auth === true && S.me.avatar === url);
   check('改名后 src=custom', S.me.src === 'custom', S.me.src);
 
