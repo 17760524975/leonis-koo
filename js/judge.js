@@ -403,6 +403,50 @@
      * 而单块偏 0.35u 的拦下率从 14.4% 提到 40.6%、偏 0.45u 从 54.0% 提到 74.2%、
      * 单块原地转 45° 从 38.0% 提到 51.7%。这一条才是主力，上面那条只兜「整块搬走」。 */
     this.holeAbsTol = 0.018;
+    /* v0.91：逐块「朝向残差」上限 —— 平移不敏感、旋转/翻转敏感。
+     *
+     * 这是 v0.89 之后仍然漏掉的那一类错法：**把一块原地转个角度**。
+     * 用户 12 月 3 日的截图就是四巧板第 6 关，绿色小梯形大约转了 90°，
+     * 画面上一眼就不对，判定却放过了。原因很直接：
+     *   · _home 只看「这块的质心离家多远」—— 原地转，质心根本没动，量出来是 0；
+     *   · _outside 只看「在不在剪影里」—— 转了也还在里面；
+     *   · _hole 只看「家里有没有洞」—— 它自己还盖着自己的家一部分；
+     *   · _diff 带 3 格容差带，薄楔形转过去留下的缝被带子吃掉了（裸差 4.5% → 0.9%）。
+     * 四个量都是**面积**口径，而「转没转」是**朝向**问题，面积天生看不见。
+     *
+     * 这个量把朝向单独拿出来量：把这块平移到自己家（质心对齐）之后，
+     * 再算它和目标块的对称差 / 平均面积。纯平移 → 对齐后完全重合 = 0；
+     * 转了角度 → 楔形错开，残差 0.3~0.9。
+     * 实测（103 关 × 逐块）：
+     *   标准解 0；手摆 ±0.10u / ±0.15u 纯位移仍 **0**（平移不变量）；
+     *   手摆 ±0.10u + ±4° 最大 **0.145**（这档角度是理论压力值，真机只走 45° 步进）；
+     *   单块原地转 45°/90°/180° 中位 0.65/0.65/0.56。
+     * 取 0.22：对 0.145 留 50% 余量，对 0.34 起的错法全部拦下。
+     * 注意这条只管「朝向」，位移那条仍归 homeTol —— 两者互补，缺一不可。 */
+    this.shapeTol = 0.22;
+    /* v0.91：粗块差异 —— 大半径下仍然存在的**块状**缺口/多余。
+     *
+     * v0.74 的容差带（bandCells ≈ 0.08u）是为了吃掉接缝细缝，代价是
+     * 「宽度不到两倍带宽」的缺口/多余全被当成噪声。薄楔形转过去正好卡在这个尺度：
+     * 裸差 4.5%，带 3 格只剩 0.9%。
+     * 这里换一个更粗的半径（chunkR 格 ≈ 0.15u）再量一次同一件事：
+     * 手摆本来就顶多 0.15u，细缝在这个半径下彻底消失，还能剩下的就是真的「多一块/缺一块」。
+     * 实测（膨胀 5 格 = 20 世界单位）：
+     *   标准解 0%；手摆 ±0.10u max 0%；±0.15u max 0.9%；±0.10u+4° max 0.2%；
+     *   单块原地转 45° p90 4.7% / 90° p90 5.3% / 180° p90 2.5%；
+     *   单块偏 0.35u p90 1.1% / 偏 0.5u p90 3.0%。
+     * 取 1.2%：比手摆最差（0.9%）高一点，比错法 p90 低一档。
+     * 它同时也兜住了「另一种合法拼法」那条通路 —— 真正铺满的分割块状差异是 0。 */
+    this.chunkR = 5;
+    this.chunkTol = 0.012;
+    /* v0.91：homeTol 的归一化基准 —— 世界单位/u（core 按数据集 unitScale 写进来）。
+     * 原来除的是 sqrt(这块面积)，同一份手摆误差在小板上被放大 2.2 倍
+     *（四巧板最小块 0.5u² → 0.15u 量出 0.21，最大块量出 0.095），
+     * 于是 homeTol 只能往宽里取，取到 0.35 —— 而 0.35u 的错位正好卡在阈值上被放过。
+     * 改用 u 之后同一个 0.15u 手摆在哪块板都量出 0.15，阈值可以收到 0.25。 */
+    this.unitPx = 0;
+    /* v0.91：走「严丝合缝」那条通路时的越界上限。见 judge 里 inBounds 的注释。 */
+    this.inTolAlt = 0.18;
     this.pass = 0.05;
     this.near = 0.09;
     this.rawDiff = 0;
@@ -417,8 +461,13 @@
     this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
     rasterUnion(this.targPolys, this.targ);
     this.targTotal = sumBuf(this.targ);
+    /* v0.91：逐块面积缓存（_shape 的面积配准要用，每关算一次就够） */
+    this.targArea = new Array(this.targPolys.length);
+    for (i = 0; i < this.targPolys.length; i++) this.targArea[i] = Math.abs(G.area(this.targPolys[i]));
     this.targDil = null;
     this._tdR = -1;
+    this.chunkDil = null;
+    this._ckR = -1;
     this.last = null;
   };
 
@@ -478,17 +527,70 @@
      * 面积守恒（轮廓面积 ≡ 七块面积和）保证「都在里面 + 拼满」时块间必然不重叠，
      * 所以这是一个和「逐块归位」等价的合法性证明，只是不挑内部分割方式。
      * 见 inTol 的注释。 */
-    var inBounds = outMax <= inTol;
+    /* v0.84 / v0.91：第二条通路 —— 「严丝合缝地铺满剪影」。
+     * v0.84 时这条只看「每块都在剪影里」，那是留了个后门（原地转一块也能过）；
+     * v0.91 加上 _tile：每块板的每条边都必须压在轮廓上或贴着邻板的边。
+     * 面积守恒保证「都是边界/邻边 + 不戳出剪影」时块间必然不重叠，
+     * 于是它等价于「这是一次合法铺满」，但完全不挑内部分割方式 ——
+     * 长方形/正方形那类有好几种切法的关卡，玩家换一种切法照样通过。 */
+    var tile = this._tile(nrm);
+    res.tile = tile;
+    res.tileMin = tile.min;
+    var tileOk = tile.min >= (this.tileMinFrac == null ? 0.95 : this.tileMinFrac);
+    /* v0.91：朝向残差 —— homeTol 只管「搬家了没」，这条管「转身了没」。
+     * 两条一起才等于「这块板还在它该在的地方、还是它该有的样子」。
+     * 注意它必须排在 inBounds 之前：inBounds 要用它关掉「原地转身」的后门。 */
+    res.pieceShape = this._shape(nrm);
+    var shapeMax = 0, shapeWorst = -1;
+    for (i = 0; i < res.pieceShape.length; i++) {
+      if (res.pieceShape[i] > shapeMax) { shapeMax = res.pieceShape[i]; shapeWorst = i; }
+    }
+    res.shapeMax = shapeMax;
+    res.shapeWorst = shapeWorst;
+    var tolShape = this.shapeTol == null ? 2 : this.shapeTol;
+    var shapeOk = shapeMax <= tolShape;
+    /* v0.91：堵「原地转身」从另一解通路溜过去。
+     *
+     * 绕自己的质心把一块板转 180°，质心一格都不动（homeDist = 0），
+     * 但它留在自己家里的那道缝只有 0.17u 宽 —— 带容差（3 格 ≈ 0.083u）
+     * 和粗块（5 格 ≈ 0.14u）都会把它整条吃掉，_tile 照样贴得上（实测 96%~100%），
+     * 于是 outMax ≤ inTolAlt + tileOk 这条通路照样放行。
+     * 面积口径在这一族错法上是**结构性失效**的，只能换一个维度：
+     *
+     *   「质心没动、朝向却变了」= 原地转身。这是玩家真实动作里唯一会同时满足
+     *   这两条的姿势，而「换一种分割」必然把板搬到别处去（实测 40 组手摆变体，
+     *   残差 > shapeTol 的板离家最近也有 0.158u）。
+     *
+     * 阈值 0.12u 落在两者中间：能拦下「转完再轻推 ≤0.12u」的一整片，
+     * 又离另一解的下界留着 24% 余量。这条只关 inBounds 通路，
+     * 主通路（逐块归位 + 朝向）本来就已经被 shapeOk 挡住了。 */
+    var inPlaceTol = this.inPlaceTol == null ? 0.12 : this.inPlaceTol;
+    var inPlaceSpin = -1;
+    for (i = 0; i < res.homeDist.length; i++) {
+      if (res.homeDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+    }
+    res.inPlaceSpin = inPlaceSpin;
+    /* 这条通路的「戳出剪影」上限单独放宽到 inTolAlt：
+     * tileOk 已经把「每条边都有归属」卡死了，真正会戳出去的只剩贴边那点手摆误差
+     *（实测另一种分割 + ±0.10u 手摆，outMax 到 16%，但每条边都贴得上）。
+     * 沿用 inTol=6% 会把这种合法拼法误杀。 */
+    var inBounds = outMax <= (this.inTolAlt == null ? 0.18 : this.inTolAlt) && tileOk &&
+      inPlaceSpin < 0;
     res.inBounds = inBounds;
+    /* v0.91：粗块差异 —— 两条通路都要过（另一解那条也受它约束）。 */
+    res.chunkDiff = this._chunk(this.chunkR);
+    var tolChunk = this.chunkTol == null ? 1 : this.chunkTol;
+    var chunkOk = res.chunkDiff <= tolChunk;
     /* 通过只看**原朝向**：题目要的是那个朝向的图案，整体转 90° 拼对了也不算过
      *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。
-     * 三条同时成立才算拼对：
+     * 四条同时成立才算拼对：
      *   ① 带容差的对称差够小（形状对得上）
      *   ② 裸对称差没超上限（带子兜不住整体形状不对）
-     *   ③ 每块板要么在自己家附近，要么整幅都在剪影里（另一解） */
+     *   ③ 粗块差异够小（没有真缺口/真多余）
+     *   ④ 每块板要么在自己家附近**且朝向对**，要么整幅都在剪影里（另一解） */
     var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-    res.ok = d0.diff <= pass && this.rawDiff <= cap &&
-      (res.homeMax == null || res.homeMax <= tolHome || inBounds);
+    res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
+      ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
 
     /* v0.89：只在「本来要判过」时才查空洞 —— 已经判错的没必要再花几毫秒。
      * 理由见构造函数里 holeTol 那段。 */
@@ -630,10 +732,16 @@
       if (best < 0 || bestOv <= 0) {
         dist[i] = 99;                       // 完全没落在任何一块目标板上
       } else {
+        /* v0.91：归一化基准从「sqrt(这块面积)」换成「1u = unitPx 世界单位」。
+         * 手摆误差是绝对量（≤0.15u），不是相对量；除以 sqrt(面积) 会让同一份
+         * 误差在小板上被放大（四巧板最小块 0.5u²：0.15u → 0.21；最大块 2.5u²：0.095），
+         * 阈值只能迁就最差的那块，于是 0.35u 的真错位也一起放过了。
+         * unitPx 没被 core 写进来时（老脚本 / Node 自检）退回旧口径。 */
+        var base = this.unitPx > 0 ? this.unitPx : Math.sqrt(a);
         dist[i] = Math.sqrt(
           (c[0] - tC[best][0]) * (c[0] - tC[best][0]) +
           (c[1] - tC[best][1]) * (c[1] - tC[best][1])
-        ) / Math.sqrt(a);
+        ) / base;
       }
       if (dist[i] > worst) { worst = dist[i]; wi = i; }
     }
@@ -687,6 +795,164 @@
       if (av > abs) { abs = av; absAt = j; }
     }
     return { max: max, at: at, miss: miss, abs: abs, absAt: absAt };
+  };
+
+  /* v0.91：逐块朝向残差（见构造函数 shapeTol）。
+   * 先把这块平移到「最像它的那块目标板」上（质心对齐），再量对称差。
+   * 平移被对齐消掉，剩下的只有形状/朝向差异 —— 这正是 homeTol 看不见的那一半。
+   * 只与面积相同的目标块比（面积差 >2% 不可能是同一块）。
+   *
+   * 关键是**一块目标板只能认领一块候选板**（贪心指派，成本低的先配）：
+   * 七巧板里两块小三角形状完全一样，如果各自「就近投靠」，把 T4 原地转 90° 之后
+   * 它会正好落在 T5 的位置上 —— 于是投靠 T5、残差 0，看起来完美，实际上
+   * 它自己的位置空着、T5 还被压着。指派把这种「抢别人的家」挡掉了：
+   * T5 那块板抢先认领了自己的家，转歪的 T4 只能跟自己的家比，残差立刻变 0.67。
+   * 返回逐块 0~2（0 = 完全重合，2 = 毫无关系）。 */
+  FreeJudge.prototype._shape = function (polys) {
+    var tg = this.targPolys || [], ta = this.targArea || [], n = polys.length;
+    var out = new Array(n), i, j, k;
+    if (!tg.length) { for (i = 0; i < n; i++) out[i] = 0; return out; }
+    var BIG = 99, C = new Array(n);
+    for (i = 0; i < n; i++) {
+      var p = polys[i], row = new Array(tg.length);
+      var a = (p && p.length >= 3) ? Math.abs(G.area(p)) : 0;
+      var pc = a > 0 ? G.centroid(p) : null;
+      for (j = 0; j < tg.length; j++) {
+        var aj = ta[j];
+        row[j] = BIG;
+        if (!a || !aj) continue;
+        /* 面积配准留 10% 余量：验收脚本的「手摆误差」是逐顶点抖动的（会把多边形
+         * 轻微拉变形，面积浮动 5% 上下），2% 会把整块板判成「配不上任何目标块」。
+         * 而题库里不同尺寸的板面积至少差一倍（1u² vs 2u²），10% 不会串味。 */
+        if (Math.abs(aj - a) / a > 0.10) continue;
+        /* 质心对齐（只平移，不旋转） */
+        var dx = G.centroid(tg[j])[0] - pc[0], dy = G.centroid(tg[j])[1] - pc[1];
+        var moved = new Array(p.length);
+        for (k = 0; k < p.length; k++) moved[k] = [p[k][0] + dx, p[k][1] + dy];
+        var ov = G.overlapArea(moved, tg[j]);
+        if (ov < 0) ov = 0;
+        var v = (a + aj - 2 * ov) / (0.5 * (a + aj));
+        row[j] = v < 0 ? 0 : (v > 2 ? 2 : v);
+      }
+      C[i] = row;
+    }
+    /* 贪心指派：每次取全局最小成本的一对，双方都划掉。n ≤ 7，O(n³) 足够。 */
+    var usedR = new Array(n), usedC = new Array(tg.length);
+    for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; }
+    for (j = 0; j < tg.length; j++) usedC[j] = false;
+    for (var step = 0; step < n; step++) {
+      var bi = -1, bj = -1, bv = BIG;
+      for (i = 0; i < n; i++) {
+        if (usedR[i]) continue;
+        for (j = 0; j < tg.length; j++) {
+          if (usedC[j]) continue;
+          if (C[i][j] < bv) { bv = C[i][j]; bi = i; bj = j; }
+        }
+      }
+      if (bi < 0) break;
+      usedR[bi] = true; usedC[bj] = true;
+      out[bi] = bv;
+    }
+    return out;
+  };
+
+  /* v0.91：粗块差异（见构造函数 chunkR / chunkTol）。
+   * 与 _diff 同一套「膨胀后剩下的才算差」，只是半径换成更粗的 chunkR：
+   * 手摆细缝在这个尺度上被彻底吃掉，还能留下来的就是玩家真的多拼/少拼了一块。 */
+  FreeJudge.prototype._chunk = function (r) {
+    var c = this.cand, t = this.targ, tot = this.targTotal;
+    if (!tot) return 1;
+    if (!r) return 0;
+    if (this._ckR !== r || !this.chunkDil) { this.chunkDil = dilateMask(t, r); this._ckR = r; }
+    var cd = dilateMask(c, r);
+    var e = 0, m = 0, i;
+    for (i = 0; i < c.length; i++) {
+      var a = c[i], b = t[i];
+      if (a > b) { if (!this.chunkDil[i]) e += a - b; }
+      else if (b > a) { if (!cd[i]) m += b - a; }
+    }
+    return Math.max(e, m) / tot;
+  };
+
+  /* v0.91：点→线段距离平方（_tile 用） */
+  function segDist2(px, py, a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1];
+    var L2 = dx * dx + dy * dy;
+    var t = L2 > 0 ? ((px - a[0]) * dx + (py - a[1]) * dy) / L2 : 0;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    var qx = a[0] + t * dx - px, qy = a[1] + t * dy - py;
+    return qx * qx + qy * qy;
+  }
+
+  /* v0.91：这块拼得「严不严」—— 每条边要么压在图案外轮廓上，要么贴着邻板的边。
+   *
+   * 这是 v0.84 那条「每块都在剪影里」通路的替代品。那条通路是个后门：
+   * 只要每块都没戳出剪影就放行，于是**把一块原地转了角度**也照样通过 ——
+   * 转过之后的楔形还在剪影里，只是和自己家错开了（实测单块原地转 45°/90°/180°，
+   * 放过率 48%/47%/69%）。面积口径全都看不见这件事：转过去的那块盖住了邻板，
+   * 并集少掉的只是一圈薄缝，容差带一吃就没了。
+   *
+   * 边是不会骗人的：一次合法拼法里，任何一条边都只有两种去处 ——
+   * 压在轮廓上，或者和邻板的边重合（宽不超过手摆误差）。
+   * 转过角度的板，它的边既不在轮廓上，也不和任何边平行贴合，只有端点附近能凑上。
+   *
+   * 返回逐块的「贴合边占比」与最差的那块。实测（103 关）：
+   *   标准解 / 手摆 ±0.15u / 另一种合法分割 都在 0.95 以上；
+   *   单块原地转 45°/90°/180° 最差的一块普遍掉到 0.5~0.8。
+   */
+  FreeJudge.prototype._tile = function (polys) {
+    var n = polys.length, i, j, k, s, m;
+    var unit = this.unitPx > 0 ? this.unitPx : 100;
+    var tol = unit * (this.tileTolU == null ? 0.18 : this.tileTolU);
+    var cells = Math.max(1, Math.round(tol / CELL));
+    if (this._tileCells !== cells || !this.tileBord) {
+      var b = this.tileBuf || (this.tileBuf = new Uint8Array(CELLS * CELLS));
+      var t = this.targ, x, y;
+      b.fill(0);
+      for (y = 0; y < CELLS; y++) {
+        for (x = 0; x < CELLS; x++) {
+          var id = y * CELLS + x;
+          if (!t[id]) continue;
+          if (x === 0 || y === 0 || x === CELLS - 1 || y === CELLS - 1 ||
+              !t[id - 1] || !t[id + 1] || !t[id - CELLS] || !t[id + CELLS]) b[id] = 1;
+        }
+      }
+      this.tileBord = dilateMask(b, cells);
+      this._tileCells = cells;
+    }
+    var fracs = new Array(n), worst = 1, wi = -1, tol2 = tol * tol;
+    for (i = 0; i < n; i++) {
+      var p = polys[i];
+      if (!p || p.length < 3) { fracs[i] = 1; continue; }
+      var tot = 0, hit = 0;
+      for (k = 0; k < p.length; k++) {
+        var a0 = p[k], b0 = p[(k + 1) % p.length];
+        var L = Math.sqrt((b0[0] - a0[0]) * (b0[0] - a0[0]) + (b0[1] - a0[1]) * (b0[1] - a0[1]));
+        if (L < 1) continue;
+        /* 采样密度：每半个宽容差一个点，最少 3 个、最多 24 个 */
+        var K = Math.max(3, Math.min(24, Math.round(L / (tol * 0.5))));
+        for (s = 0; s < K; s++) {
+          var tt = (s + 0.5) / K;
+          var px = a0[0] + (b0[0] - a0[0]) * tt, py = a0[1] + (b0[1] - a0[1]) * tt;
+          tot++;
+          var gx = Math.floor(px / CELL), gy = Math.floor(py / CELL);
+          if (gx >= 0 && gy >= 0 && gx < CELLS && gy < CELLS && this.tileBord[gy * CELLS + gx]) { hit++; continue; }
+          var near = false;
+          for (j = 0; j < n && !near; j++) {
+            if (j === i) continue;
+            var q = polys[j];
+            if (!q || q.length < 3) continue;
+            for (m = 0; m < q.length && !near; m++) {
+              if (segDist2(px, py, q[m], q[(m + 1) % q.length]) <= tol2) near = true;
+            }
+          }
+          if (near) hit++;
+        }
+      }
+      fracs[i] = tot ? hit / tot : 1;
+      if (fracs[i] < worst) { worst = fracs[i]; wi = i; }
+    }
+    return { fracs: fracs, min: worst, at: wi };
   };
 
   FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
@@ -761,6 +1027,15 @@
     if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
       res.worstPiece = res.homeWorst;
       res.code = 'PIECE_FAR';
+      return;
+    }
+    /* v0.91：位置没跑（或跑得不远），但朝向不对 —— 原地把一块转了角度。
+     * 排在 PIECE_HOLE 前：这种局面「洞」和「压叠」都会同时出现一点
+     *（转过去的楔形既压着邻块、又在自己家留了缺口），但对玩家来说要做的
+     * 只有一件事：把这块转回来。说「有空位」会让他去搬错的板。 */
+    if (!res.inBounds && res.shapeMax > (self.shapeTol == null ? 2 : self.shapeTol)) {
+      res.worstPiece = res.shapeWorst;
+      res.code = 'PIECE_SPIN';
       return;
     }
     /* v0.89：某个目标位置空着。必排在 OVERLAP 前 —— 一块被搬到邻块头上时，

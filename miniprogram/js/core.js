@@ -252,7 +252,8 @@ rankBack: null,
 rankT: 0,
 net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
 me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
-authShown: false, authBtnRect: null, rankList: null,
+authShown: false, authBtnRect: null,
+rankList: null,
 rankErr: '',
 rankLoading: false,
 rankCache: {},
@@ -1767,10 +1768,18 @@ FJ.bandCells = Math.max(1, cells);
 FJ.bandCells = pick('bandCells', 2);
 }
 FJ.rawCapDiff = pick('rawCapDiff', 0.25);
-FJ.homeTol = pick('homeTol', 0.35);
+FJ.homeTol = pick('homeTol', 0.25);
 FJ.inTol = pick('inTol', 0.06);
 FJ.holeTol = pick('holeTol', 0.20);
 FJ.holeAbsTol = pick('holeAbsTol', 0.018);
+FJ.shapeTol = pick('shapeTol', 0.22);
+FJ.chunkR = pick('chunkR', 5);
+FJ.chunkTol = pick('chunkTol', 0.012);
+FJ.tileTolU = pick('tileTolU', 0.18);
+FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+FJ.inTolAlt = pick('inTolAlt', 0.18);
+FJ.inPlaceTol = pick('inPlaceTol', 0.12);
+FJ.unitPx = unit;
 FJ.setPieces(lv.solution.map(function (st) {
 return G.toWorld(LOCAL[st.id], st);
 }));
@@ -2022,6 +2031,10 @@ case 'PIECE_FAR':
 var fid = order[r.homeWorst] || '';
 var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
 return fnm + ' 不在这里，搬到它该在的位置';
+case 'PIECE_SPIN':
+var sid = order[r.shapeWorst] || '';
+var snm = (DS.pieces[sid] && DS.pieces[sid].name) || '有一块';
+return snm + ' 的方向不对，转一下试试';
 case 'PIECE_HOLE':
 var hid = order[r.worstPiece] || '';
 var hnm = (DS.pieces[hid] && DS.pieces[hid].name) || '';
@@ -2088,6 +2101,7 @@ state.failN = (state.failN || 0) + 1;
 state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
 state.diffT = C.FREE.diffHold;
 var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
+r.code === 'PIECE_SPIN' ||
 r.code === 'OVERLAP' ||
 r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
 r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';

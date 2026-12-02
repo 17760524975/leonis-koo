@@ -52,6 +52,11 @@ function mkJudge(item) {
   const fj = new J.FreeJudge();
   fj.pass = PASS; fj.near = NEAR; fj.bandCells = bandOf(item); fj.rawCapDiff = CAP;
   fj.homeTol = HOMETOL;
+  /* v0.91：homeTol 的归一化基准是 1u，必须把数据集的 unitScale 交进去，
+   * 否则判定器退回「除以 sqrt(面积)」的旧口径，和真机不是一回事。 */
+  fj.unitPx = item.UNIT;
+  fj.shapeTol = FREE.shapeTol; fj.chunkR = FREE.chunkR; fj.chunkTol = FREE.chunkTol;
+  fj.tileTolU = FREE.tileTolU; fj.tileMinFrac = FREE.tileMinFrac; fj.inTolAlt = FREE.inTolAlt;
   fj.setPieces(polys);
   return fj;
 }

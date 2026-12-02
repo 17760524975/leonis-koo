@@ -2476,7 +2476,7 @@
           FJ.bandCells = pick('bandCells', 2);
         }
         FJ.rawCapDiff = pick('rawCapDiff', 0.25);
-        FJ.homeTol = pick('homeTol', 0.35);
+        FJ.homeTol = pick('homeTol', 0.25);
         /* v0.84：另一条通过路径 —— 每块都在剪影里就够了（允许另一种合法拼法）。
          * 详见 judge.js 里 inTol 与 ok 的注释。 */
         FJ.inTol = pick('inTol', 0.06);
@@ -2485,6 +2485,20 @@
          * 算法与实测依据见 judge.js 里 holeTol / holeAbsTol 的注释。 */
         FJ.holeTol = pick('holeTol', 0.20);
         FJ.holeAbsTol = pick('holeAbsTol', 0.018);
+        /* v0.91：朝向残差 + 粗块差异 —— 治「原地把一块转了角度也判过」。
+         * 前者平移不敏感，后者换更粗的半径再量一次「有没有真缺口」。
+         * 算法与实测依据见 judge.js 里 shapeTol / chunkR 的注释。 */
+        FJ.shapeTol = pick('shapeTol', 0.22);
+        FJ.chunkR = pick('chunkR', 5);
+        FJ.chunkTol = pick('chunkTol', 0.012);
+        FJ.tileTolU = pick('tileTolU', 0.18);
+        FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+        FJ.inTolAlt = pick('inTolAlt', 0.18);
+        /* v0.91：「原地转身」闸门 —— 关掉「严丝合缝」通路对原地转的放行。 */
+        FJ.inPlaceTol = pick('inPlaceTol', 0.12);
+        /* v0.91：homeTol 的归一化基准改成 1u，同一份手摆误差在哪块板都量出同一个数，
+         * 阈值才能收到 0.25（原来 0.35 正好把 0.35u 的真错位放过）。 */
+        FJ.unitPx = unit;
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));
@@ -2860,6 +2874,12 @@
           var fid = order[r.homeWorst] || '';
           var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
           return fnm + ' 不在这里，搬到它该在的位置';
+        /* v0.91：位置没问题，是朝向不对 —— 原地把这块转了个角度。
+         * 不能沿用「放错位置了」，玩家会去搬它，其实只要转一下。 */
+        case 'PIECE_SPIN':
+          var sid = order[r.shapeWorst] || '';
+          var snm = (DS.pieces[sid] && DS.pieces[sid].name) || '有一块';
+          return snm + ' 的方向不对，转一下试试';
         /* v0.89：有个位置空着 —— 有块被搬到别的地方了（往往正压在邻块身上）。
          * 不能说「叠在一起了」，那样玩家只会把两块拨开，空着那个坑还空着。 */
         case 'PIECE_HOLE':
@@ -2951,6 +2971,7 @@
        * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
        * 那不是难度，是逼人乱按。 */
       var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
+        r.code === 'PIECE_SPIN' ||
         r.code === 'OVERLAP' ||
         r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
         r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';

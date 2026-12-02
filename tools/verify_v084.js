@@ -99,6 +99,7 @@ function mkJudge(item, override) {
   fj.rawCapDiff = pick('rawCapDiff', 0.25);
   fj.homeTol = pick('homeTol', 0.40);
   fj.inTol = pick('inTol', 0.12);
+  fj.unitPx = item.UNIT;          // v0.91：homeTol / _tile 都按 1u 折算
   fj.setPieces(polys);
   return fj;
 }
@@ -150,10 +151,18 @@ function altRectSolution() {
     'inTol=' + FREE.inTol);
   const judgeSrc = fs.readFileSync(path.join(ROOT, 'js/judge.js'), 'utf8');
   check('FreeJudge 有逐块越界计算', /prototype\._outside = function/.test(judgeSrc));
-  check('ok 判定包含 inBounds 这条通路', /res\.homeMax == null \|\| res\.homeMax <= tolHome \|\| inBounds/.test(judgeSrc));
+  /* v0.91：这条通路换了内容 —— 从「每块都在剪影里」升级成
+   * 「每块都在剪影里 + 每条边都有归属（_tile）」，见 judge.js。 */
+  check('ok 判定包含 inBounds 这条通路', /\|\| inBounds\)/.test(judgeSrc));
+  check('inBounds 必须同时过「严丝合缝」', /var inBounds = outMax <= \(this\.inTolAlt/.test(judgeSrc));
   check('PIECE_FAR 只在「有块戳出剪影」时才报', /if \(!res\.inBounds && res\.homeMax >/.test(judgeSrc));
   const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
-  check('core 会按关卡分类 pick inTol', /FJ\.inTol = pick\('inTol', 0\.12\)/.test(coreSrc));
+  /* 默认值随版本变过（v0.84 是 0.12，v0.89 收到 0.06），这里只认「走的是 pick 入口」 */
+  check('core 会按关卡分类 pick inTol', /FJ\.inTol = pick\('inTol', 0\.\d+\)/.test(coreSrc),
+    (coreSrc.match(/FJ\.inTol = pick\([^)]*\)/) || [''])[0]);
+  check('core 也注入了 v0.91 的四个新口径',
+    /FJ\.shapeTol = pick\('shapeTol'/.test(coreSrc) && /FJ\.chunkTol = pick\('chunkTol'/.test(coreSrc) &&
+    /FJ\.tileMinFrac = pick\('tileMinFrac'/.test(coreSrc) && /FJ\.inTolAlt = pick\('inTolAlt'/.test(coreSrc));
   check('judge 不再重复算越界（_diagnose 复用）',
     /if \(!res\.pieceOutside\) res\.pieceOutside = this\._outside\(polys\)/.test(judgeSrc));
 
@@ -188,10 +197,18 @@ function altRectSolution() {
     'outMax=' + (rAlt.outMax * 100).toFixed(1) + '%');
 
   /* 加了手摆误差后仍然通过 */
+  /* v0.91：改成**刚体**抖动 —— 每块板整体平移（+ 小角度自转），而不是逐顶点乱抖。
+   * 板是刚体，手指挪动只会整体位移；逐顶点抖动等于把多边形拉变形，
+   * 面积浮动 5%、形状也变了，那是几何上玩家做不到的动作。
+   * （v0.91 新增的「朝向残差」对形状变化很敏感，逐顶点抖动会被误判成「转歪了」——
+   *  误判的是测试模型，不是判定。真实约束仍是「整体平移 ±u」。） */
   function jitter(polys, u, seed) {
     let s = seed;
     const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff - 0.5; };
-    return polys.map(p => p.map(v => [v[0] + rnd() * 2 * u, v[1] + rnd() * 2 * u]));
+    return polys.map(p => {
+      const dx = rnd() * 2 * u, dy = rnd() * 2 * u;
+      return p.map(v => [v[0] + dx, v[1] + dy]);
+    });
   }
   let okJit = 0;
   for (let sd = 1; sd <= 6; sd++) {

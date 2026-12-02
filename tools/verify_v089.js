@@ -56,6 +56,7 @@ function mkJudge(it) {
   fj.inTol = FREE.inTol == null ? 0.12 : FREE.inTol;
   fj.holeTol = FREE.holeTol == null ? 0.20 : FREE.holeTol;
   fj.holeAbsTol = FREE.holeAbsTol == null ? 0.018 : FREE.holeAbsTol;
+  fj.unitPx = it.UNIT;            // v0.91：homeTol 按 1u 归一
   fj.setPieces(polys);
   return { fj: fj, polys: polys };
 }

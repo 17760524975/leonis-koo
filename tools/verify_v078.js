@@ -99,6 +99,7 @@ function mkJudge(item, override) {
     : Math.max(1, Math.round(bandU * item.UNIT / 4));
   fj.rawCapDiff = pick('rawCapDiff', 0.25);
   fj.homeTol = pick('homeTol', 0.40);
+  fj.unitPx = item.UNIT;          // v0.91：homeTol 按 1u 归一
   fj.setPieces(polys);
   return fj;
 }

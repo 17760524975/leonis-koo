@@ -266,6 +266,11 @@ this.homeTol = 0.40;
 this.inTol = 0.12;
 this.holeTol = 0.20;
 this.holeAbsTol = 0.018;
+this.shapeTol = 0.22;
+this.chunkR = 5;
+this.chunkTol = 0.012;
+this.unitPx = 0;
+this.inTolAlt = 0.18;
 this.pass = 0.05;
 this.near = 0.09;
 this.rawDiff = 0;
@@ -278,8 +283,12 @@ var c = faceCentroid(good);
 this.targPolys = shiftPolys(good, BOARD / 2 - c[0], BOARD / 2 - c[1]);
 rasterUnion(this.targPolys, this.targ);
 this.targTotal = sumBuf(this.targ);
+this.targArea = new Array(this.targPolys.length);
+for (i = 0; i < this.targPolys.length; i++) this.targArea[i] = Math.abs(G.area(this.targPolys[i]));
 this.targDil = null;
 this._tdR = -1;
+this.chunkDil = null;
+this._ckR = -1;
 this.last = null;
 };
 FreeJudge.prototype.judge = function (polys, opt) {
@@ -321,11 +330,34 @@ if (res.pieceOutside[i] > outMax) outMax = res.pieceOutside[i];
 res.outMax = outMax;
 var tolHome = this.homeTol == null ? 1 : this.homeTol;
 var inTol = this.inTol == null ? 1 : this.inTol;
-var inBounds = outMax <= inTol;
+var tile = this._tile(nrm);
+res.tile = tile;
+res.tileMin = tile.min;
+var tileOk = tile.min >= (this.tileMinFrac == null ? 0.95 : this.tileMinFrac);
+res.pieceShape = this._shape(nrm);
+var shapeMax = 0, shapeWorst = -1;
+for (i = 0; i < res.pieceShape.length; i++) {
+if (res.pieceShape[i] > shapeMax) { shapeMax = res.pieceShape[i]; shapeWorst = i; }
+}
+res.shapeMax = shapeMax;
+res.shapeWorst = shapeWorst;
+var tolShape = this.shapeTol == null ? 2 : this.shapeTol;
+var shapeOk = shapeMax <= tolShape;
+var inPlaceTol = this.inPlaceTol == null ? 0.12 : this.inPlaceTol;
+var inPlaceSpin = -1;
+for (i = 0; i < res.homeDist.length; i++) {
+if (res.homeDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+}
+res.inPlaceSpin = inPlaceSpin;
+var inBounds = outMax <= (this.inTolAlt == null ? 0.18 : this.inTolAlt) && tileOk &&
+inPlaceSpin < 0;
 res.inBounds = inBounds;
+res.chunkDiff = this._chunk(this.chunkR);
+var tolChunk = this.chunkTol == null ? 1 : this.chunkTol;
+var chunkOk = res.chunkDiff <= tolChunk;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-res.ok = d0.diff <= pass && this.rawDiff <= cap &&
-(res.homeMax == null || res.homeMax <= tolHome || inBounds);
+res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
+((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
 res.pieceHole = 0;
 res.pieceHoleAt = -1;
 res.pieceHoleAbs = 0;
@@ -429,10 +461,11 @@ if (ov > bestOv) { bestOv = ov; best = j; }
 if (best < 0 || bestOv <= 0) {
 dist[i] = 99;
 } else {
+var base = this.unitPx > 0 ? this.unitPx : Math.sqrt(a);
 dist[i] = Math.sqrt(
 (c[0] - tC[best][0]) * (c[0] - tC[best][0]) +
 (c[1] - tC[best][1]) * (c[1] - tC[best][1])
-) / Math.sqrt(a);
+) / base;
 }
 if (dist[i] > worst) { worst = dist[i]; wi = i; }
 }
@@ -479,6 +512,123 @@ if (av > abs) { abs = av; absAt = j; }
 }
 return { max: max, at: at, miss: miss, abs: abs, absAt: absAt };
 };
+FreeJudge.prototype._shape = function (polys) {
+var tg = this.targPolys || [], ta = this.targArea || [], n = polys.length;
+var out = new Array(n), i, j, k;
+if (!tg.length) { for (i = 0; i < n; i++) out[i] = 0; return out; }
+var BIG = 99, C = new Array(n);
+for (i = 0; i < n; i++) {
+var p = polys[i], row = new Array(tg.length);
+var a = (p && p.length >= 3) ? Math.abs(G.area(p)) : 0;
+var pc = a > 0 ? G.centroid(p) : null;
+for (j = 0; j < tg.length; j++) {
+var aj = ta[j];
+row[j] = BIG;
+if (!a || !aj) continue;
+if (Math.abs(aj - a) / a > 0.10) continue;
+var dx = G.centroid(tg[j])[0] - pc[0], dy = G.centroid(tg[j])[1] - pc[1];
+var moved = new Array(p.length);
+for (k = 0; k < p.length; k++) moved[k] = [p[k][0] + dx, p[k][1] + dy];
+var ov = G.overlapArea(moved, tg[j]);
+if (ov < 0) ov = 0;
+var v = (a + aj - 2 * ov) / (0.5 * (a + aj));
+row[j] = v < 0 ? 0 : (v > 2 ? 2 : v);
+}
+C[i] = row;
+}
+var usedR = new Array(n), usedC = new Array(tg.length);
+for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; }
+for (j = 0; j < tg.length; j++) usedC[j] = false;
+for (var step = 0; step < n; step++) {
+var bi = -1, bj = -1, bv = BIG;
+for (i = 0; i < n; i++) {
+if (usedR[i]) continue;
+for (j = 0; j < tg.length; j++) {
+if (usedC[j]) continue;
+if (C[i][j] < bv) { bv = C[i][j]; bi = i; bj = j; }
+}
+}
+if (bi < 0) break;
+usedR[bi] = true; usedC[bj] = true;
+out[bi] = bv;
+}
+return out;
+};
+FreeJudge.prototype._chunk = function (r) {
+var c = this.cand, t = this.targ, tot = this.targTotal;
+if (!tot) return 1;
+if (!r) return 0;
+if (this._ckR !== r || !this.chunkDil) { this.chunkDil = dilateMask(t, r); this._ckR = r; }
+var cd = dilateMask(c, r);
+var e = 0, m = 0, i;
+for (i = 0; i < c.length; i++) {
+var a = c[i], b = t[i];
+if (a > b) { if (!this.chunkDil[i]) e += a - b; }
+else if (b > a) { if (!cd[i]) m += b - a; }
+}
+return Math.max(e, m) / tot;
+};
+function segDist2(px, py, a, b) {
+var dx = b[0] - a[0], dy = b[1] - a[1];
+var L2 = dx * dx + dy * dy;
+var t = L2 > 0 ? ((px - a[0]) * dx + (py - a[1]) * dy) / L2 : 0;
+if (t < 0) t = 0; else if (t > 1) t = 1;
+var qx = a[0] + t * dx - px, qy = a[1] + t * dy - py;
+return qx * qx + qy * qy;
+}
+FreeJudge.prototype._tile = function (polys) {
+var n = polys.length, i, j, k, s, m;
+var unit = this.unitPx > 0 ? this.unitPx : 100;
+var tol = unit * (this.tileTolU == null ? 0.18 : this.tileTolU);
+var cells = Math.max(1, Math.round(tol / CELL));
+if (this._tileCells !== cells || !this.tileBord) {
+var b = this.tileBuf || (this.tileBuf = new Uint8Array(CELLS * CELLS));
+var t = this.targ, x, y;
+b.fill(0);
+for (y = 0; y < CELLS; y++) {
+for (x = 0; x < CELLS; x++) {
+var id = y * CELLS + x;
+if (!t[id]) continue;
+if (x === 0 || y === 0 || x === CELLS - 1 || y === CELLS - 1 ||
+!t[id - 1] || !t[id + 1] || !t[id - CELLS] || !t[id + CELLS]) b[id] = 1;
+}
+}
+this.tileBord = dilateMask(b, cells);
+this._tileCells = cells;
+}
+var fracs = new Array(n), worst = 1, wi = -1, tol2 = tol * tol;
+for (i = 0; i < n; i++) {
+var p = polys[i];
+if (!p || p.length < 3) { fracs[i] = 1; continue; }
+var tot = 0, hit = 0;
+for (k = 0; k < p.length; k++) {
+var a0 = p[k], b0 = p[(k + 1) % p.length];
+var L = Math.sqrt((b0[0] - a0[0]) * (b0[0] - a0[0]) + (b0[1] - a0[1]) * (b0[1] - a0[1]));
+if (L < 1) continue;
+var K = Math.max(3, Math.min(24, Math.round(L / (tol * 0.5))));
+for (s = 0; s < K; s++) {
+var tt = (s + 0.5) / K;
+var px = a0[0] + (b0[0] - a0[0]) * tt, py = a0[1] + (b0[1] - a0[1]) * tt;
+tot++;
+var gx = Math.floor(px / CELL), gy = Math.floor(py / CELL);
+if (gx >= 0 && gy >= 0 && gx < CELLS && gy < CELLS && this.tileBord[gy * CELLS + gx]) { hit++; continue; }
+var near = false;
+for (j = 0; j < n && !near; j++) {
+if (j === i) continue;
+var q = polys[j];
+if (!q || q.length < 3) continue;
+for (m = 0; m < q.length && !near; m++) {
+if (segDist2(px, py, q[m], q[(m + 1) % q.length]) <= tol2) near = true;
+}
+}
+if (near) hit++;
+}
+}
+fracs[i] = tot ? hit / tot : 1;
+if (fracs[i] < worst) { worst = fracs[i]; wi = i; }
+}
+return { fracs: fracs, min: worst, at: wi };
+};
 FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
 var i, j, n = polys.length, self = this;
 var areas = new Array(n);
@@ -515,6 +665,11 @@ if (res.isolated.length) { res.code = 'SPREAD'; return; }
 if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
 res.worstPiece = res.homeWorst;
 res.code = 'PIECE_FAR';
+return;
+}
+if (!res.inBounds && res.shapeMax > (self.shapeTol == null ? 2 : self.shapeTol)) {
+res.worstPiece = res.shapeWorst;
+res.code = 'PIECE_SPIN';
 return;
 }
 if (res.pieceHole > (self.holeTol == null ? 1 : self.holeTol) ||

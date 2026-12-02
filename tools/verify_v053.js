@@ -233,8 +233,12 @@ console.log('\n==== 4.6 落位反馈与拖动 ====');
   pP.x -= 120; pP.y -= 120;
   step(16);
   D.autoJudge();
-  check('压到邻板 → 判定 code=OVERLAP',
-    S.fres && S.fres.code === 'OVERLAP',
+  /* v0.91：这一盘 P 被挪了 1.25u（远超手摆误差），_diagnose 的顺序是
+   * 「先点名跑偏的那块（PIECE_FAR）」再「说压叠」—— 对玩家来说要做的确实是
+   * 「把这块搬回去」，而不是「把两块拨开」。所以两种码都算通过，
+   * 真正的要求是：不能给 NEAR（「很接近了」会误导）。 */
+  check('压到邻板 → 判定为一种明确的错（PIECE_FAR / OVERLAP）',
+    !!S.fres && (S.fres.code === 'OVERLAP' || S.fres.code === 'PIECE_FAR'),
     'code=' + (S.fres || {}).code);
   check('拖动中不实时标红/绿（白纸模式不下发逐块结论）',
     S.pieces.every(p => p.issue == null),

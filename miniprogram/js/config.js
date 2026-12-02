@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.90',
+version: 'v0.91',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -262,10 +262,17 @@ nearDiff: 0.06,
 bandCells: 2,
 bandU: 0.083,
 rawCapDiff: 0.25,
-homeTol: 0.35,
+homeTol: 0.25,
 inTol: 0.06,
 holeTol: 0.20,
 holeAbsTol: 0.018,
+shapeTol: 0.22,
+chunkR: 5,
+chunkTol: 0.012,
+tileTolU: 0.18,
+tileMinFrac: 0.95,
+inTolAlt: 0.18,
+inPlaceTol: 0.12,
 profiles: {},
 autoDelay: 600,
 cooldown: 2200,
