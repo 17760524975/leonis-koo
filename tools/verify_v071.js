@@ -181,7 +181,10 @@ check('锁定分支画锁、且不调用 drawLevelThumb',
 /* ================= F. 版本与三端 ================= */
 section('F. 版本与三端一致');
 /* v0.72：本轮只改主页切换的过渡，v0.71 的能力仍在 —— 版本断言放宽到本小版本段 */
-check('version 不低于 v0.71', /^v0\.7\d$/.test(CFG.version) && +CFG.version.slice(3) >= 71, String(CFG.version));
+/* v0.80：版本号跨过 0.79 → 0.80，原来写死 /^v0\.7\d/ 的前缀判据会误杀。
+ * 改成真正的数值比较：v0.80 就是 80 分，永远 ≥ v0.70 的 70 分。 */
+function verScore(v) { var m = /^v(\d+)\.(\d+)/.exec(String(v)); return m ? (+m[1]) * 100 + (+m[2]) : -1; }
+check('version 不低于 v0.71', verScore(CFG.version) >= 71, String(CFG.version));
 const PACK = require(path.join(ROOT, 'tools/lib/pack.js'));
 ['config.js', 'core.js'].forEach(f => {
   const a = PACK.strip(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'));

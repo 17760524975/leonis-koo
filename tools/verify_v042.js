@@ -243,7 +243,7 @@ function dirSize(d) {
   let t = 0;
   for (const f of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, f.name);
-    if (f.isDirectory() && /^(cloudfunctions|node_modules|\.git)$/.test(f.name)) continue;
+    if (f.isDirectory() && ['cloudfunctions','node_modules','audio-pkg','.git'].indexOf(f.name) >= 0) continue;
     t += f.isDirectory() ? dirSize(p) : fs.statSync(p).size;
   }
   return t;

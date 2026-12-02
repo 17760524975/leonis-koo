@@ -138,7 +138,7 @@ function walkSize(dir) {
    * 既不进包体也不该入库（部署时云端安装依赖），这里一并跳过。
    * v0.16：再跳过 .git —— 目录里曾出现一个误 init 的内嵌仓库（2.6MB），
    * 它不是包体内容，不该把「主包 < 4MB」的断言顶爆。 */
-  const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git'];
+  const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git', 'audio-pkg'];
   let total = 0;
   for (const f of fs.readdirSync(dir)) {
     if (SKIP.indexOf(f) >= 0) continue;

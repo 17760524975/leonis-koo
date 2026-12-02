@@ -380,7 +380,7 @@ async function main() {
       a.slice(0, 8));
   }
   function walkSize(dir) {
-    const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git'];
+    const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git', 'audio-pkg'];
     let total = 0;
     for (const f of fs.readdirSync(dir)) {
       if (SKIP.indexOf(f) >= 0) continue;

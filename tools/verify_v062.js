@@ -62,8 +62,10 @@ const mainB = mainFiles.reduce((a, f) => a + f.size, 0);
 const allB = all.reduce((a, f) => a + f.size, 0);
 /* v0.77：主包预算从 1.2MB 放宽到 2.6MB —— 这一版把 757KB 真素材（9 张图）
  * 和 414KB 新音效放进了主包，美术资产本来就是分包前的既定开销。
- * 4MB 硬限制下仍留 1.4MB 余量（约 1400 关的关卡数据）。 */
-check('主包 < 2.6MB（v0.77 换真素材后；4MB 硬限制的 65%）', mainB < 2.6 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
+ * v0.80：再加 2.8MB —— 重新设计的 logo（669KB 带 alpha 的 PNG）+ 加载页整图
+ * （267KB）+ 主页背景（275KB），同时删掉了旧的 home_bg_desk（178KB）与
+ * frame_wood（178KB）。当前 2.86MB，4MB 硬限制下仍留 1.1MB 余量。 */
+check('主包 < 3.0MB（v0.80 换新 logo/加载页后；4MB 硬限制的 75%）', mainB < 3.0 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
 check('全包 < 30MB（主包+分包上限）', allB < 30 * 1024 * 1024, (allB / 1048576).toFixed(2) + 'MB');
 check('分包只装了 mp3 与入口，没有把主包代码带进去',
   all.filter(f => roots.some(r => f.rel.indexOf(r) === 0)).every(f => /\.mp3$|game\.js$/.test(f.rel)),

@@ -200,7 +200,10 @@ check('给出「这一关已经拼好啦」的说明', !!(S.toast && /拼好/.te
 
 /* ================= D. 版本与三端同步 ================= */
 section('D. 版本与三端一致');
-check('version ≥ v0.70', /^v0\.7\d/.test(CFG.version), String(CFG.version));
+/* v0.80：版本号跨过 0.79 → 0.80，原来写死 /^v0\.7\d/ 的前缀判据会误杀。
+ * 改成真正的数值比较：v0.80 就是 80 分，永远 ≥ v0.70 的 70 分。 */
+function verScore(v) { var m = /^v(\d+)\.(\d+)/.exec(String(v)); return m ? (+m[1]) * 100 + (+m[2]) : -1; }
+check('version ≥ v0.70', verScore(CFG.version) >= 70, String(CFG.version));
 const PACK = require(path.join(ROOT, 'tools/lib/pack.js'));
 ['config.js', 'core.js'].forEach(f => {
   const a = PACK.strip(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'));

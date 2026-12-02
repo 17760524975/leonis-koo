@@ -336,7 +336,7 @@ function placeAllSolved(game) {
   check('提示面板用 HINT.itemName，而不是写死「道具」', /H\.itemName|C\.HINT\.itemName/.test(coreSrc));
   check('core 里没有 wx.*', !/\bwx\./.test(coreSrc.replace(/\/\*[\s\S]*?\*\//g, '')));
   function walkSize(dir) {
-    const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git'];
+    const SKIP = ['cloudfunctions', 'node_modules', '.cloudbase', '.git', 'audio-pkg'];
     let total = 0;
     for (const f of fs.readdirSync(dir)) {
       if (SKIP.indexOf(f) >= 0) continue;

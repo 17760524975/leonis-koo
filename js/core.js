@@ -11,7 +11,7 @@
  *   storage: {get(k), set(k,v)}
  *   audio: {play(name), setEnabled(sfx,bgm), unlock()}
  *   vibrate(ms)
- *   images: {home_bg_desk, board_paper} | {}
+ *   images: {logo, home_bg, boot_bg, level_wall, board_*} | {}
  *   onHide(cb), onShow(cb)
  * }
  */
@@ -2178,6 +2178,16 @@
       bt.ended = true;
       state.dirty = true;
     }
+    /* v0.80：点击跳过停留（资源没好就什么也不做）。
+     * 只是把停留计时拨到底，真正的 go('home') 仍由 update() 统一触发 ——
+     * 保证「切页」只有一条出口，不会出现两处同时 go 把淡入淡出打乱。 */
+    function bootTap() {
+      var bt = state.boot;
+      if (!bt || !bt.ended) return false;
+      bt.real = 1e9;
+      state.dirty = true;
+      return true;
+    }
 
     /* ---------------- 页面切换 ---------------- */
     function go(page) {
@@ -3263,6 +3273,10 @@
     function onDown(x, y) {
       env.audio.unlock();
       state.activePointer = true;
+      /* v0.80：加载页整屏可点 —— 图里那个「进入游戏」按钮是烘焙死的，点它跟点别处
+       * 一个效果。资源没加载完就忽略（别让玩家以为点坏了），加载完了立刻进主页，
+       * 不用等 holdMs。同时这一下触摸顺带完成了音频解锁，进主页就真有声。 */
+      if (state.page === 'boot') { bootTap(); return; }
       if (state.overlay) { handleOverlayDown(x, y); return; }
       if (state.page === 'home' || state.page === 'levels') { handlePageDown(x, y); return; }
       if (state.page === 'play') handlePlayDown(x, y);
@@ -3976,14 +3990,17 @@
     function update(dt) {
       state.time += dt;
       state.dt = dt;                // v0.27：供背景粒子层按真实帧间隔推进
-      /* v0.77 启动页：显示值平滑追赶真实进度；资源就绪且停留够 900ms 才进主页。
-       * 不设这个最短停留，慢网下会先看到 0% 再直接跳主页，反而像闪屏。 */
+      /* v0.77 启动页：显示值平滑追赶真实进度；资源就绪且停留够一段时间才进主页。
+       * 不设最短停留，慢网下会先看到 0% 再直接跳主页，反而像闪屏。
+       * v0.80：停留时长挪到 C.BOOT_ART.holdMs（1400ms）—— 新加载页是一整张设计图，
+       * 900ms 常常还没看清就跳走了；嫌慢直接改配置，点屏幕也能立刻过。 */
       if (state.page === 'boot') {
         var bt = state.boot;
+        var hold = (C.BOOT_ART && C.BOOT_ART.holdMs) || 900;
         bt.t += dt;
         bt.real += dt;
         bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
-        if (bt.ended && bt.real >= 900 && bt.view >= 0.985) {
+        if (bt.ended && bt.real >= hold && bt.view >= 0.985) {
           bt.view = 1;
           go('home');
         }
@@ -5459,19 +5476,26 @@
        * 只会得到灰蒙蒙的脏色，护眼也做不到。深色皮肤直接走渐变分支，用皮肤自己的
        * bgTop/bg/bgDeep 三层铺夜景，纹理交给背景特效粒子层。 */
       var bgh = DH();        // v0.31：底图/渐变铺到真实可用高度，细长屏不留边
-      var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
+      var img = withArt && !state.darkUi && env.images && env.images.home_bg;
+      /* v0.80：有照片背景时整套「气氛层」全关（色罩 / Ken Burns / 光斑 / 扫光）。
+       * 之前这几层是给渐变底加流动感的，铺到一张真实房间照片上只会把细节糊掉：
+       * 34% 的暖白光斑盖住桌面、1.06 倍放大再做一次插值、色罩把木色压灰。
+       * 用户明确要求「不要在图片上面再压一层糊的」，所以照片路径走干净版；
+       * 素材缺失的渐变兜底、以及夜间护眼（本来就不铺照片）保持原样。 */
+      var crisp = !!(img && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
       /* v0.77：关卡页的挂画白墙。列表是静止的，所以不做 Ken Burns（滚动时背景跟着动会晕）。 */
       var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
       if (img || wall) {
         var pic = img || wall;
-        var kb = (img && fx) ? 1.06 : 1;
+        var kb = (img && fx && !crisp) ? 1.06 : 1;
         var sc = Math.max(C.DESIGN.w / (pic.width || 1), bgh / (pic.height || 1)) * kb;
         var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
-        var dx = (C.DESIGN.w - dw) / 2 + (img && fx ? Math.sin(t * 0.26) * 22 : 0);
-        var dy = (bgh - dh) / 2 + (img && fx ? Math.cos(t * 0.19) * 18 : 0);
+        var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
+        var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
         ctx.drawImage(pic, dx, dy, dw, dh);
-        /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出 */
-        if (COL.tint) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
+        /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出。
+         * v0.80：照片背景不再叠罩（crisp），护眼深色模式本来就不走这条路。 */
+        if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
         if (wall) {
           /* 白墙上的挂画比较花：先压一层奶油薄纱把对比压平，再往下渐隐到
            * 皮肤色 —— 关卡格一直排到屏幕底部，底部不压就压在护墙板上打架。 */
@@ -5510,7 +5534,7 @@
          * 关卡页 drawBg(false) 走渐变分支，这些线在米色底上形成贯穿横条，
          * 用户反馈「布局错乱」。保留渐变 + 左上柔光即可。 */
       }
-      if (fx) drawHomeGlow(t, !!state.lowFps);
+      if (fx && !crisp) drawHomeGlow(t, !!state.lowFps);
     }
 
     /* ---------------- 主界面 ---------------- */
@@ -5531,11 +5555,70 @@
         shift: Math.max(0, startY - HL.startY) };
     }
 
-    /* ---------------- v0.77 启动加载页 ----------------
-     * 版式：奶油漆面铺底（与默认底板同一张图）→ 木质画框居中 → 框内「方寸巧拼」
-     * + 进度条 → 底部版本号。进度条在画框纸面里，像一张正在显影的照片。
-     * 全部走 Canvas：小游戏没有 DOM，两端必须共用一套。 */
+    /* ---------------- v0.80 启动加载页 ----------------
+     * 版式：整张设计图铺满（logo / 标题 / 房间 / 「进入游戏」按钮都在图里）→
+     * 按 C.BOOT_ART 的几何把「活」的进度填进那条槽 → 底部版本号。
+     *
+     * 为什么进度是画上去的：设计稿里的进度条和「… 75%」是烘焙死的像素，不会动。
+     * 素材构建（tools/artkit/make_v08_assets.js）把金色填充和那个数字擦掉了，
+     * 槽体内阴影、外圈奶油高光、按钮落在木地板上的投影全部原样保留 ——
+     * 运行时只往擦干净的那段槽里填金色、把百分比画回原位，静态美术一点也不重画。
+     *
+     * 两个坑（改图时容易踩）：
+     *   1) 坐标写的是设计稿图像像素（1536×2720），不是 750 设计坐标。
+     *      这里按 cover 的缩放比折算到画布，所以换机型、换出图分辨率都不会错位。
+     *   2) 填充宽度小于一个圆头直径（2r）时画不出胶囊，会被裁成方块 —— 取 max(bh, ·)。 */
     function renderBoot() {
+      var w = C.DESIGN.w, h = DH(), bt = state.boot;
+      var pic = env.images && env.images.boot_bg;
+      var BA = C.BOOT_ART;
+      if (!pic || !BA || !BA.src) { renderBootClassic(); return; }
+
+      /* cover 铺满，与 drawBg 同一口径（等比放大取大者，居中裁切） */
+      var sc = Math.max(w / (pic.width || 1), h / (pic.height || 1));
+      var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
+      var dx = (w - dw) / 2, dy = (h - dh) / 2;
+      ctx.drawImage(pic, dx, dy, dw, dh);
+
+      var kx = dw / BA.src.w, ky = dh / BA.src.h;
+      var B = BA.bar;
+      var bx = dx + B.x0 * kx, by = dy + B.y0 * ky;
+      var bw = (B.x1 - B.x0) * kx, bh = (B.y1 - B.y0) * ky;
+      var rad = bh / 2;
+      var pv = Math.max(0, Math.min(1, bt.view || 0));
+
+      if (pv > 0.004) {
+        ctx.save();
+        rr(bx, by, bw, bh, rad);            // 裁到槽内：超出槽体的圆弧被切齐
+        ctx.clip();
+        var fw = Math.max(bh, bw * pv);
+        ctx.fillStyle = grad('bootfill|' + Math.round(by) + '|' + Math.round(bh), function () {
+          var g = ctx.createLinearGradient(0, by, 0, by + bh);
+          g.addColorStop(0, BA.fillTop); g.addColorStop(0.45, BA.fillMid);
+          g.addColorStop(0.82, BA.fillLow); g.addColorStop(1, BA.fillEnd);
+          return g;
+        });
+        rr(bx, by, fw, bh, rad); ctx.fill();
+        /* 顶面亮带：原图填充是「上亮下深」的起鼓金，不补这条亮带，新填的会显得比设计稿平 */
+        ctx.fillStyle = 'rgba(255,255,255,0.30)';
+        ctx.fillRect(bx, by + bh * 0.12, fw, bh * 0.20);
+        ctx.restore();
+      }
+
+      /* 百分比：右对齐到原「75%」的右边缘，垂直对齐到数字中心（text() 用 middle 基线） */
+      var pc = BA.pct;
+      text(Math.round(pv * 100) + '%',
+        dx + pc.right * kx, dy + pc.cy * ky,
+        pc.size * ky, BA.pctColor, 'right', '700');
+
+      /* 底部版本号：验收与反馈都要能一眼看到跑的哪一版 */
+      text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
+        w / 2, h - 44, 15, 'rgba(122,74,38,0.50)', 'center', '500');
+    }
+
+    /* v0.77 老版启动页 —— 只在 boot_bg 素材缺失时兜底（离线包 / 图丢了都不至于白屏）。
+     * 版式：奶油漆面铺底 → 木质画框居中 → 框内「方寸巧拼」+ 进度条 → 底部版本号。 */
+    function renderBootClassic() {
       var w = C.DESIGN.w, h = DH(), bt = state.boot;
       var bg = env.images && env.images.board_cream;
       if (bg) {
@@ -5566,6 +5649,9 @@
       var e = G.easeOutCubic(Math.min(1, bt.t / 420));
       var fw = 468, fh = fw * 777 / 600;
       var fcx = w / 2, fcy = Math.max(fh / 2 + 70, h * 0.445);
+      /* v0.80：frame_wood 素材已随新加载页下线（ART.files 里没有这个 key 了），
+       * 所以这条兜底路径现在恒走「程序化画框」分支。留着 fr 判断是为了将来
+       * 若有人把木框图放回来，不用改代码就能生效。 */
       var fr = env.images && env.images.frame_wood;
       ctx.save();
       ctx.globalAlpha = e;
@@ -5649,9 +5735,30 @@
       /* v0.6：标题 / 副标题 / 装饰恒定，不随数据集联动。
        * 旧版标题写死「四巧 · 七巧」、装饰取当前数据集头 4 块，
        * 在下面点「七巧板」后上面 logo 跟着变，用户误以为点错了按钮。 */
-      /* v0.27 标题视觉增强：柔和外发光 + 浅色描边 + 轻微缩放呼吸，
-       * 让品牌名在动态背景上依然清晰、有质感（描边随皮肤主色走）。 */
       var V = C.HOME_VFX || {};
+      /* v0.80：用设计好的 logo 图当标题（原图是浅灰棋盘底，构建脚本已抠成透明）。
+       * 尺寸/位置见 C.HOME_LOGO —— 上不能压 HUD 胶囊（底 ≈208），下不能压墙上挂画（顶 ≈502）。
+       * 素材缺失时退回 v0.76 的「展示字体 + 奶油字 + 深棕描边」文字标题。 */
+      var logo = env.images && env.images.logo;
+      var logoH = 0;
+      if (logo) {
+        var LO = C.HOME_LOGO || {};
+        var lw = LO.w || 500;
+        logoH = lw * (logo.height || 1) / (logo.width || 1);
+        var lcy = (LO.cy || 360) + float * 0.5;
+        var bob = state.reduceMotion ? 0 : Math.sin(t * 1.2) * 1.6;
+        ctx.save();
+        /* 极淡的暖棕投影：房间墙本身是暖色，logo 的奶油边不落一点影会「贴不住」，
+         * 但不能重 —— 重了就成黑边，跟新图的柔光完全两套。 */
+        ctx.shadowColor = 'rgba(120,78,40,0.18)';
+        ctx.shadowBlur = qShadow(10);
+        ctx.shadowOffsetY = 5;
+        ctx.drawImage(logo, (C.DESIGN.w - lw) / 2, lcy - logoH / 2 + bob, lw, logoH);
+        ctx.restore();
+        /* 副标不再画：logo 底部（≈500）和墙上挂画顶（≈502）只隔 2px，
+         * 「四巧 · 七巧 · 慢慢拼」压上去就盖住画框了。logo 本身已经把品名说清，
+         * 玩法入口卡片上也写着「四巧板 / 七巧板」，这句副标在这里是多余的一行。 */
+      } else {
       ctx.save();
       var titleScale = 1 + 0.012 * Math.sin(t * 1.6);
       ctx.translate(C.DESIGN.w / 2, 412 + float);
@@ -5681,9 +5788,13 @@
       /* 副标同样带一圈奶油描边：照片背景一直在变，纯色细字总有某处压不住 */
       textOutlined(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26,
         COL.text, 'rgba(255,250,238,0.88)', 4.5, 'center', '500');
+      }
 
-      /* 固定装饰：坐标见 config.HOME_DECO，四巧/七巧怎么切都不动一个像素 */
+      /* 固定装饰：坐标见 config.HOME_DECO，四巧/七巧怎么切都不动一个像素。
+       * v0.80：有 logo 图时默认不画 —— 新背景本身就是「书桌 + 拼图」的场景，
+       * 再在桌上飘一条帆船就重复了（HOME_VFX.decoWithLogo 可开回来）。 */
       var deco = C.HOME_DECO;
+      if (!logo || V.decoWithLogo) {
       var decoX = C.DESIGN.w / 2 + deco.cxOff, decoY = deco.cy + float + homeShift * 0.45;
       /* v0.27：帆船底座柔光晕 + 环绕星点，让主视觉「浮起来」并随呼吸变化 */
       if (V.decoHalo !== false && !state.reduceMotion) {
@@ -5726,6 +5837,7 @@
         ctx.strokeStyle = 'rgba(255,255,255,0.6)';
         ctx.stroke();
         ctx.restore();
+      }
       }
 
       /* ================= HUD：巧币 + 体力（左上，v0.7 胶囊底框） =================
@@ -10049,7 +10161,7 @@
     return {
       init: init,
       /* v0.77：启动页 —— 平台层边加载边回报进度，全部就绪后调 bootDone() */
-      setBoot: setBoot, bootDone: bootDone,
+      setBoot: setBoot, bootDone: bootDone, bootTap: bootTap,
       resize: resize,
       state: state,
       /* v0.62：平台层在 wx.onMemoryWarning 时调用；quality 供验收读档位 */
@@ -10058,6 +10170,10 @@
         /* v0.55：拖动链路（软吸附 / 落位反馈）验收要直接驱动指针事件 */
         onDown: onDown, onMove: onMove, onUp: onUp,
         w2d: w2d, h2d: h2d, runJudge: runJudge,
+        /* v0.80：验收要按**当前页**主动画一帧，然后检查画了哪些图/哪些矩形。
+         * frame() 里的 translate/scale 由平台层负责，这里直接调 render() 拿到的是
+         * 750 设计坐标下的绘制指令 —— 正好用来断言「进度条画进槽里」「光斑没画」。 */
+        render: render,
         /* v0.66：白纸模式的自动判定走 Date.now 冷却 + 600ms 静置，
          * 无头验收没法真等，直接把这步暴露出来让脚本同步驱动（force=true 跳过冷却）。 */
         autoJudge: function () { autoJudge(true); },

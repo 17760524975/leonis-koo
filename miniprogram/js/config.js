@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.79',
+version: 'v0.80',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -582,7 +582,9 @@ btnShineMs: 3200,
 decoHalo: true, decoSparkN: 10,
 titleFontFamily: '',
 titleFill: '#FFF4D8', titleStroke: 10, titleStrokeColor: '#6B4223',
-titleGlowColor: 'rgba(255,240,210,0.85)'
+titleGlowColor: 'rgba(255,240,210,0.85)',
+photoCrisp: true,
+decoWithLogo: false
 },
 BGM: {
 home: { name: '主页·暖阳' },
@@ -599,9 +601,10 @@ ART: {
 enabled: true,
 base: './assets/img/',
 files: {
-home_bg_desk: 'home_bg_desk.jpg',
+logo: 'logo.png',
+home_bg: 'home_bg.jpg',
 level_wall: 'level_wall.jpg',
-frame_wood: 'frame_wood.png',
+boot_bg: 'boot_bg.jpg',
 board_cream: 'board_cream.jpg',
 board_felt: 'board_felt.jpg',
 board_cork: 'board_cork.jpg',
@@ -610,6 +613,15 @@ board_wood: 'board_wood.jpg',
 board_clay: 'board_clay.jpg'
 }
 },
+BOOT_ART: {
+src: { w: 1536, h: 2720 },
+bar: { x0: 354, y0: 2303, x1: 1195, y1: 2354 },
+pct: { right: 1027, cy: 2433, size: 46 },
+pctColor: '#8B4109',
+fillTop: '#FDCA4B', fillMid: '#FDC23A', fillLow: '#FBAA25', fillEnd: '#F1991D',
+holdMs: 1400
+},
+HOME_LOGO: { w: 490, cy: 356 },
 AUDIO: {
 enabled: true,
 base: './assets/audio/',

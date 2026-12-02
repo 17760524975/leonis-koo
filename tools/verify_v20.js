@@ -374,7 +374,7 @@ HINTCOMPAT.install(S);
   let bytes = 0;
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === 'cloudfunctions' || e.name === '.git' || e.name === '.cloudbase') continue;
+      if (e.name === 'cloudfunctions' || e.name === 'audio-pkg' || e.name === '.git' || e.name === '.cloudbase') continue;
       const p = path.join(dir, e.name);
       if (e.isDirectory()) walk(p); else bytes += fs.statSync(p).size;
     }

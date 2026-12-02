@@ -1573,6 +1573,13 @@ bt.p = 1;
 bt.ended = true;
 state.dirty = true;
 }
+function bootTap() {
+var bt = state.boot;
+if (!bt || !bt.ended) return false;
+bt.real = 1e9;
+state.dirty = true;
+return true;
+}
 function go(page) {
 if (state.page === 'play' && page !== 'play') saveResume();
 state.page = page;
@@ -2346,6 +2353,7 @@ hits.push({ x: cx - hw / 2, y: cy - hh / 2, w: hw, h: hh, id: id, kind: kind || 
 function onDown(x, y) {
 env.audio.unlock();
 state.activePointer = true;
+if (state.page === 'boot') { bootTap(); return; }
 if (state.overlay) { handleOverlayDown(x, y); return; }
 if (state.page === 'home' || state.page === 'levels') { handlePageDown(x, y); return; }
 if (state.page === 'play') handlePlayDown(x, y);
@@ -2909,10 +2917,11 @@ state.time += dt;
 state.dt = dt;
 if (state.page === 'boot') {
 var bt = state.boot;
+var hold = (C.BOOT_ART && C.BOOT_ART.holdMs) || 900;
 bt.t += dt;
 bt.real += dt;
 bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
-if (bt.ended && bt.real >= 900 && bt.view >= 0.985) {
+if (bt.ended && bt.real >= hold && bt.view >= 0.985) {
 bt.view = 1;
 go('home');
 }
@@ -4132,17 +4141,18 @@ var withArt = (mode === true || mode === 'home');
 var fx = withArt && !state.reduceMotion;
 var t = state.time / 1000;
 var bgh = DH();
-var img = withArt && !state.darkUi && env.images && env.images.home_bg_desk;
+var img = withArt && !state.darkUi && env.images && env.images.home_bg;
+var crisp = !!(img && (!C.HOME_VFX || C.HOME_VFX.photoCrisp !== false));
 var wall = (mode === 'levels' && !state.darkUi && env.images && env.images.level_wall);
 if (img || wall) {
 var pic = img || wall;
-var kb = (img && fx) ? 1.06 : 1;
+var kb = (img && fx && !crisp) ? 1.06 : 1;
 var sc = Math.max(C.DESIGN.w / (pic.width || 1), bgh / (pic.height || 1)) * kb;
 var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
-var dx = (C.DESIGN.w - dw) / 2 + (img && fx ? Math.sin(t * 0.26) * 22 : 0);
-var dy = (bgh - dh) / 2 + (img && fx ? Math.cos(t * 0.19) * 18 : 0);
+var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
+var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
 ctx.drawImage(pic, dx, dy, dw, dh);
-if (COL.tint) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
+if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
 if (wall) {
 ctx.fillStyle = 'rgba(255,248,236,0.26)';
 ctx.fillRect(0, 0, C.DESIGN.w, bgh);
@@ -4173,7 +4183,7 @@ return rg;
 });
 ctx.fillRect(0, 0, C.DESIGN.w, bgh);
 }
-if (fx) drawHomeGlow(t, !!state.lowFps);
+if (fx && !crisp) drawHomeGlow(t, !!state.lowFps);
 }
 function homeLayout() {
 var HL = C.LAYOUT.HOME;
@@ -4186,6 +4196,44 @@ return { starY: starY, set7Y: set7Y, set4Y: set4Y, startY: startY,
 shift: Math.max(0, startY - HL.startY) };
 }
 function renderBoot() {
+var w = C.DESIGN.w, h = DH(), bt = state.boot;
+var pic = env.images && env.images.boot_bg;
+var BA = C.BOOT_ART;
+if (!pic || !BA || !BA.src) { renderBootClassic(); return; }
+var sc = Math.max(w / (pic.width || 1), h / (pic.height || 1));
+var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
+var dx = (w - dw) / 2, dy = (h - dh) / 2;
+ctx.drawImage(pic, dx, dy, dw, dh);
+var kx = dw / BA.src.w, ky = dh / BA.src.h;
+var B = BA.bar;
+var bx = dx + B.x0 * kx, by = dy + B.y0 * ky;
+var bw = (B.x1 - B.x0) * kx, bh = (B.y1 - B.y0) * ky;
+var rad = bh / 2;
+var pv = Math.max(0, Math.min(1, bt.view || 0));
+if (pv > 0.004) {
+ctx.save();
+rr(bx, by, bw, bh, rad);
+ctx.clip();
+var fw = Math.max(bh, bw * pv);
+ctx.fillStyle = grad('bootfill|' + Math.round(by) + '|' + Math.round(bh), function () {
+var g = ctx.createLinearGradient(0, by, 0, by + bh);
+g.addColorStop(0, BA.fillTop); g.addColorStop(0.45, BA.fillMid);
+g.addColorStop(0.82, BA.fillLow); g.addColorStop(1, BA.fillEnd);
+return g;
+});
+rr(bx, by, fw, bh, rad); ctx.fill();
+ctx.fillStyle = 'rgba(255,255,255,0.30)';
+ctx.fillRect(bx, by + bh * 0.12, fw, bh * 0.20);
+ctx.restore();
+}
+var pc = BA.pct;
+text(Math.round(pv * 100) + '%',
+dx + pc.right * kx, dy + pc.cy * ky,
+pc.size * ky, BA.pctColor, 'right', '700');
+text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
+w / 2, h - 44, 15, 'rgba(122,74,38,0.50)', 'center', '500');
+}
+function renderBootClassic() {
 var w = C.DESIGN.w, h = DH(), bt = state.boot;
 var bg = env.images && env.images.board_cream;
 if (bg) {
@@ -4276,6 +4324,21 @@ var HL = homeLayout();
 var starY = HL.starY, set7Y = HL.set7Y, set4Y = HL.set4Y, startY = HL.startY;
 var homeShift = HL.shift;
 var V = C.HOME_VFX || {};
+var logo = env.images && env.images.logo;
+var logoH = 0;
+if (logo) {
+var LO = C.HOME_LOGO || {};
+var lw = LO.w || 500;
+logoH = lw * (logo.height || 1) / (logo.width || 1);
+var lcy = (LO.cy || 360) + float * 0.5;
+var bob = state.reduceMotion ? 0 : Math.sin(t * 1.2) * 1.6;
+ctx.save();
+ctx.shadowColor = 'rgba(120,78,40,0.18)';
+ctx.shadowBlur = qShadow(10);
+ctx.shadowOffsetY = 5;
+ctx.drawImage(logo, (C.DESIGN.w - lw) / 2, lcy - logoH / 2 + bob, lw, logoH);
+ctx.restore();
+} else {
 ctx.save();
 var titleScale = 1 + 0.012 * Math.sin(t * 1.6);
 ctx.translate(C.DESIGN.w / 2, 412 + float);
@@ -4300,7 +4363,9 @@ ctx.fillText(C.BRAND.name, 0, 0);
 ctx.restore();
 textOutlined(C.BRAND.slogan, C.DESIGN.w / 2, 480 + float, 26,
 COL.text, 'rgba(255,250,238,0.88)', 4.5, 'center', '500');
+}
 var deco = C.HOME_DECO;
+if (!logo || V.decoWithLogo) {
 var decoX = C.DESIGN.w / 2 + deco.cxOff, decoY = deco.cy + float + homeShift * 0.45;
 if (V.decoHalo !== false && !state.reduceMotion) {
 ctx.save();
@@ -4342,6 +4407,7 @@ ctx.lineWidth = 2;
 ctx.strokeStyle = 'rgba(255,255,255,0.6)';
 ctx.stroke();
 ctx.restore();
+}
 }
 var HU = C.LAYOUT.HUD;
 var hy = view.safeTop + HU.y0;
@@ -7663,13 +7729,14 @@ frame(nowMs());
 }
 return {
 init: init,
-setBoot: setBoot, bootDone: bootDone,
+setBoot: setBoot, bootDone: bootDone, bootTap: bootTap,
 resize: resize,
 state: state,
 trimMemory: trimMemory,
 _debug: { judgeNow: judgeNow, setupLevel: setupLevel, useSet: useSet, win: win,
 onDown: onDown, onMove: onMove, onUp: onUp,
 w2d: w2d, h2d: h2d, runJudge: runJudge,
+render: render,
 autoJudge: function () { autoJudge(true); },
 pickHint: pickHintPiece, slotCovered: slotCovered, useHint: useHint,
 pickFreeHint: pickFreeHintPiece,

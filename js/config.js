@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.79',
+    version: 'v0.80',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -1150,7 +1150,16 @@
        * 现在留空 = 走展示字体（站酷快乐体），奶油字 + 深棕粗描边，像刻在木牌上。 */
       titleFontFamily: '',
       titleFill: '#FFF4D8', titleStroke: 10, titleStrokeColor: '#6B4223',
-      titleGlowColor: 'rgba(255,240,210,0.85)'
+      titleGlowColor: 'rgba(255,240,210,0.85)',
+      /* v0.80：主页换成一张干净的房间照片当背景后，原来那几层「给渐变底加气氛」的
+       * 东西全成了糊图的元凶 —— 色罩（tint）、三团 34% 的暖白光斑（drawHomeGlow）、
+       * 11 秒一次的白色扫光、还有 Ken Burns 的 1.06 倍放大（把 1536 宽的原图再放大
+       * 1.06 倍就是实打实的插值模糊）。用户明确要求「不要在图片上再压一层糊的」，
+       * 所以有照片背景时这些都关掉，让画面通透。 */
+      photoCrisp: true,
+      /* 装饰帆船（HOME_DECO）：新背景本身就是「书桌 + 拼图」的场景，再在桌上飘一条
+       * 帆船就重复了。有 logo 图时不再画，文字标题的兜底路径照旧。 */
+      decoWithLogo: false
     },
 
     /* ---------- v0.11 真人 BGM（audio/ 下的 5 首 mp3，已压成 48kbps 单声道） ----------
@@ -1177,19 +1186,22 @@
     /* ---------- 存档 ---------- */
     SAVE_KEY: 'tangram_save_v1',
 
-    /* ---------- 美术素材（v0.77 换真图） ----------
-     * 全部来自用户交付的 10 张 HolopixAI 素材，经 tools/artkit/build_assets.py 压缩：
-     *   · 背景 1080×1920 JPEG（竖屏 cover 绘制，不放大）
+    /* ---------- 美术素材 ----------
+     * v0.80：用户重新设计了 logo / 加载页 / 主页背景，由
+     *   node tools/artkit/make_v08_assets.js 从 assets/img/src/*_v080.png 重建：
+     *   · logo.png     1000×589 PNG 带 alpha（原图是烘死的浅灰棋盘底，脚本按饱和度抠掉）
+     *   · boot_bg.jpg  1536×2720 加载页整图（进度条里的 75% 与数字已擦净）
+     *   · home_bg.jpg  1536×2720 主页整屏背景
      *   · 底板材质 600×600 JPEG（对局页底板 734×842，2x 屏够用）
-     *   · 木框 PNG 保留透明通道（加载页）
-     * 文件缺失时 run 期自动回退到程序化背景，不会 404 崩掉。 */
+     * 文件缺失时 run 期自动回退到程序化背景/文字标题，不会 404 崩掉。 */
     ART: {
       enabled: true,
       base: './assets/img/',
       files: {
-        home_bg_desk: 'home_bg_desk.jpg',   // 暖光房间（主页整屏背景）
+        logo: 'logo.png',                   // 品牌 logo（主页标题位）
+        home_bg: 'home_bg.jpg',             // 暖光房间（主页整屏背景）
         level_wall: 'level_wall.jpg',       // 挂画白墙（关卡页整屏背景）
-        frame_wood: 'frame_wood.png',       // 木质画框（启动加载页）
+        boot_bg: 'boot_bg.jpg',             // 加载页整图（含 logo / 房间 / 进入游戏按钮）
         /* 对局页底板材质：key 必须与 BOARD_BG 一一对应 */
         board_cream: 'board_cream.jpg',
         board_felt: 'board_felt.jpg',
@@ -1199,6 +1211,29 @@
         board_clay: 'board_clay.jpg'
       }
     },
+
+    /* ---------- v0.80 加载页：把「活」的进度画进设计图里 ----------
+     * 新加载页是一整张 1536×2720 的设计稿，进度条与「正在加载资源… 75%」都烘焙在图里。
+     * 素材构建时把金色填充和那个 75% 擦掉了（槽体、外圈高光、按钮投影原样保留），
+     * 运行时按下面这组设计稿像素把实时进度画回原位 —— 所以这里写的是**图像像素**，
+     * 不是 750 设计坐标；core 会按 cover 比例换算到画布上。 */
+    BOOT_ART: {
+      src: { w: 1536, h: 2720 },
+      bar: { x0: 354, y0: 2303, x1: 1195, y1: 2354 },   // 内槽（胶囊，高 52 → r 26）
+      /* 百分比：right 是原「%」的右边缘，cy 是数字的垂直中心（text() 走 middle 基线），
+       * size 按原图字高 32px 反推（粗体数字高 ≈ 0.7em）—— 46 换回 750 设计坐标约 27px */
+      pct: { right: 1027, cy: 2433, size: 46 },
+      pctColor: '#8B4109',
+      /* 取色自原图填充段的竖向渐变：顶亮金 → 底深金 */
+      fillTop: '#FDCA4B', fillMid: '#FDC23A', fillLow: '#FBAA25', fillEnd: '#F1991D',
+      holdMs: 1400                                      // 加载完成后停留多久再自动进主页
+    },
+
+    /* ---------- v0.80 主页 logo 位 ----------
+     * 新主页背景是一张干净的房间图（墙面/书桌/地板都在），标题位单独留给 logo.png。
+     * w 是显示宽度（设计坐标 750 宽），cy 是中心 y；尺寸 490×289 是按「上不压 HUD
+     * 胶囊（底 ≈208）、下不压墙上挂画（顶 ≈502）」卡出来的。 */
+    HOME_LOGO: { w: 490, cy: 356 },
 
     /* ---------- 音频（v0.11：真人 BGM 5 首 + 3 个短音效） ----------
      * BGM：audio/ 原始 mp3 经 tools/audiokit/build.mjs 转成 90s / 48kbps / 单声道，
