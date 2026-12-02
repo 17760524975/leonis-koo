@@ -325,7 +325,7 @@
       resT: 0,
       streakGain: 0,          // v0.8 本次通关拿到的连胜奖励巧币（0=没到里程碑）
       rankTab: 0,             // v0.8 排行榜当前页签
-      skinTab: 0,             // 皮肤面板分类页签（0配色 1背景 2板件 3底图）
+      skinTab: 0,             // 皮肤面板分类页签（v0.86：0背景 1板件 2底图，配色页已删）
       inviteCd: 0,            // v0.41 邀请分享冷却（ms 时间戳），防一次点击连发
       inviteFlash: null,      // v0.41 本次打开邀请面板时结算出的 {added, tiers}，供顶部提示
       /* v0.42：邀请面板改成可滑动列表（8 档一屏放不下）
@@ -701,7 +701,10 @@
               ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
             /* v0.14：老存档没有 profile，留 null 让登录后由云端补 */
             s.profile = (o.profile && typeof o.profile === 'object') ? o.profile : null;
-            s.skin = o.skin || 'warm';
+            /* v0.86：皮肤面板删掉「配色」页签（用户要求）—— 配色不再是玩家选项，
+             * 存档里遗留的 mint / night 一律回落暖木。不回落的话，老玩家会永远停在
+             * 薄荷/夜空那层色罩上，而面板里已经没有入口能改回来。 */
+            s.skin = 'warm';
             /* v0.27：老存档缺视觉风格字段 → 缺省经典组合；非法值也收敛，避免渲染分支落空 */
             s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
             s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
@@ -1014,7 +1017,8 @@
       out.energy = newer.energy;
       out.energyTs = newer.energyTs;
       out.settings = newer.settings || out.settings;
-      out.skin = newer.skin || out.skin;
+      /* v0.86：配色已不是玩家选项，合并存档时也不再让另一台设备的 mint / night 渗过来 */
+      out.skin = 'warm';
       out.starOf = {};
       var lv;
       for (lv in (a.starOf || {})) out.starOf[lv] = a.starOf[lv] || 0;
@@ -3646,11 +3650,9 @@
         case 'ad_revive': adStart('revive'); break;
         case 'coin_revive': doRevive(false); break;
         case 'give_up': giveUp(); break;
-        case 'skin_warm': applySkin('warm'); break;
-        case 'skin_mint': applySkin('mint'); break;
-        case 'skin_night': applySkin('night'); break;
-        /* v0.67：夜间护眼（dusk）下线，皮肤只剩三套浅色。热区是按 C.SKINS 遍历生成的，
-         * 这里不需要再留它那一支 —— 老存档里的 'dusk' 会在 refreshPalette 回落暖木。 */
+        /* v0.86：配色页签已删（用户要求），面板不再产出 skin_warm / skin_mint /
+         * skin_night 三个热区，对应分支一并移除；applySkin 保留为内部调色板入口
+         * （refreshPalette 仍按 C.SKINS 铺色，只是玩家侧恒为暖木）。 */
         /* v0.39：皮肤购买确认页 */
         case 'buy_confirm': buySkinItem(); break;
         case 'buy_cancel': state.buyItem = null; state.overlay = 'skin'; break;
@@ -9668,16 +9670,17 @@
     /* v0.28：renderDesktop「添加到桌面」面板已按用户要求删除 */
 
     /* 皮肤 */
-    /* v0.27 皮肤面板重构：4 个分类页签（配色 / 背景 / 板件 / 音效）。
-     * 三类新风格彼此独立、任选组合，全部为程序化预览，零图片。 */
+    /* v0.27 皮肤面板重构：分类页签（配色 / 背景 / 板件 / 音效）。
+     * v0.86：按用户要求删掉「配色」页签 —— 配色不再是玩家选项，
+     * 只剩背景 / 板件 / 底图三类风格，彼此独立、任选组合，全部程序化预览，零图片。 */
     function renderSkin() {
       /* v0.28：背景 10 套 / 板件 9 套 / 音效 8 套，3 列布局最多 4 行。
        * 按当前页签的选项数动态定卡片高度：2 行→720、3 行→860、4 行→1000，
        * 避免最后一行掉出卡片，也避免少行页签下方空一大截。 */
       var tab0 = state.skinTab || 0;
-      var cnt0 = tab0 === 0 ? Object.keys(C.SKINS).length
-        : tab0 === 1 ? Object.keys(C.BG_FX).length
-        : tab0 === 2 ? Object.keys(C.PIECE_STYLES).length
+      if (tab0 > 2) tab0 = 0;              // v0.86：页签只剩 3 个，越界回第一页
+      var cnt0 = tab0 === 0 ? Object.keys(C.BG_FX).length
+        : tab0 === 1 ? Object.keys(C.PIECE_STYLES).length
         : Object.keys(C.BOARD_BG).length;
       var rows0 = Math.ceil(cnt0 / 3);
       /* v0.67：配色只剩 3 套（夜间护眼下线）→ 只有一行。原来 rows≤2 一律 720，
@@ -9687,15 +9690,16 @@
       sheetTitle('皮肤', cy, CH);
       var top = cy - CH / 2;
       var tab = tab0;
+      /* v0.86：按用户要求删掉「配色」页签 —— 配色不再是玩家可选项，
+       * 面板只留背景 / 板件 / 底图三档。三枚页签加宽补上原来的横向占位。 */
       var TABS = [
-        { k: 'theme', label: '配色' },
         { k: 'bg',    label: '背景' },
         { k: 'piece', label: '板件' },
         { k: 'board', label: '底图' }
       ];
 
       /* --- 页签 --- */
-      var tabW = 140, tabGap = 12, tabY = top + 96;
+      var tabW = 172, tabGap = 16, tabY = top + 96;
       var totalW = TABS.length * tabW + (TABS.length - 1) * tabGap;
       var tabX0 = C.DESIGN.w / 2 - totalW / 2;
       for (var ti = 0; ti < TABS.length; ti++) {
@@ -9717,30 +9721,6 @@
       /* --- 内容区 --- */
       var gridTop = top + 190;
       if (tab === 0) {
-        var cur = state.save.skin || 'warm';
-        var keys = Object.keys(C.SKINS);
-        var cols = 3, cw = 178, ch = 176, gx = 14, gy = 18;
-        var rowN = Math.ceil(keys.length / cols);
-        var startX = C.DESIGN.w / 2 - (cols * cw + (cols - 1) * gx) / 2 + cw / 2;
-        for (var i = 0; i < keys.length; i++) {
-          var k = keys[i], sk = C.SKINS[k];
-          var col = i % cols, row = Math.floor(i / cols);
-          var x = startX + col * (cw + gx);
-          var y = gridTop + row * (ch + gy) + ch / 2;
-          skinOptionBox(x, y, cw - 8, ch - 8, cur === k);
-          // 预览：背景块 + 金色主色点 + 文字色点
-          rr(x - 52, y - 44, 104, 74, 12); ctx.fillStyle = sk.bg; ctx.fill();
-          ctx.lineWidth = 1; ctx.strokeStyle = sk.line || COL.line; ctx.stroke();
-          ctx.beginPath(); ctx.arc(x - 22, y - 18, 12, 0, Math.PI * 2); ctx.fillStyle = sk.gold; ctx.fill();
-          ctx.beginPath(); ctx.arc(x + 16, y - 18, 12, 0, Math.PI * 2); ctx.fillStyle = sk.text; ctx.fill();
-          ctx.fillStyle = sk.goldDeep; rr(x - 40, y + 14, 80, 8, 4); ctx.fill();
-          if (cur === k) skinCheck(x, y, 170, 160);
-          text(sk.name, x, y + ch / 2 - 18, 23, COL.text, 'center', '600');
-          addHit(x, y, cw, ch, 'skin_' + k);
-        }
-        text('只换配色，不影响关卡与判定', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
-
-      } else if (tab === 1) {
         var curFx = state.save.bgFx || 'classic';
         var fxKeys = Object.keys(C.BG_FX);
         drawSkinGrid(fxKeys, gridTop, curFx, function (k, x, y, sel) {
@@ -9759,7 +9739,7 @@
           text(C.BG_FX[k].desc, x, y + 68, 17, COL.textSub, 'center');
         }, 'bgfx_');
 
-      } else if (tab === 2) {
+      } else if (tab === 1) {
         var curPs = state.save.pieceStyle || 'classic';
         var psKeys = Object.keys(C.PIECE_STYLES);
         drawSkinGrid(psKeys, gridTop, curPs, function (k, x, y, sel) {

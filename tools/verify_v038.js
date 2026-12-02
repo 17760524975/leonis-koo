@@ -143,23 +143,20 @@ section('4. 皮肤面板：页签文字垂直居中');
 S.overlay = 'skin'; S.skinTab = 0;
 rec.texts.length = 0;
 step(16);
-const hit0 = D.hitList().find(h => h.id === 'skin_tab_0');
-const tabTxt = rec.texts.find(t => t.s === '配色');
-check('采集到页签文字与热区', !!hit0 && !!tabTxt,
-  hit0 ? `hitY=${hit0.y}` : 'no hit');
 /* addHit 存的是左上角（且高度被 MIN_HIT 抬到 88），中线 = y + h/2 */
 const ctr = h => h.y + h.h / 2;
-if (hit0 && tabTxt) {
-  const dy = tabTxt.y - ctr(hit0);
-  check('「配色」文字与胶囊中线偏差 ≤ 3px', Math.abs(dy) <= 3, `dy=${dy.toFixed(1)}`);
-}
-/* v0.77：第 4 个页签从「音效」换成「底图」（音效只留一套，不再给玩家挑） */
-const offs = ['背景', '板件', '底图'].map((label, i) => {
+/* v0.86：配色页签已按用户要求删除，面板只剩背景 / 板件 / 底图三个 */
+const TAB_LABELS = ['背景', '板件', '底图'];
+const tabHits = D.hitList().filter(h => /^skin_tab_/.test(h.id));
+check('「配色」页签已消失', !rec.texts.some(t => t.s === '配色'));
+check('页签只剩 3 个', tabHits.length === 3, tabHits.map(h => h.id).join(','));
+const offs = TAB_LABELS.map((label, i) => {
   const t2 = rec.texts.find(t => t.s === label);
-  const h2 = D.hitList().find(h => h.id === 'skin_tab_' + (i + 1));
+  const h2 = D.hitList().find(h => h.id === 'skin_tab_' + i);
   return (t2 && h2) ? (t2.y - ctr(h2)) : 999;
 });
-check('其余三个页签同样居中', offs.every(v => Math.abs(v) <= 3), offs.map(v => v.toFixed(1)).join(','));
+check('三个页签都垂直居中（偏差 ≤ 3px）', offs.every(v => Math.abs(v) <= 3),
+  offs.map(v => v.toFixed(1)).join(','));
 
 /* ================= 5. 主页竖向顺序 / 卡片尺寸 ================= */
 section('5. 主页：开始按钮挪到关卡下方 + 卡片缩小');

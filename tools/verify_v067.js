@@ -184,14 +184,19 @@ check('初雪纷飞的白色粒子照常画出（≥ 10 个圆）',
   rec.circles.filter(c => c.fill === '#FFFFFF').length + ' 个');
 D.applyBgFx('geometric');
 
-/* ================= F. 面板：配色 3 格 / 背景 6 格 ================= */
-section('F. 皮肤面板：3 格配色、6 格背景、卡片高度跟着收');
+/* ================= F. 面板：配色页已删 / 背景 6 格 / 板件 9 格 ================= */
+section('F. 皮肤面板：配色页已删，第一页是 6 格背景');
 D.applySkin('warm'); S.overlay = 'skin'; S.skinTab = 0; S.skinScroll = 0; step(16);
 const hitsSkin = D.hitList();
+/* v0.86：用户要求删掉「配色」页签 → 面板不再产出任何 skin_* 卡片热区 */
 const skinCells = hitsSkin.filter(h => /^skin_(?!tab_)/.test(h.id) && h.id !== 'skin_buy');
-check('配色页只剩 3 个格子', skinCells.length === 3,
-  skinCells.map(h => h.id).join(','));
-check('4 个分类页签还在', hitsSkin.filter(h => /^skin_tab_/.test(h.id)).length === 4);
+check('配色页整页消失（0 个 skin_ 卡片热区）', skinCells.length === 0,
+  skinCells.map(h => h.id).join(',') || 'none');
+check('分类页签收到 3 个', hitsSkin.filter(h => /^skin_tab_/.test(h.id)).length === 3,
+  hitsSkin.filter(h => /^skin_tab_/.test(h.id)).map(h => h.id).join(','));
+check('第一页（tab 0）就是 6 格背景',
+  hitsSkin.filter(h => /^bgfx_/.test(h.id)).length === 6,
+  hitsSkin.filter(h => /^bgfx_/.test(h.id)).map(h => h.id).join(','));
 const closeHit = hitsSkin.filter(h => h.id === 'close_sheet')[0];
 check('关闭按钮仍在可视范围内', !!closeHit && closeHit.y > 0 && closeHit.y < 1624,
   closeHit && Math.round(closeHit.y));
@@ -203,9 +208,9 @@ check('卡片高度有一行档位（rows0 ≤ 1 → 540）',
 check('已经不再引用 dusk 的任何渲染分支',
   !/skin_dusk|SKINS\.dusk|COLORS\.dusk/.test(coreSrc));
 S.skinTab = 1; step(16);
-const bgCells = D.hitList().filter(h => /^bgfx_/.test(h.id));
-check('背景页只剩 6 个格子（删掉的四套不再露面）', bgCells.length === 6,
-  bgCells.map(h => h.id).join(','));
+const psCells = D.hitList().filter(h => /^pstyle_/.test(h.id));
+check('板件页 9 个格子（删掉的款式不再露面）', psCells.length === 9,
+  psCells.map(h => h.id).join(','));
 
 /* ================= G. 老存档回落 ================= */
 section('G. 老存档 skin=dusk 静默回落暖木');

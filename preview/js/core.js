@@ -504,7 +504,7 @@ s.invitePend = Array.isArray(o.invitePend)
 s.inviteGot = Array.isArray(o.inviteGot)
 ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
 s.profile = (o.profile && typeof o.profile === 'object') ? o.profile : null;
-s.skin = o.skin || 'warm';
+s.skin = 'warm';
 s.bgFx = (C.BG_FX && C.BG_FX[o.bgFx]) ? o.bgFx : 'geometric';
 s.pieceStyle = (C.PIECE_STYLES && C.PIECE_STYLES[o.pieceStyle]) ? o.pieceStyle : 'classic';
 s.sfxStyle = (C.SFX_STYLES && C.SFX_STYLES[o.sfxStyle]) ? o.sfxStyle : 'wood';
@@ -728,7 +728,7 @@ out.coin = newer.coin;
 out.energy = newer.energy;
 out.energyTs = newer.energyTs;
 out.settings = newer.settings || out.settings;
-out.skin = newer.skin || out.skin;
+out.skin = 'warm';
 out.starOf = {};
 var lv;
 for (lv in (a.starOf || {})) out.starOf[lv] = a.starOf[lv] || 0;
@@ -2652,9 +2652,6 @@ case 'free_ad': adStart('energy'); break;
 case 'ad_revive': adStart('revive'); break;
 case 'coin_revive': doRevive(false); break;
 case 'give_up': giveUp(); break;
-case 'skin_warm': applySkin('warm'); break;
-case 'skin_mint': applySkin('mint'); break;
-case 'skin_night': applySkin('night'); break;
 case 'buy_confirm': buySkinItem(); break;
 case 'buy_cancel': state.buyItem = null; state.overlay = 'skin'; break;
 case 'invite_share': doInviteShare(); break;
@@ -7313,9 +7310,9 @@ adLayer();
 }
 function renderSkin() {
 var tab0 = state.skinTab || 0;
-var cnt0 = tab0 === 0 ? Object.keys(C.SKINS).length
-: tab0 === 1 ? Object.keys(C.BG_FX).length
-: tab0 === 2 ? Object.keys(C.PIECE_STYLES).length
+if (tab0 > 2) tab0 = 0;
+var cnt0 = tab0 === 0 ? Object.keys(C.BG_FX).length
+: tab0 === 1 ? Object.keys(C.PIECE_STYLES).length
 : Object.keys(C.BOARD_BG).length;
 var rows0 = Math.ceil(cnt0 / 3);
 var CH = rows0 <= 1 ? 540 : (rows0 === 2 ? 720 : (rows0 === 3 ? 860 : 1000));
@@ -7324,12 +7321,11 @@ sheetTitle('皮肤', cy, CH);
 var top = cy - CH / 2;
 var tab = tab0;
 var TABS = [
-{ k: 'theme', label: '配色' },
 { k: 'bg', label: '背景' },
 { k: 'piece', label: '板件' },
 { k: 'board', label: '底图' }
 ];
-var tabW = 140, tabGap = 12, tabY = top + 96;
+var tabW = 172, tabGap = 16, tabY = top + 96;
 var totalW = TABS.length * tabW + (TABS.length - 1) * tabGap;
 var tabX0 = C.DESIGN.w / 2 - totalW / 2;
 for (var ti = 0; ti < TABS.length; ti++) {
@@ -7346,28 +7342,6 @@ addHit(tx + tabW / 2, tabY, tabW, 68, 'skin_tab_' + ti);
 }
 var gridTop = top + 190;
 if (tab === 0) {
-var cur = state.save.skin || 'warm';
-var keys = Object.keys(C.SKINS);
-var cols = 3, cw = 178, ch = 176, gx = 14, gy = 18;
-var rowN = Math.ceil(keys.length / cols);
-var startX = C.DESIGN.w / 2 - (cols * cw + (cols - 1) * gx) / 2 + cw / 2;
-for (var i = 0; i < keys.length; i++) {
-var k = keys[i], sk = C.SKINS[k];
-var col = i % cols, row = Math.floor(i / cols);
-var x = startX + col * (cw + gx);
-var y = gridTop + row * (ch + gy) + ch / 2;
-skinOptionBox(x, y, cw - 8, ch - 8, cur === k);
-rr(x - 52, y - 44, 104, 74, 12); ctx.fillStyle = sk.bg; ctx.fill();
-ctx.lineWidth = 1; ctx.strokeStyle = sk.line || COL.line; ctx.stroke();
-ctx.beginPath(); ctx.arc(x - 22, y - 18, 12, 0, Math.PI * 2); ctx.fillStyle = sk.gold; ctx.fill();
-ctx.beginPath(); ctx.arc(x + 16, y - 18, 12, 0, Math.PI * 2); ctx.fillStyle = sk.text; ctx.fill();
-ctx.fillStyle = sk.goldDeep; rr(x - 40, y + 14, 80, 8, 4); ctx.fill();
-if (cur === k) skinCheck(x, y, 170, 160);
-text(sk.name, x, y + ch / 2 - 18, 23, COL.text, 'center', '600');
-addHit(x, y, cw, ch, 'skin_' + k);
-}
-text('只换配色，不影响关卡与判定', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
-} else if (tab === 1) {
 var curFx = state.save.bgFx || 'classic';
 var fxKeys = Object.keys(C.BG_FX);
 drawSkinGrid(fxKeys, gridTop, curFx, function (k, x, y, sel) {
@@ -7384,7 +7358,7 @@ if (sel) skinCheck(x, y, 170, 160);
 text(C.BG_FX[k].name, x, y + 46, 22, COL.text, 'center', '600');
 text(C.BG_FX[k].desc, x, y + 68, 17, COL.textSub, 'center');
 }, 'bgfx_');
-} else if (tab === 2) {
+} else if (tab === 1) {
 var curPs = state.save.pieceStyle || 'classic';
 var psKeys = Object.keys(C.PIECE_STYLES);
 drawSkinGrid(psKeys, gridTop, curPs, function (k, x, y, sel) {

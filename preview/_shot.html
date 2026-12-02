@@ -46,7 +46,10 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
         else if (want === 'home') { s.page = 'home'; s.overlay = null; }
         else if (want === 'settings') { s.page = 'home'; D.fireBtn('settings'); }
         else if (want === 'shop') { s.page = 'home'; D.fireBtn('entry_skin'); }
-        else if (want === 'skinboard') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 3; }
+        /* v0.86：配色页签已删，页签序号整体前移（0 背景 / 1 板件 / 2 底图） */
+        else if (want === 'skinbg') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 0; }
+        else if (want === 'skinpiece') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 1; }
+        else if (want === 'skinboard') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 2; }
         else if (want === 'online') { s.page = 'home'; D.fireBtn('online_claim'); }
         /* v0.85：排行榜 / 邀请面板也要截图验收（图标替换覆盖面） */
         else if (want === 'rank') { s.page = 'home'; D.fireBtn('entry_rank'); }

@@ -109,7 +109,7 @@ check('花瓣飘落锁定、单价 150',
 /* ================= 3. 点锁定项：只进确认页，不扣钱 ================= */
 section('3. 点已锁项 → 确认页');
 S.save.coin = 200;
-S.page = 'home'; S.overlay = 'skin'; S.skinTab = 2;
+S.page = 'home'; S.overlay = 'skin'; S.skinTab = 1;   // v0.86：板件页 = 1（配色页已删）
 const coin0 = S.save.coin;
 D.pickSkinItem('pstyle', 'neon');
 check('进了确认页', S.overlay === 'buy', String(S.overlay));
@@ -129,7 +129,7 @@ check('回到皮肤面板', S.overlay === 'skin', String(S.overlay));
 check('待购项已清空', S.buyItem === null);
 
 section('5. 买过的项再点 = 直接应用（不再收费）');
-S.skinTab = 2;
+S.skinTab = 1;
 D.pickSkinItem('pstyle', 'classic');
 const coin1 = S.save.coin;
 D.pickSkinItem('pstyle', 'neon');
@@ -158,7 +158,7 @@ check('没在用的水晶仍是锁的', !D.ownsItem('pstyle', 'crystal'));
 
 /* ================= 8. 面板价签 ================= */
 section('8. 皮肤面板：锁定项出价签');
-S.overlay = 'skin'; S.skinTab = 2; S.page = 'home'; S.fade = 1;
+S.overlay = 'skin'; S.skinTab = 1; S.page = 'home'; S.fade = 1;
 delete store[D.shopKey];
 rec.texts.length = 0;
 step(16);
@@ -170,7 +170,7 @@ const names = rec.texts.filter(t => Object.keys(CFG.PIECE_STYLES).some(k => CFG.
 check('价签都在卡片上半部（不压名称/描述）',
   priceTags.every(t => names.some(n => n.y - t.y > 100 && n.y - t.y < 140)),
   priceTags.map(t => t.y.toFixed(0)).join(',') + ' / names ' + names.map(n => n.y.toFixed(0)).join(','));
-S.skinTab = 1;
+S.skinTab = 0;
 rec.texts.length = 0;
 step(16);
 const bgTags = rec.texts.filter(t => t.s === '150');

@@ -142,7 +142,7 @@ section('E. 老存档里的已购项不影响面板');
 delete store[D.shopKey];
 S.save.coin = 500;
 store[D.shopKey] = JSON.stringify({ bgfx: { stars: 1, nebula: 1 }, pstyle: {} });
-S.overlay = 'skin'; S.skinTab = 1; S.page = 'home'; S.fade = 1; step(16);
+S.overlay = 'skin'; S.skinTab = 0; S.page = 'home'; S.fade = 1; step(16);  // v0.86：背景页 = 0
 const bgCells = D.hitList().filter(h => /^bgfx_/.test(h.id));
 check('背景页仍然只有 6 格', bgCells.length === 6, bgCells.map(h => h.id).join(','));
 check('被删的旧已购项不再露面',
