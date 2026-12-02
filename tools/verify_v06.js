@@ -116,8 +116,17 @@ check('网页标题已改', /方寸巧拼/.test(fs.readFileSync(path.join(ROOT, 
 
 /* ---------- 2. BGM 链路（v0.11 起改为真人 mp3，不再走合成） ---------- */
 section('2. BGM：真人 mp3 与音量');
-/* v0.12：主页改回合成和弦（配置里 home 留空、pad 有和弦表），不再用 mp3 */
-check('主页走合成和弦（不配 mp3）', CFG.AUDIO.bgm.home === '', "'" + CFG.AUDIO.bgm.home + "'");
+/* v0.12：主页改回合成和弦（配置里 home 留空、pad 有和弦表），不再用 mp3
+ * v0.79：又改回 mp3 了 —— 但这次是被逼的，不是口味回摆：
+ *   wx.createWebAudioContext 在用户手势之前是 suspended，合成曲的 tick() 撞到
+ *   !acRunning() 直接 return，一个音符都不排。v0.77 的启动页自动跳主页、
+ *   中间零手势，于是冷启动必然静音。InnerAudioContext 不受这个限制，所以把
+ *   同一首曲子（乐谱仍是下面 AUDIO.home 这份）离线渲染成 bgm_home.mp3 走 mp3 通道。
+ *   合成曲代码保留：mp3 加载失败时 onError 会退回 homeStart()。 */
+check('主页走主包 mp3（冷启动免手势）', CFG.AUDIO.bgm.home === 'bgm_home.mp3', "'" + CFG.AUDIO.bgm.home + "'");
+check('主页曲在主包音频目录里', fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio/bgm_home.mp3')));
+check('主页曲没有误放进分包（冷启动不能等分包下载）',
+  !fs.existsSync(path.join(ROOT, 'miniprogram/audio-pkg/assets/audio/bgm_home.mp3')));
 /* v0.13：主页换成 8 小节轻音乐（四声部），谱表在 AUDIO.home */
 check('主页谱表已配（8 小节和声）', (CFG.AUDIO.home.prog || []).length === 8,
   'prog=' + (CFG.AUDIO.home.prog || []).length);

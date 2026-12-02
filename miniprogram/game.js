@@ -653,6 +653,7 @@ function homeStop(soft) {
  * v0.62：4 首 mp3 搬进分包 audio-pkg/，上面这套逻辑不变，只在「拿路径」处加一道闸门。
  */
 var BGM_CTX = {}, curCtx = null, bgmScene = 'home', bgmFileNow = '';
+var homeFallbackTried = false;   // v0.79：主页 mp3 失败只回退一次，避免反复重试
 
 /* v0.62 音频分包闸门 —— BGM 占旧主包 2.0MB / 63%，是「关卡扩不动」的真正原因。
  * 现在主包只装短音效，mp3 全部在 audio-pkg/ 里按需下载：
@@ -705,13 +706,19 @@ function bgmFile(key) {
   var i = parseInt(String(key).replace(/^lv/, ''), 10);
   return arr[((isFinite(i) && i > 0 ? i - 1 : 0) % arr.length)];
 }
+/* v0.79：主页曲在主包（assets/audio/），关卡曲在分包（audio-pkg/）。
+ * 冷启动就要响的东西不能等分包下载，所以路径和「分包就绪」的闸门都要按文件分流。 */
+function bgmHomeFile() { return (CONFIG.AUDIO.bgm && CONFIG.AUDIO.bgm.home) || ''; }
+function isMainBgm(file) { var h = bgmHomeFile(); return !!h && file === h; }
 function bgmPath(file) {
-  var base = (CONFIG.AUDIO.bgmPkg || CONFIG.AUDIO.base || '') + file;
+  var base = (isMainBgm(file) ? (CONFIG.AUDIO.base || '')
+    : (CONFIG.AUDIO.bgmPkg || CONFIG.AUDIO.base || '')) + file;
   return base.replace(/^\.\//, '');
 }
 function ctxFor(file) {
   if (BGM_CTX[file]) return BGM_CTX[file];
-  if (!bgmPkgReady()) return null;              // v0.62：分包未就绪不建实例
+  /* v0.79：主包曲不需要等分包；只有分包曲才卡这道闸 */
+  if (!isMainBgm(file) && !bgmPkgReady()) return null;   // v0.62：分包未就绪不建实例
   var a = null;
   try {
     a = wx.createInnerAudioContext();
@@ -725,7 +732,13 @@ function ctxFor(file) {
     });
     if (a.onError) a.onError(function (e) {
       a._err = (e && (e.errMsg || e.errCode)) || 'audio error';
-      /* 加载失败就把这首标出来，别让后面的看门狗一直空转 */
+      /* v0.79：主页曲解码/加载失败时不静音，退回 WebAudio 合成曲兜底。
+       * 合成曲需要 AC 已经 running（用户手势之后才会有），所以只在满足时起，
+       * 否则保持安静等 onDown 里的 unlock。 */
+      if (isMainBgm(file) && !homeFallbackTried) {
+        homeFallbackTried = true;
+        try { if (unlocked && enabled.bgm && bgmScene === 'home' && acRunning()) homeStart(); } catch (e2) {}
+      }
     });
   } catch (e) { return null; }
   BGM_CTX[file] = a;
@@ -789,8 +802,9 @@ function bgmPlay(key) {
     return;
   }
   /* v0.62：分包还没就绪 —— 先让主页合成曲继续响着，别提前把音乐掐成静音。
-   * 分包成功回调里会再调一次 bgmPlay(bgmScene) 补播。 */
-  if (!bgmPkgReady()) { loadBgmPkg(); return; }
+   * 分包成功回调里会再调一次 bgmPlay(bgmScene) 补播。
+   * v0.79：主页曲在主包，不该等分包。 */
+  if (!isMainBgm(file) && !bgmPkgReady()) { loadBgmPkg(); return; }
   homeStop(true);                               // 进关卡：主页曲淡出 150ms 让位给 mp3
   var a = ctxFor(file);
   if (!a) return;

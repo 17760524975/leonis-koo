@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.78',
+version: 'v0.79',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -624,7 +624,7 @@ sfx_win: 'sfx_win.wav',
 sfx_timeup: 'sfx_timeup.wav'
 },
 bgm: {
-home: '',
+home: 'bgm_home.mp3',
 lv: ['bgm_lv1.mp3', 'bgm_lv2.mp3', 'bgm_lv3.mp3', 'bgm_lv4.mp3']
 },
 home: {
@@ -655,7 +655,7 @@ echo: { delay: 0.32, feedback: 0.24, wet: 0.22 }
 },
 bgmVolume: 0.55,
 bgmDuckVolume: 0.20,
-trim: { home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
+trim: { home: 1.70, bgm_home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
 sfxVolume: 1.0,
 sfxGain: { sfx_snap: 1.00, sfx_win: 0.95, sfx_pick: 0.85, sfx_tap: 0.72, sfx_fail: 0.72,
 sfx_timeup: 0.95 },

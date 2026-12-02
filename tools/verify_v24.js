@@ -300,10 +300,18 @@ function hit(hits, id) { return hits.find(h => h.id === id); }
     if (!(h === a && h === b)) { same = false; detail.push(m); }
   }
   check('五个模块三端 md5 一致', same, same ? 'all same' : detail.join(','));
+  /* v0.79：排除分包再算主包（旧口径把 audio-pkg 的 2MB 也算了进来） */
+  const pkgRoots = (function () {
+    try {
+      const g = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/game.json'), 'utf8'));
+      return (g.subpackages || []).map(function (s) { return path.join(ROOT, 'miniprogram', s.root); });
+    } catch (e) { return []; }
+  })();
   let bytes = 0;
   (function walk(d) {
     for (const f of fs.readdirSync(d)) {
       const p = path.join(d, f);
+      if (pkgRoots.some(function (r) { return p.indexOf(r) === 0; })) continue;
       const st = fs.statSync(p);
       if (st.isDirectory()) { if (f !== 'node_modules' && f !== '.git') walk(p); }
       else bytes += st.size;

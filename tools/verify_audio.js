@@ -157,44 +157,81 @@ setImmediate(async function () {
   const game = global.__game;
   if (!audio || !game) { console.log('  [XX] 启动失败：__audio/__game 未创建'); process.exit(1); }
 
-  console.log('\n== 1. 主页 = 合成轻音乐（零文件） ==');
+  /* v0.79：主页 BGM 从「WebAudio 实时合成」换成「主包 mp3」。
+   * 这份验收原本是按合成曲写的（home=true / gate=1 / osc>20），真实行为变了，
+   * 但测试不能因此变松：用 homeOn() 统一判「主页曲在不在放」，两条路径都成立，
+   * 合成曲只在 mp3 加载失败降级时才起来。 */
+  const HOME_MP3 = CFG.AUDIO.bgm.home || '';
+  const homeOn = (i) => (HOME_MP3 ? (i.file === HOME_MP3 && i.playing > 0) : i.home === true);
+
+  console.log('\n== 1. 主页 = 主包 mp3（冷启动免手势） ==');
   audio.unlock();
   const i1 = audio.bgmInfo();
-  check('解锁后主页曲在放', i1.home === true);
-  check('闸门已打开（gate=1）', Math.abs(i1.gate - 1) < 0.01, 'gate=' + i1.gate);
+  check('解锁后主页曲在放', homeOn(i1),
+    'file=' + i1.file + ' playing=' + i1.playing + ' home=' + i1.home);
   const trim = CFG.AUDIO.trim || {};
-  check('总线音量 = bgmVolume × trim.home',
-    Math.abs(i1.gain - CFG.AUDIO.bgmVolume * trim.home) < 0.01,
-    'gain=' + i1.gain.toFixed(2) + ' 期望=' + (CFG.AUDIO.bgmVolume * trim.home).toFixed(2));
+  if (HOME_MP3) {
+    /* 走 mp3：音量挂在 InnerAudioContext 上，合成曲的闸门压根没建 */
+    check('主页曲是主包那首 mp3', i1.file === HOME_MP3, i1.file);
+    check('主页音量 = bgmVolume × trim.bgm_home',
+      Math.abs(i1.volume - Math.min(1, CFG.AUDIO.bgmVolume * trim.bgm_home)) < 0.01,
+      'vol=' + i1.volume.toFixed(2) + ' 期望=' + (CFG.AUDIO.bgmVolume * trim.bgm_home).toFixed(2));
+    check('没走合成路径（合成曲 home=false、闸门未建）', i1.home === false && i1.gate == null,
+      'home=' + i1.home + ' gate=' + i1.gate);
+  } else {
+    check('闸门已打开（gate=1）', Math.abs(i1.gate - 1) < 0.01, 'gate=' + i1.gate);
+    check('总线音量 = bgmVolume × trim.home',
+      Math.abs(i1.gain - CFG.AUDIO.bgmVolume * trim.home) < 0.01,
+      'gain=' + i1.gain.toFixed(2) + ' 期望=' + (CFG.AUDIO.bgmVolume * trim.home).toFixed(2));
+  }
   check('响度对齐表覆盖主页 + 4 首关卡',
-    typeof trim.home === 'number' && CFG.AUDIO.bgm.lv.every(f => typeof trim[f.replace(/\.mp3$/, '')] === 'number'),
+    typeof trim.home === 'number' && typeof trim.bgm_home === 'number' &&
+    CFG.AUDIO.bgm.lv.every(f => typeof trim[f.replace(/\.mp3$/, '')] === 'number'),
     JSON.stringify(trim));
   /* v0.14.1：预载挪到解锁后 120ms（不再堵住点击那一拍），所以这里等一下 */
   await sleep(200);
-  check('4 首关卡曲在解锁后预载完成', audio.bgmInfo().ctxs === 4, 'ctxs=' + audio.bgmInfo().ctxs);
+  /* v0.79：ctxs 从 4 变 5 —— 多出来的那个是主页 mp3，属于预期 */
+  const wantCtx = HOME_MP3 ? 5 : 4;
+  check('4 首关卡曲在解锁后预载完成', audio.bgmInfo().ctxs === wantCtx,
+    'ctxs=' + audio.bgmInfo().ctxs + ' 期望=' + wantCtx);
   /* v0.62：分包闸门 —— 解锁时先拉 audio-pkg，成功后才建实例，路径必须指向分包 */
   check('解锁触发了音频分包加载（1 次）', SUBPKG.length === 1, 'calls=' + SUBPKG.length);
   check('分包名 / 路径正确', SUBPKG[0] && SUBPKG[0].name === 'audio', SUBPKG[0] && SUBPKG[0].name);
+  /* v0.79：主页曲在主包，不该混进"只能来自分包"的那批里 */
+  const lvPlayers = players.filter(p => /bgm_lv\d\.mp3$/.test(p.src));
   check('4 首关卡曲的 src 都在 audio-pkg/assets/audio/ 下',
-    players.length >= 4 && players.every(p => /^audio-pkg\/assets\/audio\/bgm_lv\d\.mp3$/.test(p.src)),
-    players.slice(0, 4).map(p => p.src).join(' | '));
-  check('预载不留声（没有 mp3 在播）', audio.bgmInfo().playing === 0, 'playing=' + audio.bgmInfo().playing);
-  check('解锁当拍只做「出声」（不阻塞点击）', i1.ctxs === 0 && i1.home === true,
-    'instant ctxs=' + i1.ctxs + ' home=' + i1.home);
-  const nHome = oscillators.length;
-  check('主页排出了音符（振荡器 > 20）', nHome > 20, 'osc=' + nHome);
-  const types = [...new Set(oscillators.map(o => o.type))].sort().join(',');
-  check('两条音色齐：木琴 sine + 低音/和弦 triangle', types === 'sine,triangle', types);
-  const freqs = oscillators.map(o => o.frequency.value);
-  check('音域铺开（最低 < 200Hz，最高 > 600Hz）',
-    Math.min(...freqs) < 200 && Math.max(...freqs) > 600,
-    'min=' + Math.min(...freqs).toFixed(1) + ' max=' + Math.max(...freqs).toFixed(1));
-  check('主页不再引用任何音频文件', CFG.AUDIO.bgm.home === '', "'" + CFG.AUDIO.bgm.home + "'");
+    lvPlayers.length === 4 && lvPlayers.every(p => /^audio-pkg\/assets\/audio\/bgm_lv\d\.mp3$/.test(p.src)),
+    lvPlayers.map(p => p.src).join(' | '));
+  if (HOME_MP3) {
+    const hp = players.filter(p => new RegExp(HOME_MP3.replace('.', '\\.') + '$').test(p.src));
+    check('主页曲的 src 在主包 assets/audio/（不带 audio-pkg 前缀）',
+      hp.length === 1 && hp[0].src === 'assets/audio/' + HOME_MP3,
+      hp.map(p => p.src).join(' | ') || '没建实例');
+  }
+  check('预载不留声（在播的只有主页那一首）',
+    audio.bgmInfo().playing === (HOME_MP3 ? 1 : 0), 'playing=' + audio.bgmInfo().playing);
+  check('解锁当拍只做「出声」（不阻塞点击）',
+    HOME_MP3 ? (i1.ctxs === 1 && homeOn(i1)) : (i1.ctxs === 0 && i1.home === true),
+    'instant ctxs=' + i1.ctxs + ' home=' + i1.home + ' playing=' + i1.playing);
+  /* 合成曲的音符/音色断言只在「真的走合成」时有意义；
+   * mp3 模式下改成验「渲染它的那份乐谱和音色参数还在」，见第 6 段。 */
+  if (!HOME_MP3) {
+    const nHome = oscillators.length;
+    check('主页排出了音符（振荡器 > 20）', nHome > 20, 'osc=' + nHome);
+    const types = [...new Set(oscillators.map(o => o.type))].sort().join(',');
+    check('两条音色齐：木琴 sine + 低音/和弦 triangle', types === 'sine,triangle', types);
+    const freqs = oscillators.map(o => o.frequency.value);
+    check('音域铺开（最低 < 200Hz，最高 > 600Hz）',
+      Math.min(...freqs) < 200 && Math.max(...freqs) > 600,
+      'min=' + Math.min(...freqs).toFixed(1) + ' max=' + Math.max(...freqs).toFixed(1));
+  }
+  check('主页现在引用主包 mp3（不再是空串）',
+    HOME_MP3 === 'bgm_home.mp3', "'" + CFG.AUDIO.bgm.home + "'");
 
   console.log('\n== 2. 进关卡：同步切、不再等 ==');
   audio.setScene('lv1');
   const i2 = audio.bgmInfo();                     // 调用返回后立刻读，不等任何定时器
-  check('主页曲立刻停（home=false）', i2.home === false);
+  check('主页曲立刻停', !homeOn(i2), 'file=' + i2.file + ' playing=' + i2.playing + ' home=' + i2.home);
   check('mp3 立刻处于播放态', i2.paused === false && i2.file === 'bgm_lv1.mp3',
     i2.file + ' paused=' + i2.paused);
   check('mp3 音量已乘本条 trim',
@@ -204,14 +241,22 @@ setImmediate(async function () {
   await sleep(120);
   check('闸门已归零（残留音不会继续响）', Math.abs(audio.bgmInfo().gate) < 0.01,
     'gate=' + audio.bgmInfo().gate);
-  check('切曲不新建实例（复用预载的 4 个）', audio.bgmInfo().ctxs === 4, 'ctxs=' + audio.bgmInfo().ctxs);
+  check('切曲不新建实例（复用预载的 4 个 + 主页那 1 个）', audio.bgmInfo().ctxs === wantCtx,
+    'ctxs=' + audio.bgmInfo().ctxs + ' 期望=' + wantCtx);
 
-  console.log('\n== 3. 回主页：mp3 同步停 ==');
+  console.log('\n== 3. 回主页：mp3 同步切回 ==');
   audio.setScene('home');
   const i3 = audio.bgmInfo();
-  check('主页曲立刻起（home=true）', i3.home === true);
-  check('mp3 立刻停止（playing=0）', i3.playing === 0, 'playing=' + i3.playing);
-  check('回主页重新打开闸门', Math.abs(i3.gate - 1) < 0.01, 'gate=' + i3.gate);
+  check('主页曲立刻起', homeOn(i3),
+    'file=' + i3.file + ' playing=' + i3.playing + ' home=' + i3.home);
+  if (HOME_MP3) {
+    /* 主页自己就是 mp3，所以不再是「playing=0」，而是「只剩主页那一首在播」 */
+    check('关卡曲已让位，只剩主页曲在播', i3.file === HOME_MP3 && i3.playing === 1,
+      i3.file + ' playing=' + i3.playing);
+  } else {
+    check('mp3 立刻停止（playing=0）', i3.playing === 0, 'playing=' + i3.playing);
+    check('回主页重新打开闸门', Math.abs(i3.gate - 1) < 0.01, 'gate=' + i3.gate);
+  }
 
   console.log('\n== 4. 关卡换曲 ==');
   audio.setScene('lv3');
@@ -242,17 +287,19 @@ setImmediate(async function () {
     Math.abs(audio.bgmInfo().volume - Math.min(1, CFG.AUDIO.bgmVolume * trim[String(curFile || '').replace(/\.mp3$/, '')])) < 0.01,
     'vol=' + audio.bgmInfo().volume.toFixed(2));
   audio.setEnabled(true, false);
-  check('关 BGM：mp3 停 + 主页曲停', audio.bgmInfo().playing === 0 && audio.bgmInfo().home === false);
+  check('关 BGM：全部停止', audio.bgmInfo().playing === 0 && !homeOn(audio.bgmInfo()),
+    'playing=' + audio.bgmInfo().playing + ' home=' + audio.bgmInfo().home);
   check('关 BGM：总线归零', Math.abs(audio.bgmInfo().gain) < 0.01, 'gain=' + audio.bgmInfo().gain);
   audio.setEnabled(true, true);
   await sleep(60);
   check('重开 BGM 恢复播放', audio.bgmInfo().playing === 1, 'playing=' + audio.bgmInfo().playing);
   audio.setVisible(false);
-  check('切后台全部停止', audio.bgmInfo().playing === 0 && audio.bgmInfo().home === false);
+  check('切后台全部停止', audio.bgmInfo().playing === 0 && !homeOn(audio.bgmInfo()),
+    'playing=' + audio.bgmInfo().playing + ' home=' + audio.bgmInfo().home);
   audio.setVisible(true);
   await sleep(60);
-  check('回前台恢复', audio.bgmInfo().playing === 1 || audio.bgmInfo().home === true,
-    'playing=' + audio.bgmInfo().playing + ' home=' + audio.bgmInfo().home);
+  check('回前台恢复', audio.bgmInfo().playing === 1 || homeOn(audio.bgmInfo()),
+    'playing=' + audio.bgmInfo().playing + ' home=' + audio.bgmInfo().home + ' file=' + audio.bgmInfo().file);
 
   console.log('\n== 6. 四首关卡曲资源齐（v0.62：都在 audio-pkg 分包里） ==');
   /* 主包不能再有 mp3 —— 有就说明分包没生效，包体又回到 3.2MB */
@@ -266,6 +313,15 @@ setImmediate(async function () {
   check('主页谱表完整（8 小节 / 32 个旋律音）',
     (CFG.AUDIO.home.prog || []).length === 8 && (CFG.AUDIO.home.melody || []).length === 32,
     'prog=' + (CFG.AUDIO.home.prog || []).length + ' melody=' + (CFG.AUDIO.home.melody || []).length);
+  /* v0.79：主页改 mp3 后，合成曲只剩降级用途，但它的乐谱与音色参数不能烂掉——
+   * tools/render_home_bgm.js 正是拿这一份参数渲染出 mp3 的，参数一变 mp3 就对不上。 */
+  const gameSrc = fs.readFileSync(path.join(ROOT, 'miniprogram/game.js'), 'utf8');
+  check('降级用的木琴仍是「正弦基音 + 4.02 倍频泛音」',
+    /homePartial\(freq, at, dur, peak, 'sine', 0\.006/.test(gameSrc) && /freq \* 4\.02/.test(gameSrc));
+  check('降级用的低音 / 和弦仍是三角波（材质一致）', /'triangle'/.test(gameSrc));
+  check('主页曲在主包里是 mp3，且不在分包', HOME_MP3 === 'bgm_home.mp3' &&
+    fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio/bgm_home.mp3')) &&
+    !fs.existsSync(path.join(ROOT, 'miniprogram/audio-pkg/assets/audio/bgm_home.mp3')));
 
   console.log('\n== 7. v0.14.1：进关卡不会被「预载收声」掐掉 ==');
   /* 上一版的坑：解锁时把 4 首 play() 起来、90ms 后统一 pause()。
@@ -281,7 +337,7 @@ setImmediate(async function () {
   check('没有反复 play（plays 只 +1）', lv1p.plays - playsAtEntry <= 1,
     'plays ' + playsAtEntry + '→' + lv1p.plays);
   check('预载闸门只开一次（loadBuffers 完成再调 startBgm 不会二次预载）',
-    audio.bgmInfo().preloaded === true && audio.bgmInfo().ctxs === 4,
+    audio.bgmInfo().preloaded === true && audio.bgmInfo().ctxs === wantCtx,
     'preloaded=' + audio.bgmInfo().preloaded + ' ctxs=' + audio.bgmInfo().ctxs);
 
   console.log('\n== 8. 首播被吞时看门狗补一次 ==');
@@ -315,6 +371,19 @@ setImmediate(async function () {
   check('预览：bgm 切曲不再 currentTime = 0', !/currentTime = 0/.test(pvBgm));
   check('预览：有 canplay 补播 + 看门狗', /startEl\(/.test(pvSrc) && /armWatch\(/.test(pvSrc));
   check('两端都关掉了在飞的补播（关音乐时）', /_watch/.test(miniSrc) && /_watch/.test(pvSrc));
+
+  /* ===== v0.79：下面 10~13 段验的是「合成曲的生命周期」（挂起唤醒 / 闸门 / 不叠代）。
+   * 主页默认已经改走 mp3，所以先显式切到降级模式：把 bgm.home 置空。
+   * 这正等价于「mp3 解码失败 → onError 回退 homeStart()」那条路 ——
+   * game.js 与本测试 require 的是同一份 config 模块实例（同一绝对路径），改它立刻生效。
+   * 测完在 13 段末尾还原，不影响结论。 */
+  console.log('\n== 9.5 切到降级模式（模拟 mp3 加载失败） ==');
+  CFG.AUDIO.bgm.home = '';
+  audio.setScene('home');
+  await sleep(140);
+  check('降级后合成曲起来了（home=true）', audio.bgmInfo().home === true,
+    'home=' + audio.bgmInfo().home + ' gate=' + audio.bgmInfo().gate);
+  check('降级后重新排出音符', oscillators.length > 0, 'osc=' + oscillators.length);
 
   console.log('\n== 10. v0.14.2：WebAudio 被挂起后回主页要自己醒过来 ==');
   /* 真机现象：第一次主页有声 → 进关卡（原生 mp3 抢了音频会话）→ 回主页静音。
@@ -410,6 +479,9 @@ setImmediate(async function () {
   }
   check('慢速切换后仍在正常播放', audio.bgmInfo().home === true && audio.bgmInfo().gate > 0.9,
     'home=' + audio.bgmInfo().home + ' gate=' + audio.bgmInfo().gate);
+
+  /* 还原真实口径：主页走 mp3（上面的降级只是临时模拟） */
+  CFG.AUDIO.bgm.home = HOME_MP3;
 
   const _mini = fs.readFileSync(path.join(ROOT, 'miniprogram/game.js'), 'utf8');
   const _pv = fs.readFileSync(path.join(ROOT, 'preview/js/game.js'), 'utf8');

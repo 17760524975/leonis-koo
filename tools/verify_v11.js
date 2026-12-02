@@ -186,11 +186,11 @@ section('3. mp3 资源与包体');
 const assets = ['preview/assets/audio', 'miniprogram/audio-pkg/assets/audio'];
 for (const dir of assets) {
   const d = path.join(ROOT, dir);
-  /* v0.12：主页换成合成和弦，assets 里只留 4 首关卡曲 */
+  /* v0.12：主页换成合成和弦，assets 里只留 4 首关卡曲
+   * v0.79：主页曲以主包 mp3 的形式回来了（免手势），所以这里不再要求删 bgm_home */
   const want = ['bgm_lv1.mp3', 'bgm_lv2.mp3', 'bgm_lv3.mp3', 'bgm_lv4.mp3'];
   check(`${dir} 四首关卡曲齐`, want.every(f => fs.existsSync(path.join(d, f))), want.join(','));
-  check(`${dir} 已删旧 bgm_main / bgm_home`,
-    !fs.existsSync(path.join(d, 'bgm_main.mp3')) && !fs.existsSync(path.join(d, 'bgm_home.mp3')));
+  check(`${dir} 已删旧 bgm_main`, !fs.existsSync(path.join(d, 'bgm_main.mp3')));
   const sizes = want.map(f => fs.existsSync(path.join(d, f)) ? fs.statSync(path.join(d, f)).size : 0);
   check(`${dir} 单曲 < 700KB`, sizes.every(s => s > 0 && s <= 700 * 1024), sizes.map(s => Math.round(s / 1024) + 'KB').join(' / '));
   const sum = sizes.reduce((a, b) => a + b, 0);
@@ -202,7 +202,11 @@ check('配置里的关卡曲名与分包文件一致',
   CFG.AUDIO.bgm.lv.every(f => fs.existsSync(path.join(ROOT, 'miniprogram/audio-pkg/assets/audio', f))));
 check('主包 assets/audio 里没有残留关卡曲（否则分包白做）',
   CFG.AUDIO.bgm.lv.every(f => !fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio', f))));
-check('主页不再引用任何音频文件', CFG.AUDIO.bgm.home === '', "'" + CFG.AUDIO.bgm.home + "'");
+check('主页引用的就是主包那首 bgm_home.mp3', CFG.AUDIO.bgm.home === 'bgm_home.mp3',
+  "'" + CFG.AUDIO.bgm.home + "'");
+check('主页曲确实落在主包（不是分包）',
+  fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio/bgm_home.mp3')) &&
+  !fs.existsSync(path.join(ROOT, 'miniprogram/audio-pkg/assets/audio/bgm_home.mp3')));
 
 section('4. 提示选块：白纸模式按空槽 + 逐块错位度推进');
 /* v0.70：白纸模式的提示要「下一步」，不再跟着 fres.worstPiece 原地打转。

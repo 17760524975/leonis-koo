@@ -269,16 +269,38 @@ function resultTexts(S, D) {
   }
   check('五个模块三端 md5 一致', same, bad.join(',') || 'all same');
 
+  /* v0.79：主包体积必须排除分包（game.json 的 subpackages[].root）。
+   * 旧口径把 audio-pkg 那 2MB 也算成主包，加主页曲后假性「超 4MB」——
+   * 实际主包 2.06MB，离 4MB 限制还很远。 */
+  const pkgRoots = (function () {
+    try {
+      const g = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/game.json'), 'utf8'));
+      return (g.subpackages || []).map(function (s) { return path.join(ROOT, 'miniprogram', s.root); });
+    } catch (e) { return []; }
+  })();
   let bytes = 0;
   (function walk(dir) {
     for (const f of fs.readdirSync(dir)) {
       if (f === '.git' || f === 'node_modules') continue;
       const p = path.join(dir, f);
+      if (pkgRoots.some(function (r) { return p.indexOf(r) === 0; })) continue;
       const st = fs.statSync(p);
       if (st.isDirectory()) walk(p); else bytes += st.size;
     }
   })(path.join(ROOT, 'miniprogram'));
   check('主包 < 4MB', bytes < 4 * 1024 * 1024, (bytes / 1048576).toFixed(2) + 'MB');
+  let pkgBytes = 0;
+  for (const r of pkgRoots) {
+    (function walk(d) {
+      if (!fs.existsSync(d)) return;
+      for (const f of fs.readdirSync(d)) {
+        const p = path.join(d, f);
+        const st = fs.statSync(p);
+        if (st.isDirectory()) walk(p); else pkgBytes += st.size;
+      }
+    })(r);
+  }
+  check('分包合计 < 20MB', pkgBytes < 20 * 1024 * 1024, (pkgBytes / 1048576).toFixed(2) + 'MB');
 
   console.log(fail ? `\n!! ${fail} 项未通过` : '\nv0.23 经济再平衡验收全部通过');
   process.exit(fail ? 1 : 0);

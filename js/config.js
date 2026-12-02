@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.78',
+    version: 'v0.79',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -1233,11 +1233,19 @@
         sfx_timeup: 'sfx_timeup.wav'
       },
       /* 主页 / 关卡四首（顺序即文件名数字顺序）
-       * v0.12：主页不再用 mp3 —— home 留空表示"走下面的合成和弦"（pad）。
-       * 关卡仍是真人 mp3，一关一首、每 5 关换一首。
-       * v0.29.3：用户试玩后反馈新曲 + 动态混音的体验不如旧版，整体回退到这套。 */
+       * v0.79：主页曲从「WebAudio 实时合成」改成「预渲染 mp3」。
+       *   根因：wx.createWebAudioContext 在用户手势之前是 suspended，合成曲的
+       *   tick() 撞到 !acRunning() 就直接 return，一个音符都不排。v0.77 加了
+       *   自动跳转的启动页，把原来「点开始」那个手势消掉了，于是冷启动必然静音。
+       *   而 InnerAudioContext 不受这个限制（官方文档明确 autoplay + loop 适合 BGM），
+       *   所以把曲子离线渲染成 bgm_home.mp3，走 mp3 通道。曲子本身没变：
+       *   tools/render_home_bgm.js 用的是下面 AUDIO.home 这同一份乐谱与音色参数，
+       *   渲染时把 4 秒残响 overlap-add 折回开头，循环无缝。
+       *   合成曲代码保留作降级：mp3 解码失败时 a.onError 会回去调 homeStart()。
+       *   注意 home 这首在主包（不是 audio-pkg 分包）——冷启动要立刻能播，
+       *   等分包下载完再响就晚了。 */
       bgm: {
-        home: '',
+        home: 'bgm_home.mp3',
         lv: ['bgm_lv1.mp3', 'bgm_lv2.mp3', 'bgm_lv3.mp3', 'bgm_lv4.mp3']
       },
       /* ---------- v0.13 主页轻音乐（纯合成，零音频文件） ----------
@@ -1292,7 +1300,9 @@
        * 不处理的话，同一音量下第 3、4 首会突然变响，主页又显得很轻。
        * 这里把每首乘一个系数拉到约 -20 dBFS（trim = 10^((-20 - RMS)/20)）。
        * 系数直接乘在音量上，峰值仍有余量（最热的 lv4：-0.2dBFS × 0.52 × 0.55 ≈ -11dBFS）。 */
-      trim: { home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
+      /* v0.79：bgm_home 与 home 同值 —— trimOf() 按文件名去扩展名查表
+       * （bgm_home.mp3 → 'bgm_home'），合成曲路径查的是 'home'，两条路都要有。 */
+      trim: { home: 1.70, bgm_home: 1.70, bgm_lv1: 1.53, bgm_lv2: 1.66, bgm_lv3: 0.65, bgm_lv4: 0.52 },
       sfxVolume: 1.0,
       /* v0.20：音效整体重做成"低频为主"的木质感（见 game.js 的 synth 注释），
        * 三个短音的响度重新配平：吸附最响（反馈最重要）、点击最轻。 */
