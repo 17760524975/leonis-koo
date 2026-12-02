@@ -1761,6 +1761,7 @@ FJ.bandCells = pick('bandCells', 2);
 }
 FJ.rawCapDiff = pick('rawCapDiff', 0.25);
 FJ.homeTol = pick('homeTol', 0.40);
+FJ.inTol = pick('inTol', 0.12);
 FJ.setPieces(lv.solution.map(function (st) {
 return G.toWorld(LOCAL[st.id], st);
 }));

@@ -285,7 +285,10 @@ async function main() {
 
   /* ================= ⑤ 版本与体积 ================= */
   section('⑤ 版本 / 主包体积');
-  check('版本 v0.83', CFG.version === 'v0.83', CFG.version);
+  /* 只锁「不低于 v0.83」。这张脚本守的是墙图与卡纸渐隐，与具体版本号无关；
+   * 写死版本号会让每次升版都假红一次（v0.84 就撞上了）。 */
+  const verNum = v => +String(v).replace(/^v/, '');
+  check('版本 ≥ v0.83', verNum(CFG.version) >= 0.83, CFG.version);
   const sync = execFileSync('node', [path.join(ROOT, 'tools/sync.js'), '--check'], { encoding: 'utf8' });
   check('sync --check 一致（js/ 与两个包没跑偏）', /一致|全部一致|OK/.test(sync) || sync.trim() === '',
     sync.trim().split('\n').pop());

@@ -2434,6 +2434,9 @@
         }
         FJ.rawCapDiff = pick('rawCapDiff', 0.25);
         FJ.homeTol = pick('homeTol', 0.40);
+        /* v0.84：另一条通过路径 —— 每块都在剪影里就够了（允许另一种合法拼法）。
+         * 详见 judge.js 里 inTol 与 ok 的注释。 */
+        FJ.inTol = pick('inTol', 0.12);
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));

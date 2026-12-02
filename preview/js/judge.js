@@ -263,6 +263,7 @@ this.targPolys = [];
 this.bandCells = 2;
 this.rawCapDiff = 0.25;
 this.homeTol = 0.40;
+this.inTol = 0.12;
 this.pass = 0.05;
 this.near = 0.09;
 this.rawDiff = 0;
@@ -310,10 +311,19 @@ res.extra = d0.extra;
 res.miss = d0.miss;
 res.rawDiff = this.rawDiff;
 this._home(res, nrm);
+res.pieceOutside = this._outside(nrm);
+var outMax = 0;
+for (i = 0; i < res.pieceOutside.length; i++) {
+if (res.pieceOutside[i] > outMax) outMax = res.pieceOutside[i];
+}
+res.outMax = outMax;
 var tolHome = this.homeTol == null ? 1 : this.homeTol;
+var inTol = this.inTol == null ? 1 : this.inTol;
+var inBounds = outMax <= inTol;
+res.inBounds = inBounds;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
 res.ok = d0.diff <= pass && this.rawDiff <= cap &&
-(res.homeMax == null || res.homeMax <= tolHome);
+(res.homeMax == null || res.homeMax <= tolHome || inBounds);
 if (!res.ok && opt.tryRotate !== false) {
 var rots = [90, 180, 270];
 var hit = null, k2;
@@ -415,6 +425,21 @@ res.homeDist = dist;
 res.homeMax = worst;
 res.homeWorst = wi;
 };
+FreeJudge.prototype._outside = function (polys) {
+var n = polys.length, out = new Array(n), i, j;
+for (i = 0; i < n; i++) {
+rasterUnion([polys[i]], this.one);
+var tot = 0, o = 0;
+for (j = 0; j < this.one.length; j++) {
+var v = this.one[j];
+if (!v) continue;
+tot += v;
+if (!this.targ[j]) o += v;
+}
+out[i] = tot ? o / tot : 0;
+}
+return out;
+};
 FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
 var i, j, n = polys.length, self = this;
 var areas = new Array(n);
@@ -427,17 +452,7 @@ if (ov > lim) res.overlaps.push([i, j, ov / Math.min(areas[i], areas[j])]);
 }
 }
 res.isolated = res.stillPile ? res.stillPile.slice() : [];
-for (i = 0; i < n; i++) {
-rasterUnion([polys[i]], this.one);
-var tot = 0, out = 0;
-for (j = 0; j < this.one.length; j++) {
-var v = this.one[j];
-if (!v) continue;
-tot += v;
-if (!this.targ[j]) out += v;
-}
-res.pieceOutside.push(tot ? out / tot : 0);
-}
+if (!res.pieceOutside) res.pieceOutside = this._outside(polys);
 var tg = this.targPolys, tgArea = new Array(tg.length);
 for (j = 0; j < tg.length; j++) tgArea[j] = G.area(tg[j]);
 res.pieceBad = new Array(n);
@@ -458,7 +473,7 @@ if (res.pieceBad[i] > worst) { worst = res.pieceBad[i]; wi = i; }
 if (res.ok) { res.code = 'OK'; return; }
 if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
 if (res.isolated.length) { res.code = 'SPREAD'; return; }
-if (res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
+if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
 res.worstPiece = res.homeWorst;
 res.code = 'PIECE_FAR';
 return;

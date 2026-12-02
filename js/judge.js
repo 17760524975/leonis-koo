@@ -353,6 +353,23 @@
      * 实测（103 关）：合法手摆 ±0.10u 最大 0.153、±0.15u 最大 0.229、带 ±4° 最大 0.153；
      * 漏放/错放一块 ≥ 0.75。取 0.40 两侧都有余量。 */
     this.homeTol = 0.40;
+    /* v0.84：单块「越出轮廓」的比例上限 —— 另一条通过路径的门槛（见 judge 里的 ok）。
+     *
+     * 为什么需要第二条路径：v0.78 的「逐块归位」默认一关只有一个标准解，可是
+     * 七巧板的长方形、正方形这类剪影本来就有好几种合法分割。玩家用另一种拼法
+     * 拼出来，剪影严丝合缝（并集 diff 常常正好是 0），却因为每一块都不在题库解
+     * 的位置上被判「这块不在这里走」—— 用户 12 月 2 日的反馈就是第 5 关长方形。
+     *
+     * 几何上正确的口径是**面积守恒**：target 就是七块摆好后的并集、七块互不重叠，
+     * 所以轮廓面积 ≡ 七块面积和。玩家只要
+     *   ① 每块都落在轮廓内（越界比例小）
+     *   ② 并集覆盖轮廓（diff ≤ pass）
+     * 就必然铺满且互不重叠 —— 不管内部怎么分割，都是合法解。
+     * 反过来说，三种错法都漏不掉：漏一块 → 覆盖差 1/16；戳出剪影 → ① 不成立；
+     * 把一块压在邻块上凑轮廓（v0.78 那盘）→ 那块整体偏出去，① 实测越界 29%。
+     *
+     * 12% 的取值：标准解 0%，手摆 ±0.15u 最大 5%，v0.78 那盘 29%。 */
+    this.inTol = 0.12;
     this.pass = 0.05;
     this.near = 0.09;
     this.rawDiff = 0;
@@ -414,16 +431,31 @@
     /* v0.78：先算逐块归位度（并把「跑偏最狠的那块」点出来），再定 ok。
      * 顺序很重要 —— 这个量是硬门槛，必须参与 ok，不能只当诊断。 */
     this._home(res, nrm);
+    /* v0.84：逐块越界比例。既给 ok 的第二条通路用，也给后面 _diagnose 点名用，
+     * 所以在这里一次算完（原来在 _diagnose 里算，那时 ok 已经定了）。 */
+    res.pieceOutside = this._outside(nrm);
+    var outMax = 0;
+    for (i = 0; i < res.pieceOutside.length; i++) {
+      if (res.pieceOutside[i] > outMax) outMax = res.pieceOutside[i];
+    }
+    res.outMax = outMax;
     var tolHome = this.homeTol == null ? 1 : this.homeTol;
+    var inTol = this.inTol == null ? 1 : this.inTol;
+    /* v0.84：第二条通路 —— 每块都在剪影里。
+     * 面积守恒（轮廓面积 ≡ 七块面积和）保证「都在里面 + 拼满」时块间必然不重叠，
+     * 所以这是一个和「逐块归位」等价的合法性证明，只是不挑内部分割方式。
+     * 见 inTol 的注释。 */
+    var inBounds = outMax <= inTol;
+    res.inBounds = inBounds;
     /* 通过只看**原朝向**：题目要的是那个朝向的图案，整体转 90° 拼对了也不算过
      *（否则玩家把人物横着放也能通关）。旋转/镜像只用来把失败理由说准。
      * 三条同时成立才算拼对：
-     *   ① 带容差的对称差够小（形状对得上，且允许另一种合法拼法）
+     *   ① 带容差的对称差够小（形状对得上）
      *   ② 裸对称差没超上限（带子兜不住整体形状不对）
-     *   ③ 每块板都在自己家附近（面积指标看不见单块错误，这条补上） */
+     *   ③ 每块板要么在自己家附近，要么整幅都在剪影里（另一解） */
     var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
     res.ok = d0.diff <= pass && this.rawDiff <= cap &&
-      (res.homeMax == null || res.homeMax <= tolHome);
+      (res.homeMax == null || res.homeMax <= tolHome || inBounds);
 
     if (!res.ok && opt.tryRotate !== false) {
       /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
@@ -561,6 +593,24 @@
     res.homeWorst = wi;
   };
 
+  /* v0.84：逐块越界比例 —— 这块有多大面积落在目标剪影之外。
+   * 归一化坐标下算（调用方已经把图形质心对到画布中心）。 */
+  FreeJudge.prototype._outside = function (polys) {
+    var n = polys.length, out = new Array(n), i, j;
+    for (i = 0; i < n; i++) {
+      rasterUnion([polys[i]], this.one);
+      var tot = 0, o = 0;
+      for (j = 0; j < this.one.length; j++) {
+        var v = this.one[j];
+        if (!v) continue;
+        tot += v;
+        if (!this.targ[j]) o += v;
+      }
+      out[i] = tot ? o / tot : 0;
+    }
+    return out;
+  };
+
   FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
     var i, j, n = polys.length, self = this;
 
@@ -582,18 +632,9 @@
      *    预先按原始坐标算好的 stillPile。 */
     res.isolated = res.stillPile ? res.stillPile.slice() : [];
 
-    /* ③ 逐块越界：这块有多少面积落在目标轮廓之外（判「有没有戳出剪影」） */
-    for (i = 0; i < n; i++) {
-      rasterUnion([polys[i]], this.one);
-      var tot = 0, out = 0;
-      for (j = 0; j < this.one.length; j++) {
-        var v = this.one[j];
-        if (!v) continue;
-        tot += v;
-        if (!this.targ[j]) out += v;
-      }
-      res.pieceOutside.push(tot ? out / tot : 0);
-    }
+    /* ③ 逐块越界：这块有多少面积落在目标轮廓之外（判「有没有戳出剪影」）
+     * v0.84：这一步在 judge() 里已经算过（ok 的第二条通路要用），直接复用。 */
+    if (!res.pieceOutside) res.pieceOutside = this._outside(polys);
 
     /* ③b 逐块错位度：「这块跟最像它的那块目标差多远」（1 - 最大 IoU）。
      * 为什么不能只靠 ③：「板 vs 目标并集」对**内部板**天生失效 —— 一块被内圈
@@ -635,8 +676,11 @@
     /* v0.78：有板跑偏了。放在 OVERLAP 前面 —— 一块跑远的板必然压在别块身上，
      * 但「叠在一起了」会让玩家去找那两块，而实际要做的是把跑远的那块搬回家。
      * 也放在 NEAR 前面：这种局面整体差异往往不大，落 NEAR 会说「很接近了」，
-     * 玩家会以为只要动动边界，实际上有一块根本不在自己的位置上。 */
-    if (res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
+     * 玩家会以为只要动动边界，实际上有一块根本不在自己的位置上。
+     * v0.84：加 !inBounds —— 整幅都在剪影里、只是内部分割和题库不同（另一解）
+     * 时会有同样大的 homeMax，那种情况不该说「这块不在这里走」，而要按
+     * 缝隙/覆盖去说（NEAR / MISS）。 */
+    if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
       res.worstPiece = res.homeWorst;
       res.code = 'PIECE_FAR';
       return;
