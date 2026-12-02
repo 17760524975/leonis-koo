@@ -624,13 +624,13 @@ else { persist(); cloudPush(true); }
 return true;
 }
 function profileStateText() {
-if (!profileOn()) return '当前环境读不到微信资料';
+if (!profileOn()) return '';
 if (state.me.busy) return '正在读取微信资料…';
 if (state.me.err) return state.me.err;
 if (state.me.auth) return '微信昵称头像已授权';
 if (state.me.src === 'custom') return '自定义昵称 · 未授权微信资料';
 if (profileCanAuth()) return '未授权 · 点下方按钮使用微信资料';
-return '系统化名，可以自己改一个';
+return '';
 }
 function cssRect(cx, cy, w, h) {
 return {
@@ -1202,7 +1202,6 @@ state.save.skin = key;
 refreshPalette();
 saveVisual();
 persist();
-toast('皮肤：' + sk.name);
 }
 var QUALITY = [
 { shadow: 0, particles: 0.45, fps: 30 },
@@ -1269,14 +1268,12 @@ state.fxParts = null;
 refreshPalette();
 saveVisual();
 persist();
-toast('背景：' + C.BG_FX[key].name);
 }
 function applyPieceStyle(key) {
 if (!C.PIECE_STYLES || !C.PIECE_STYLES[key]) return;
 state.save.pieceStyle = key;
 saveVisual();
 persist();
-toast('板件：' + C.PIECE_STYLES[key].name);
 }
 function applyBoardBg(key) {
 if (!C.BOARD_BG || !C.BOARD_BG[key]) return;
@@ -1284,7 +1281,6 @@ state.save.boardBg = key;
 saveVisual();
 persist();
 env.audio.play('sfx_tap');
-toast('底图：' + C.BOARD_BG[key].name);
 }
 function applySfxStyle(key) {
 if (!C.SFX_STYLES || !C.SFX_STYLES[key]) return;
@@ -1293,7 +1289,6 @@ if (env.audio && env.audio.setSfxStyle) env.audio.setSfxStyle(key);
 saveVisual();
 persist();
 env.audio.play('sfx_pick');
-toast('音效：' + C.SFX_STYLES[key].name);
 }
 function pickSkinItem(kind, key) {
 if (!itemLocked(kind, key)) {
@@ -1760,8 +1755,10 @@ FJ.bandCells = Math.max(1, cells);
 FJ.bandCells = pick('bandCells', 2);
 }
 FJ.rawCapDiff = pick('rawCapDiff', 0.25);
-FJ.homeTol = pick('homeTol', 0.40);
-FJ.inTol = pick('inTol', 0.12);
+FJ.homeTol = pick('homeTol', 0.35);
+FJ.inTol = pick('inTol', 0.06);
+FJ.holeTol = pick('holeTol', 0.20);
+FJ.holeAbsTol = pick('holeAbsTol', 0.018);
 FJ.setPieces(lv.solution.map(function (st) {
 return G.toWorld(LOCAL[st.id], st);
 }));
@@ -2013,6 +2010,10 @@ case 'PIECE_FAR':
 var fid = order[r.homeWorst] || '';
 var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
 return fnm + ' 不在这里，搬到它该在的位置';
+case 'PIECE_HOLE':
+var hid = order[r.worstPiece] || '';
+var hnm = (DS.pieces[hid] && DS.pieces[hid].name) || '';
+return hnm ? (hnm + ' 的位置还空着，搬回去') : '有一块的位置空着，搬回去';
 case 'NEAR':
 return '已经很接近了，再挪一点点';
 case 'EXTRA':
@@ -2074,7 +2075,8 @@ return;
 state.failN = (state.failN || 0) + 1;
 state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
 state.diffT = C.FREE.diffHold;
-var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'OVERLAP' ||
+var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
+r.code === 'OVERLAP' ||
 r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
 r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
 var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;
@@ -4260,7 +4262,7 @@ text(Math.round(pv * 100) + '%',
 dx + pc.right * kx, dy + pc.cy * ky,
 pc.size * ky, BA.pctColor, 'right', '700');
 text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
-w / 2, h - 44, 15, 'rgba(122,74,38,0.50)', 'center', '500');
+w / 2, h - 44, 16, 'rgba(122,74,38,0.50)', 'center', '500');
 }
 function renderBootClassic() {
 var w = C.DESIGN.w, h = DH(), bt = state.boot;
@@ -4317,7 +4319,7 @@ ctx.restore();
 text('四巧 · 七巧 · 慢慢拼', lx, pcy - ph * 0.005, 18, COL.textSub, 'center', '500');
 var pw2 = 236, ph2 = 12;
 var pct = Math.round(bt.view * 100);
-text(pct + '%', lx, pcy + ph * 0.20, 21, COL.goldDeep, 'center', '700');
+text(pct + '%', lx, pcy + ph * 0.20, 20, COL.goldDeep, 'center', '700');
 var bx = lx - pw2 / 2, byy = pcy + ph * 0.255;
 ctx.save();
 rr(bx, byy, pw2, ph2, ph2 / 2);
@@ -4339,7 +4341,6 @@ ctx.fillRect(bx, byy + 1, pw2, 4);
 ctx.restore();
 }
 ctx.restore();
-text(bt.label, lx, pcy + ph * 0.325, 15, COL.textSub, 'center', '500');
 ctx.restore();
 text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
 w / 2, h - 46, 16, hexA(COL.textSub, 0.75), 'center', '500');
@@ -4727,7 +4728,7 @@ var by = view.safeTop + 40;
 var bb = { id: 'back_home', x: 70, y: by + 8, w: 76, h: 76, variant: 'tool', icon: 'back' };
 addHit(bb.x, bb.y, bb.w, bb.h, 'back_home');
 drawButton(bb);
-titlePlate('关卡', C.DESIGN.w / 2, by + 8, 206, 76, 36);
+titlePlate('关卡', C.DESIGN.w / 2, by + 8, 206, 76, 40);
 var nCh = chapterCount();
 var page = Math.max(0, Math.min(state.lvPage || 0, nCh - 1));
 state.lvPage = page;
@@ -4853,7 +4854,7 @@ ctx.lineWidth = 1.2;
 ctx.strokeStyle = 'rgba(233,177,106,0.55)';
 ctx.stroke();
 ctx.restore();
-text(t, x, y + 1, 15, state.darkUi ? COL.gold : COL.goldDeep, 'center', '700');
+text(t, x, y + 1, 16, state.darkUi ? COL.gold : COL.goldDeep, 'center', '700');
 }
 function starTag(r) {
 var n = Math.max(1, Math.min(3, (r && (r.bestStars || r.stars)) || 1));
@@ -6014,7 +6015,7 @@ ly = Math.max(bTop, Math.min(bBot, ly));
 rr(lx - lw / 2, ly - lh / 2, lw, lh, lh / 2);
 ctx.fillStyle = 'rgba(96,64,32,0.86)';
 ctx.fill();
-text(label, lx, ly + 1, 21, '#FFFFFF', 'center', '600');
+text(label, lx, ly + 1, 20, '#FFFFFF', 'center', '600');
 if (!onBoard) {
 var sp0 = SLOT_POS[pz.slot];
 ctx.save();
@@ -6268,7 +6269,7 @@ var lv = LEVELS[state.levelIdx];
 var last = state.levelIdx === LEVELS.length - 1;
 drawStreakBar(W.streakY + dy, state.save.streak || 0);
 titlePlate(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
-C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 38);
+C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 40);
 var subTxt = last ? (COMPLETE_SUB || '七巧板即将开启') : lv.name;
 if (subTxt) text(subTxt, C.DESIGN.w / 2, W.nameY + dy, W.nameSize, COL.textSub, 'center');
 var boxW = W.shapeBox, boxH = W.shapeBox, bx = C.DESIGN.w / 2, byc = W.shapeY + dy;
@@ -6367,7 +6368,7 @@ gainTxt = (res.first ? '首通奖励 +' : ('升到 ' + starTag(res) + ' · +'))
 + res.gain + ' 巧币';
 gainCol = COL.text;
 }
-text(gainTxt, C.DESIGN.w / 2, ry + 1, 23, gainCol, 'center', '600');
+text(gainTxt, C.DESIGN.w / 2, ry + 1, 22, gainCol, 'center', '600');
 var showMul = hasGain && !res.adUsed;
 var canAd = showMul && adLeft > 0;
 var nextW = W.primaryW, nextX = C.DESIGN.w / 2, adX = 0;
@@ -6381,7 +6382,7 @@ nextW = W.primaryW;
 if (showMul) {
 var bMul = { id: 'win_ad5', x: adX, y: W.primaryY + dy, w: W.adMulW, h: W.primaryH,
 label: canAd ? (mul + '倍奖励') : '本关已看完',
-variant: 'danger', size: canAd ? 25 : 20, disabled: !!state.adSim || !canAd,
+variant: 'danger', size: canAd ? 24 : 20, disabled: !!state.adSim || !canAd,
 icon: 'video', iconInline: true, iconScale: 1.05 };
 if (canAd && !state.adSim) addHit(bMul.x, bMul.y, bMul.w, bMul.h, 'win_ad5');
 drawButton(bMul);
@@ -6538,15 +6539,6 @@ if (hh >= 1) return '距重置 ' + hh + '小时 ' + mm + '分';
 var ss = Math.floor(left / 1000) % 60;
 return '距重置 ' + mm + '分 ' + ss + '秒';
 }
-function rankInfoText() {
-var tab = state.rankTab;
-if (tab === 1) return '好友榜 · 数据来自微信关系链';
-if (tab === 2) {
-var cd = rankCountdown(state.rankMeta.nextResetAt);
-return '本周新增星数 · ' + (cd || '每周一 00:00 重置');
-}
-return '全服累计 · 星星越多排名越高 · 永不重置';
-}
 function renderMyRankCard(d) {
 var M = C.RANK.mine, x0 = M.x, w = M.w, h = M.h, cy = M.y, tab = state.rankTab;
 var bg = COL.surfaceHi;
@@ -6603,14 +6595,9 @@ var tabInk = tabOn
 text(R.tabs[i], tx, ty + 1, 24, tabInk, 'center', '700');
 addHit(tx, ty, tw + 12, 80, 'rank_t' + i);
 }
-var I = R.info;
-rr(I.x, I.y + dy - I.h / 2, I.w, I.h, I.h / 2);
-ctx.fillStyle = COL.chipOff; ctx.fill();
-text(rankInfoText(), C.DESIGN.w / 2, I.y + dy + 1, I.size,
-COL.textOnChip || COL.textSub, 'center', '500');
 var L = R.list;
 var d = rankData();
-var ry = L.top + dy, step = L.step;
+var ry = L.top + dy - 42, step = L.step;
 if (state.rankTab === 1) {
 renderFriendRank(d, ry);
 } else if (state.rankLoading && !d.top.length) {
@@ -6624,8 +6611,7 @@ addHit(bR.x, bR.y, bR.w, bR.h, 'rank_retry');
 drawButton(bR);
 } else if (!cloudOn() && !C.RANK.useMock && !state.rankList) {
 text('未开启云同步', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
-text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
-text('开启后可跨设备同步并与全服玩家比进度', C.DESIGN.w / 2, ry + 172, 19, COL.textSub, 'center');
+text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, COL.textSub, 'center');
 } else if (d.empty) {
 text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
@@ -6635,13 +6621,6 @@ rankRow(d.top[j], ry + j * step, j, !!d.top[j].me);
 }
 }
 renderMyRankCard(d);
-text(C.RANK.useMock ? '示例榜单 · 仅供本地调试'
-: (state.rankTab === 1) ? (friendOn() ? '好友榜 · 数据来自微信关系链'
-: '浏览器预览 · 看不到微信好友')
-: (state.rankErr) ? (d.top.length ? '网络不稳定 · 显示的是上次的榜单' : '加载失败 · 可点上面按钮重试')
-: (state.rankTab === 2) ? '本周一 00:00 重置 · 只统计本周新增星数'
-: ((cloudOn() || state.rankList) ? '全服实时榜 · 数据来自云开发' : '本地预览 · 未连接云端'),
-C.DESIGN.w / 2, C.RANK.foot.y + dy, C.RANK.foot.size, COL.textSub, 'center');
 var cby = C.RANK.close.y;
 ctx.beginPath(); ctx.arc(C.DESIGN.w / 2, cby, C.RANK.close.r, 0, Math.PI * 2);
 ctx.fillStyle = COL.disc; ctx.fill();
@@ -6734,11 +6713,11 @@ return cy;
 }
 function titlePlate(txt, cx, cy, w, h, size) {
 ctx.save();
-ctx.font = font(size || 38, '700', true);
+ctx.font = font(size || 40, '700', true);
 var need = (ctx.measureText ? meas(txt) : 0) + 96;
 ctx.restore();
 woodPlaque(cx, cy, Math.max(w || 0, need), h || 84);
-textOutlined(txt, cx, cy + 1, size || 38, COL.cream, 'rgba(58,34,14,0.55)', 5, 'center', '700');
+textOutlined(txt, cx, cy + 1, size || 40, COL.cream, 'rgba(58,34,14,0.55)', 5, 'center', '700');
 }
 function sheetTitle(txt, cy, cardH) {
 titlePlate(txt, C.DESIGN.w / 2, cy - cardH / 2, 220, 88, 40);
@@ -6834,10 +6813,6 @@ noShadow();
 ctx.restore();
 text('知道了', C.DESIGN.w / 2, byy + BH / 2, 28, '#7A4A00', 'center', '700');
 addHit(C.DESIGN.w / 2, byy + BH / 2, BW, BH, 'qhint_ok');
-text(q.id ? '查找道具 -1 · 关掉后题目小图上继续标着这一块'
-: (pinN ? '彩色块是查过的位置 · 点灯泡看下一块'
-: '点工具栏的灯泡，可以看「某一块盖在图案的哪里」'),
-C.DESIGN.w / 2, cy + CH - 42, 18, COL.textSub, 'center');
 }
 function renderHint() {
 var H = C.HINT, s = state.save;
@@ -7045,7 +7020,7 @@ icon: 'video', iconInline: true, iconScale: 1.05 };
 addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'free_ad');
 drawButton(bAd);
 text('单次 ' + C.ECON.freeEnergyShare + ' 点 × ' + C.ECON.freeEnergyAdMul + ' 倍 · 每日 ' + total + ' 次',
-C.DESIGN.w / 2, top + 470, 21, COL.textSub, 'center');
+C.DESIGN.w / 2, top + 470, 20, COL.textSub, 'center');
 text('使用次数 ' + used + '/' + total, C.DESIGN.w / 2, top + 510, 24, COL.textSub, 'center');
 sheetClose(top + 700, 'close_energy');
 adLayer();
@@ -7055,12 +7030,11 @@ var cy = sheetBg(680, 1180), top = cy - 1180 / 2;
 sheetTitle('在线奖励', cy, 1180);
 var sec = onlineSecNow(), arr = onlineTierList();
 var i;
-text('今日累计在线 · 四巧 / 七巧共用', C.DESIGN.w / 2, top + 112, 22, COL.textSub, 'center');
-text(onlineClock(sec), C.DESIGN.w / 2, top + 158, 54, COL.goldDeep, 'center', '700');
+text(onlineClock(sec), C.DESIGN.w / 2, top + 148, 54, COL.goldDeep, 'center', '700');
 var next = null;
 for (i = 0; i < arr.length; i++) { if (!arr[i].got) { next = arr[i]; break; } }
 var p = next ? Math.min(1, sec / next.at) : 1;
-var bx = C.DESIGN.w / 2 - 260, bw = 520, by = top + 204;
+var bx = C.DESIGN.w / 2 - 260, bw = 520, by = top + 196;
 ctx.save();
 rr(bx, by, bw, 12, 6); ctx.fillStyle = COL.track; ctx.fill();
 if (p > 0) { rr(bx, by, Math.max(12, bw * p), 12, 6); ctx.fillStyle = COL.gold; ctx.fill(); }
@@ -7069,7 +7043,7 @@ var readyN = onlineClaimCount();
 var note = readyN > 0 ? ('有 ' + readyN + ' 档奖励可领')
 : (!next ? '今天的奖励已全部领完'
 : ('距「' + next.label + '」还差 ' + onlineClock(next.left)));
-text(note + ' · 每日 0 点重新统计', C.DESIGN.w / 2, top + 240, 20, COL.textSub, 'center');
+text(note, C.DESIGN.w / 2, top + 232, 20, COL.textSub, 'center');
 for (i = 0; i < arr.length; i++) {
 var t = arr[i], y = top + 318 + i * 122;
 ctx.save();
@@ -7094,12 +7068,12 @@ disabled: t.got || !t.ready
 addHit(b.x, b.y, b.w, b.h, b.id);
 drawButton(b);
 }
-var ht = '×' + (state.save.hintItems || 0) + ' · 关卡「提示」面板可直接使用';
-ctx.font = font(21);
+var ht = '×' + (state.save.hintItems || 0);
+ctx.font = font(20);
 var hw = ctx.measureText ? meas(ht) : 300;
 var hx0 = C.DESIGN.w / 2 - (hw + 30) / 2;
 drawIcon('hint', hx0 + 13, top + 1030, COL.textSub, 0.62);
-text(ht, hx0 + 30, top + 1030, 21, COL.textSub, 'left');
+text(ht, hx0 + 30, top + 1030, 20, COL.textSub, 'left');
 sheetClose(top + 1112, 'close_sheet');
 adLayer();
 }
@@ -7261,7 +7235,7 @@ var ig = ctx.createLinearGradient(0, cy - bh / 2, 0, cy + bh / 2);
 ig.addColorStop(0, '#5AD0F0'); ig.addColorStop(1, '#27A9D8');
 ctx.fillStyle = ig; ctx.fill(); noShadow(); ctx.restore();
 drawIcon('share', bx - 38, cy, '#FFFFFF', 0.72);
-text('邀请', bx + 16, cy + 1, 23, '#FFFFFF', 'center', '700');
+text('邀请', bx + 16, cy + 1, 22, '#FFFFFF', 'center', '700');
 return 'invite_share';
 }
 function renderInvite() {
@@ -7318,6 +7292,7 @@ var cnt0 = tab0 === 0 ? Object.keys(C.BG_FX).length
 : Object.keys(C.BOARD_BG).length;
 var rows0 = Math.ceil(cnt0 / 3);
 var CH = rows0 <= 1 ? 540 : (rows0 === 2 ? 720 : (rows0 === 3 ? 860 : 1000));
+if (tab0 === 2 && rows0 === 2) CH -= 40;
 var cy = sheetBg(660, CH);
 sheetTitle('皮肤', cy, CH);
 var top = cy - CH / 2;
@@ -7376,7 +7351,7 @@ text(C.PIECE_STYLES[k].name, x, y + 46, 22, COL.text, 'center', '600');
 text(C.PIECE_STYLES[k].desc, x, y + 68, 17, COL.textSub, 'center');
 }, 'pstyle_');
 text('带价签的板件需花巧币解锁 · 买一次四巧 / 七巧都能用',
-C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
+C.DESIGN.w / 2, top + CH - 92, 20, COL.textSub, 'center');
 } else {
 var curBb = state.save.boardBg || 'cream';
 var bbKeys = Object.keys(C.BOARD_BG);
@@ -7400,7 +7375,6 @@ if (sel) skinCheck(x, y, 170, 160);
 text(C.BOARD_BG[k].name, x, y + 46, 22, COL.text, 'center', '600');
 text(C.BOARD_BG[k].desc, x, y + 68, 17, COL.textSub, 'center');
 }, 'boardbg_');
-text('只换拼图卡纸的材质，判定与关卡不变', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
 }
 sheetClose(top + CH - 34, 'close_sheet');
 }
@@ -7475,7 +7449,7 @@ ctx.fillStyle = COL.gold; ctx.fill();
 ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.goldEdge || '#E08A00', 0.75); ctx.stroke();
 ctx.restore();
 drawIcon('coin', px + 19, py + h / 2, COL.btnText, 0.5);
-text(String(price), px + 34, py + h / 2 + 1, 21, COL.btnText, 'left', '700');
+text(String(price), px + 34, py + h / 2 + 1, 20, COL.btnText, 'left', '700');
 }
 function skinOptionBox(x, y, w, h, sel) {
 ctx.save();

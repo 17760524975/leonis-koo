@@ -900,15 +900,18 @@
       return true;
     }
 
-    /* 设置页那行小字：把「现在是什么身份」说清楚，别让玩家猜 */
+    /* 设置页那行小字：只在「有事要说」时才给一句话。
+     * v0.89：用户要求清掉解释性小字 —— 「当前环境读不到微信资料」「系统化名，
+     * 可以自己改一个」这两句都是在解释一件玩家看得见的事（没头像 / 名字就是化名），
+     * 删掉；留下的是真状态（正在读取 / 出错 / 已授权 / 可去授权）。 */
     function profileStateText() {
-      if (!profileOn()) return '当前环境读不到微信资料';
+      if (!profileOn()) return '';
       if (state.me.busy) return '正在读取微信资料…';
       if (state.me.err) return state.me.err;
       if (state.me.auth) return '微信昵称头像已授权';
       if (state.me.src === 'custom') return '自定义昵称 · 未授权微信资料';
       if (profileCanAuth()) return '未授权 · 点下方按钮使用微信资料';
-      return '系统化名，可以自己改一个';
+      return '';
     }
 
     /* 设计坐标 → CSS px（原生按钮只认屏幕像素） */
@@ -1666,7 +1669,8 @@
       refreshPalette();
       saveVisual();          // v0.31：同步到全局键，另一套玩法立即一致
       persist();
-      toast('皮肤：' + sk.name);
+      /* v0.89：切换后不再弹 toast —— 用户要求「点了就换，不要底部那行字」。
+       * 反馈交给画面本身：整页配色/材质立即变了，比一行提示更直接。 */
     }
     /* ---------------- v0.62 渲染性能分级 ----------------
      * 官方《运行性能》的要求：按设备能力适配（getSystemInfoSync.benchmarkLevel）、
@@ -1768,14 +1772,14 @@
       refreshPalette();              // v0.28：深/浅特效切换时同步换字色 / 卡色
       saveVisual();                  // v0.31：全局生效
       persist();
-      toast('背景：' + C.BG_FX[key].name);
+      /* v0.89：见 applySkin —— 切换类操作一律不弹 toast。 */
     }
     function applyPieceStyle(key) {
       if (!C.PIECE_STYLES || !C.PIECE_STYLES[key]) return;
       state.save.pieceStyle = key;
       saveVisual();                  // v0.31：全局生效
       persist();
-      toast('板件：' + C.PIECE_STYLES[key].name);
+      /* v0.89：见 applySkin —— 切换类操作一律不弹 toast。 */
     }
     /* v0.77：对局页底板材质。只影响画在拼图卡纸上的那张「纸」，
      * 不碰判定、几何、热区，所以不需要像换特效那样重建粒子。 */
@@ -1785,7 +1789,7 @@
       saveVisual();                  // 全局生效：四巧 / 七巧共用一份
       persist();
       env.audio.play('sfx_tap');
-      toast('底图：' + C.BOARD_BG[key].name);
+      /* v0.89：见 applySkin —— 切换类操作一律不弹 toast。 */
     }
     function applySfxStyle(key) {
       if (!C.SFX_STYLES || !C.SFX_STYLES[key]) return;
@@ -1794,7 +1798,7 @@
       saveVisual();                  // v0.31：全局生效
       persist();
       env.audio.play('sfx_pick');    // 立即试听，切换手感可感知
-      toast('音效：' + C.SFX_STYLES[key].name);
+      /* v0.89：见 applySkin —— 切换类操作一律不弹 toast。 */
     }
 
     /* ---- v0.39：付费皮肤 选 / 买 ----
@@ -2437,10 +2441,15 @@
           FJ.bandCells = pick('bandCells', 2);
         }
         FJ.rawCapDiff = pick('rawCapDiff', 0.25);
-        FJ.homeTol = pick('homeTol', 0.40);
+        FJ.homeTol = pick('homeTol', 0.35);
         /* v0.84：另一条通过路径 —— 每块都在剪影里就够了（允许另一种合法拼法）。
          * 详见 judge.js 里 inTol 与 ok 的注释。 */
-        FJ.inTol = pick('inTol', 0.12);
+        FJ.inTol = pick('inTol', 0.06);
+        /* v0.89：空洞检查 —— 某个目标位置空着就不算拼好（治「搬到邻块头上也通关」）。
+         * 两个阈值缺一不可：相对值管整块搬走，绝对值管大块缺一口。
+         * 算法与实测依据见 judge.js 里 holeTol / holeAbsTol 的注释。 */
+        FJ.holeTol = pick('holeTol', 0.20);
+        FJ.holeAbsTol = pick('holeAbsTol', 0.018);
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));
@@ -2816,6 +2825,12 @@
           var fid = order[r.homeWorst] || '';
           var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
           return fnm + ' 不在这里，搬到它该在的位置';
+        /* v0.89：有个位置空着 —— 有块被搬到别的地方了（往往正压在邻块身上）。
+         * 不能说「叠在一起了」，那样玩家只会把两块拨开，空着那个坑还空着。 */
+        case 'PIECE_HOLE':
+          var hid = order[r.worstPiece] || '';
+          var hnm = (DS.pieces[hid] && DS.pieces[hid].name) || '';
+          return hnm ? (hnm + ' 的位置还空着，搬回去') : '有一块的位置空着，搬回去';
         case 'NEAR':
           return '已经很接近了，再挪一点点';
         case 'EXTRA':
@@ -2900,7 +2915,8 @@
       /* 扣时只扣「真的拼错」（位置错 / 压叠 / 方向错 / 有多有少）。
        * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
        * 那不是难度，是逼人乱按。 */
-      var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'OVERLAP' ||
+      var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
+        r.code === 'OVERLAP' ||
         r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
         r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
       var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;
@@ -5677,7 +5693,7 @@
 
       /* 底部版本号：验收与反馈都要能一眼看到跑的哪一版 */
       text(C.version + ' · ' + (C.BRAND && C.BRAND.name ? C.BRAND.name : ''),
-        w / 2, h - 44, 15, 'rgba(122,74,38,0.50)', 'center', '500');
+        w / 2, h - 44, 16, 'rgba(122,74,38,0.50)', 'center', '500');
     }
 
     /* v0.77 老版启动页 —— 只在 boot_bg 素材缺失时兜底（离线包 / 图丢了都不至于白屏）。
@@ -5747,7 +5763,7 @@
       /* 进度：百分比 + 奶油槽 + 蜜色条 */
       var pw2 = 236, ph2 = 12;
       var pct = Math.round(bt.view * 100);
-      text(pct + '%', lx, pcy + ph * 0.20, 21, COL.goldDeep, 'center', '700');
+      text(pct + '%', lx, pcy + ph * 0.20, 20, COL.goldDeep, 'center', '700');
       var bx = lx - pw2 / 2, byy = pcy + ph * 0.255;
       ctx.save();
       rr(bx, byy, pw2, ph2, ph2 / 2);
@@ -5769,7 +5785,8 @@
         ctx.restore();
       }
       ctx.restore();
-      text(bt.label, lx, pcy + ph * 0.325, 15, COL.textSub, 'center', '500');
+      /* v0.89：进度条下面那行状态字删掉 —— 百分比 + 进度条已经说清了。
+       * bt.label 仍保留在 state 里（平台层回报进度时带文案，日志能看）。 */
       ctx.restore();
 
       /* 底部版本号：验收与反馈都要能一眼看到跑的哪一版 */
@@ -6276,7 +6293,7 @@
       addHit(bb.x, bb.y, bb.w, bb.h, 'back_home');
       drawButton(bb);
       /* v0.76：关卡页顶栏也用同一块木牌（原来是浮在背景上的一行字） */
-      titlePlate('关卡', C.DESIGN.w / 2, by + 8, 206, 76, 36);
+      titlePlate('关卡', C.DESIGN.w / 2, by + 8, 206, 76, 40);
 
       var nCh = chapterCount();
       var page = Math.max(0, Math.min(state.lvPage || 0, nCh - 1));
@@ -6454,7 +6471,7 @@
       ctx.stroke();
       ctx.restore();
       /* 深色皮肤下 goldDeep 压不住深灰卡片，改用亮金（浅色仍用深金，白底才看得清） */
-      text(t, x, y + 1, 15, state.darkUi ? COL.gold : COL.goldDeep, 'center', '700');
+      text(t, x, y + 1, 16, state.darkUi ? COL.gold : COL.goldDeep, 'center', '700');
     }
 
     /* v0.40：结算页「升到 ★★」用的星符串。
@@ -7956,7 +7973,7 @@
       rr(lx - lw / 2, ly - lh / 2, lw, lh, lh / 2);
       ctx.fillStyle = 'rgba(96,64,32,0.86)';
       ctx.fill();
-      text(label, lx, ly + 1, 21, '#FFFFFF', 'center', '600');
+      text(label, lx, ly + 1, 20, '#FFFFFF', 'center', '600');
 
       /* 从托盘那块拉一条引导虚线，省掉"眼睛在棋盘和托盘之间来回找" */
       if (!onBoard) {
@@ -8273,7 +8290,7 @@
       /* ---- v0.77 标题搬到卡外：与设置 / 排行榜 / 皮肤用同一块木牌，
        * 压在卡片顶边上。卡里省下的那行位置给了连胜条与关名，不再和图案抢空间。 ---- */
       titlePlate(last ? (COMPLETE_TITLE || '四巧板全部完成') : '拼好了！',
-        C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 38);
+        C.DESIGN.w / 2, cy - W.cardH / 2, 0, 84, 40);
       /* 有关名才画副标题：四巧板 30 关里 28 关无名称，占位文案会顶到图案框 */
       var subTxt = last ? (COMPLETE_SUB || '七巧板即将开启') : lv.name;
       if (subTxt) text(subTxt, C.DESIGN.w / 2, W.nameY + dy, W.nameSize, COL.textSub, 'center');
@@ -8407,7 +8424,7 @@
           + res.gain + ' 巧币';
         gainCol = COL.text;
       }
-      text(gainTxt, C.DESIGN.w / 2, ry + 1, 23, gainCol, 'center', '600');
+      text(gainTxt, C.DESIGN.w / 2, ry + 1, 22, gainCol, 'center', '600');
 
       /* ---- 主操作排（v0.24）：[看视频 ×5] [下一关 / 返回] 并排 ----
        * 原来 ×5 缩在奖励条末端（宽 160、高 42），既小又和"这局给了什么"
@@ -8436,7 +8453,7 @@
          * 文案只剩「10倍奖励」，倍率仍从 ECON.coinWinAdMul 取，不写死。 */
         var bMul = { id: 'win_ad5', x: adX, y: W.primaryY + dy, w: W.adMulW, h: W.primaryH,
           label: canAd ? (mul + '倍奖励') : '本关已看完',
-          variant: 'danger', size: canAd ? 25 : 20, disabled: !!state.adSim || !canAd,
+          variant: 'danger', size: canAd ? 24 : 20, disabled: !!state.adSim || !canAd,
           icon: 'video', iconInline: true, iconScale: 1.05 };
         if (canAd && !state.adSim) addHit(bMul.x, bMul.y, bMul.w, bMul.h, 'win_ad5');
         drawButton(bMul);
@@ -8644,17 +8661,6 @@
       return '距重置 ' + mm + '分 ' + ss + '秒';
     }
 
-    /* 信息条：三页签都占位（高度固定，切页签时列表不跳） */
-    function rankInfoText() {
-      var tab = state.rankTab;
-      if (tab === 1) return '好友榜 · 数据来自微信关系链';
-      if (tab === 2) {
-        var cd = rankCountdown(state.rankMeta.nextResetAt);
-        return '本周新增星数 · ' + (cd || '每周一 00:00 重置');
-      }
-      return '全服累计 · 星星越多排名越高 · 永不重置';
-    }
-
     /* v0.65：「我的名次」常驻卡。三页签都画，位置固定在列表下方 ——
      * 旧版只有「我不在前 7」时才补一行，自己在榜内就看不到名次，也没有"离前 7 差多少"。 */
     function renderMyRankCard(d) {
@@ -8730,17 +8736,11 @@
         addHit(tx, ty, tw + 12, 80, 'rank_t' + i);
       }
 
-      /* 信息条（v0.65 新增）：三页签固定占位，tab2 带实时倒计时 */
-      var I = R.info;
-      rr(I.x, I.y + dy - I.h / 2, I.w, I.h, I.h / 2);
-      ctx.fillStyle = COL.chipOff; ctx.fill();
-      text(rankInfoText(), C.DESIGN.w / 2, I.y + dy + 1, I.size,
-        COL.textOnChip || COL.textSub, 'center', '500');
-
-      /* 榜单 */
+      /* v0.89：页签下面那条胶囊信息（「全服累计 · 星星越多排名越高 · 永不重置」）
+       * 整条删掉 —— 属于解释性小字，用户要求清掉。列表跟着上移，不留一大块空。 */
       var L = R.list;
       var d = rankData();
-      var ry = L.top + dy, step = L.step;
+      var ry = L.top + dy - 42, step = L.step;   // v0.89：信息条删了，列表上移补位
       if (state.rankTab === 1) {
         renderFriendRank(d, ry);
       } else if (state.rankLoading && !d.top.length) {
@@ -8755,8 +8755,7 @@
         drawButton(bR);
       } else if (!cloudOn() && !C.RANK.useMock && !state.rankList) {
         text('未开启云同步', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
-        text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
-        text('开启后可跨设备同步并与全服玩家比进度', C.DESIGN.w / 2, ry + 172, 19, COL.textSub, 'center');
+        text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, COL.textSub, 'center');
       } else if (d.empty) {
         text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
@@ -8770,13 +8769,8 @@
       /* 常驻「我的名次」卡 */
       renderMyRankCard(d);
 
-      text(C.RANK.useMock ? '示例榜单 · 仅供本地调试'
-        : (state.rankTab === 1) ? (friendOn() ? '好友榜 · 数据来自微信关系链'
-          : '浏览器预览 · 看不到微信好友')
-        : (state.rankErr) ? (d.top.length ? '网络不稳定 · 显示的是上次的榜单' : '加载失败 · 可点上面按钮重试')
-        : (state.rankTab === 2) ? '本周一 00:00 重置 · 只统计本周新增星数'
-        : ((cloudOn() || state.rankList) ? '全服实时榜 · 数据来自云开发' : '本地预览 · 未连接云端'),
-        C.DESIGN.w / 2, C.RANK.foot.y + dy, C.RANK.foot.size, COL.textSub, 'center');
+      /* v0.89：底部那行数据来源说明属于解释性小字，用户要求全站清掉。
+       * 顶部信息条已经带了「本周一重置」这类真正有用的信息，这里删掉不损失什么。 */
 
       // 关闭（卡片外的圆形按钮，参考图同位置）
       var cby = C.RANK.close.y;
@@ -8908,11 +8902,11 @@
     /* v0.76 木牌标题：不再是白胶囊，改成压住卡片顶边的木牌（见 woodPlaque） */
     function titlePlate(txt, cx, cy, w, h, size) {
       ctx.save();
-      ctx.font = font(size || 38, '700', true);
+      ctx.font = font(size || 40, '700', true);
       var need = (ctx.measureText ? meas(txt) : 0) + 96;
       ctx.restore();
       woodPlaque(cx, cy, Math.max(w || 0, need), h || 84);
-      textOutlined(txt, cx, cy + 1, size || 38, COL.cream, 'rgba(58,34,14,0.55)', 5, 'center', '700');
+      textOutlined(txt, cx, cy + 1, size || 40, COL.cream, 'rgba(58,34,14,0.55)', 5, 'center', '700');
     }
     function sheetTitle(txt, cy, cardH) {
       titlePlate(txt, C.DESIGN.w / 2, cy - cardH / 2, 220, 88, 40);
@@ -9042,10 +9036,8 @@
       text('知道了', C.DESIGN.w / 2, byy + BH / 2, 28, '#7A4A00', 'center', '700');
       addHit(C.DESIGN.w / 2, byy + BH / 2, BW, BH, 'qhint_ok');
 
-      text(q.id ? '查找道具 -1 · 关掉后题目小图上继续标着这一块'
-        : (pinN ? '彩色块是查过的位置 · 点灯泡看下一块'
-          : '点工具栏的灯泡，可以看「某一块盖在图案的哪里」'),
-        C.DESIGN.w / 2, cy + CH - 42, 18, COL.textSub, 'center');
+      /* v0.89：底部那行操作说明删掉（用户要求清掉解释性小字）。
+       * 灯泡按钮本身带图标，点一下就看到高亮块，不需要再解释。 */
     }
 
     function renderHint() {
@@ -9339,7 +9331,7 @@
       addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'free_ad');
       drawButton(bAd);
       text('单次 ' + C.ECON.freeEnergyShare + ' 点 × ' + C.ECON.freeEnergyAdMul + ' 倍 · 每日 ' + total + ' 次',
-        C.DESIGN.w / 2, top + 470, 21, COL.textSub, 'center');
+        C.DESIGN.w / 2, top + 470, 20, COL.textSub, 'center');
       text('使用次数 ' + used + '/' + total, C.DESIGN.w / 2, top + 510, 24, COL.textSub, 'center');
       sheetClose(top + 700, 'close_energy');
       adLayer();
@@ -9356,14 +9348,16 @@
       var i;
 
       /* v0.36：明确告诉玩家这是「全游戏共用一份」的计时，切玩法不会重新开一轮 */
-      text('今日累计在线 · 四巧 / 七巧共用', C.DESIGN.w / 2, top + 112, 22, COL.textSub, 'center');
-      text(onlineClock(sec), C.DESIGN.w / 2, top + 158, 54, COL.goldDeep, 'center', '700');
+      /* v0.89：原来这里写「今日累计在线 · 四巧 / 七巧共用」—— 标题已经说了这是
+       * 在线奖励，二十几个字的解释性小字用户要求清掉。 */
+      /* v0.89：上方那行说明删了，大数字整组上移 26，不把卡片顶空着 */
+      text(onlineClock(sec), C.DESIGN.w / 2, top + 148, 54, COL.goldDeep, 'center', '700');
 
       /* 进度条：到「下一个还没领的档」的完成度。全领完就满格 */
       var next = null;
       for (i = 0; i < arr.length; i++) { if (!arr[i].got) { next = arr[i]; break; } }
       var p = next ? Math.min(1, sec / next.at) : 1;
-      var bx = C.DESIGN.w / 2 - 260, bw = 520, by = top + 204;
+      var bx = C.DESIGN.w / 2 - 260, bw = 520, by = top + 196;
       ctx.save();
       rr(bx, by, bw, 12, 6); ctx.fillStyle = COL.track; ctx.fill();
       if (p > 0) { rr(bx, by, Math.max(12, bw * p), 12, 6); ctx.fillStyle = COL.gold; ctx.fill(); }
@@ -9372,7 +9366,7 @@
       var note = readyN > 0 ? ('有 ' + readyN + ' 档奖励可领')
         : (!next ? '今天的奖励已全部领完'
           : ('距「' + next.label + '」还差 ' + onlineClock(next.left)));
-      text(note + ' · 每日 0 点重新统计', C.DESIGN.w / 2, top + 240, 20, COL.textSub, 'center');
+      text(note, C.DESIGN.w / 2, top + 232, 20, COL.textSub, 'center');
 
       for (i = 0; i < arr.length; i++) {
         var t = arr[i], y = top + 318 + i * 122;
@@ -9404,12 +9398,14 @@
         drawButton(b);
       }
 
-      var ht = '×' + (state.save.hintItems || 0) + ' · 关卡「提示」面板可直接使用';
-      ctx.font = font(21);
+      /* v0.89：只留「×N」余额，后面那句「关卡「提示」面板可直接使用」删掉 ——
+       * 灯泡图标就在左邊，点进去自然看到用法。 */
+      var ht = '×' + (state.save.hintItems || 0);
+      ctx.font = font(20);
       var hw = ctx.measureText ? meas(ht) : 300;
       var hx0 = C.DESIGN.w / 2 - (hw + 30) / 2;
       drawIcon('hint', hx0 + 13, top + 1030, COL.textSub, 0.62);
-      text(ht, hx0 + 30, top + 1030, 21, COL.textSub, 'left');
+      text(ht, hx0 + 30, top + 1030, 20, COL.textSub, 'left');
       sheetClose(top + 1112, 'close_sheet');
       adLayer();
     }
@@ -9618,7 +9614,7 @@
       ig.addColorStop(0, '#5AD0F0'); ig.addColorStop(1, '#27A9D8');
       ctx.fillStyle = ig; ctx.fill(); noShadow(); ctx.restore();
       drawIcon('share', bx - 38, cy, '#FFFFFF', 0.72);
-      text('邀请', bx + 16, cy + 1, 23, '#FFFFFF', 'center', '700');
+      text('邀请', bx + 16, cy + 1, 22, '#FFFFFF', 'center', '700');
       return 'invite_share';
     }
 
@@ -9700,6 +9696,9 @@
       /* v0.67：配色只剩 3 套（夜间护眼下线）→ 只有一行。原来 rows≤2 一律 720，
        * 一行时下方会空出小半张卡，补一个 1 行的档位。 */
       var CH = rows0 <= 1 ? 540 : (rows0 === 2 ? 720 : (rows0 === 3 ? 860 : 1000));
+      /* v0.89：底图页底部那行功能说明删掉后，2 行网格下面空出一大截 —— 面板跟着矮 40，
+       * 关闭按钮也一起上移。板件页那句价格说明保留着，所以只有底图页收。 */
+      if (tab0 === 2 && rows0 === 2) CH -= 40;
       var cy = sheetBg(660, CH);
       sheetTitle('皮肤', cy, CH);
       var top = cy - CH / 2;
@@ -9771,7 +9770,7 @@
         }, 'pstyle_');
         /* v0.39：第 2 行起带价签 —— 说清「要花钱」和「只花一次」 */
         text('带价签的板件需花巧币解锁 · 买一次四巧 / 七巧都能用',
-          C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
+          C.DESIGN.w / 2, top + CH - 92, 20, COL.textSub, 'center');
 
       } else {
         /* v0.77：音效页 → 底图页。音效只保留一套（见 config.AUDIO），不再让玩家挑音色；
@@ -9802,7 +9801,7 @@
           text(C.BOARD_BG[k].name, x, y + 46, 22, COL.text, 'center', '600');
           text(C.BOARD_BG[k].desc, x, y + 68, 17, COL.textSub, 'center');
         }, 'boardbg_');
-        text('只换拼图卡纸的材质，判定与关卡不变', C.DESIGN.w / 2, top + CH - 92, 21, COL.textSub, 'center');
+        /* v0.89：底图页底部那行功能说明删掉 —— 解释性小字。 */
       }
       sheetClose(top + CH - 34, 'close_sheet');
     }
@@ -9899,7 +9898,7 @@
       ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.goldEdge || '#E08A00', 0.75); ctx.stroke();
       ctx.restore();
       drawIcon('coin', px + 19, py + h / 2, COL.btnText, 0.5);
-      text(String(price), px + 34, py + h / 2 + 1, 21, COL.btnText, 'left', '700');
+      text(String(price), px + 34, py + h / 2 + 1, 20, COL.btnText, 'left', '700');
     }
 
     function skinOptionBox(x, y, w, h, sel) {

@@ -264,6 +264,8 @@ this.bandCells = 2;
 this.rawCapDiff = 0.25;
 this.homeTol = 0.40;
 this.inTol = 0.12;
+this.holeTol = 0.20;
+this.holeAbsTol = 0.018;
 this.pass = 0.05;
 this.near = 0.09;
 this.rawDiff = 0;
@@ -324,6 +326,19 @@ res.inBounds = inBounds;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
 res.ok = d0.diff <= pass && this.rawDiff <= cap &&
 (res.homeMax == null || res.homeMax <= tolHome || inBounds);
+res.pieceHole = 0;
+res.pieceHoleAt = -1;
+res.pieceHoleAbs = 0;
+if (res.ok) {
+var hole = this._hole();
+res.pieceHole = hole.max;
+res.pieceHoleAt = hole.at;
+res.pieceHoleAbs = hole.abs;
+res.holeMiss = hole.miss;
+var tolHole = this.holeTol == null ? 1 : this.holeTol;
+var tolAbs = this.holeAbsTol == null ? 1 : this.holeAbsTol;
+if (hole.max > tolHole || hole.abs > tolAbs) res.ok = false;
+}
 if (!res.ok && opt.tryRotate !== false) {
 var rots = [90, 180, 270];
 var hit = null, k2;
@@ -440,6 +455,30 @@ out[i] = tot ? o / tot : 0;
 }
 return out;
 };
+FreeJudge.prototype._hole = function () {
+var tg = this.targPolys || [], r = this.bandCells || 0;
+if (!tg.length) return { max: 0, at: -1, miss: [], abs: 0, absAt: -1 };
+var cd = dilateMask(this.cand, r);
+var buf = this.holeBuf || (this.holeBuf = new Uint8Array(CELLS * CELLS));
+var tt = this.targTotal || 0;
+var miss = [], max = 0, at = -1, abs = 0, absAt = -1, j, i;
+for (j = 0; j < tg.length; j++) {
+rasterUnion([tg[j]], buf);
+var tot = 0, o = 0;
+for (i = 0; i < buf.length; i++) {
+var b = buf[i];
+if (!b) continue;
+tot += b;
+if (!cd[i]) o += b;
+}
+var v = tot ? o / tot : 0;
+miss.push(v);
+if (v > max) { max = v; at = j; }
+var av = tt ? o / tt : 0;
+if (av > abs) { abs = av; absAt = j; }
+}
+return { max: max, at: at, miss: miss, abs: abs, absAt: absAt };
+};
 FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
 var i, j, n = polys.length, self = this;
 var areas = new Array(n);
@@ -476,6 +515,13 @@ if (res.isolated.length) { res.code = 'SPREAD'; return; }
 if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
 res.worstPiece = res.homeWorst;
 res.code = 'PIECE_FAR';
+return;
+}
+if (res.pieceHole > (self.holeTol == null ? 1 : self.holeTol) ||
+res.pieceHoleAbs > (self.holeAbsTol == null ? 1 : self.holeAbsTol)) {
+if (wi >= 0) res.worstPiece = wi;
+else if (res.homeWorst != null && res.homeWorst >= 0) res.worstPiece = res.homeWorst;
+res.code = 'PIECE_HOLE';
 return;
 }
 if (res.overlaps.length) {

@@ -370,6 +370,39 @@
      *
      * 12% 的取值：标准解 0%，手摆 ±0.15u 最大 5%，v0.78 那盘 29%。 */
     this.inTol = 0.12;
+    /* v0.89：逐目标块「空洞」上限 —— 某个目标位置上一条边都没被盖住的比例。
+     *
+     * 这是 v0.84 那条 inBounds 通路留下的洞：只要每块都在剪影里就放行，
+     * 于是「把一块搬到邻块头上、自己的坑空着」也能过 —— 并集确实有一个洞，
+     * 但 diff 用的是**带容差带的**对称差，3 格膨胀把小块那个洞整条吃掉了
+     *（实测四巧板第 6 关：小三角偏 0.31u，裸对称差 5.4%，带容差后只剩 1.1%）。
+     *
+     * 为什么按**目标块**归一化、而不是看总 miss：总 miss 除以的是整幅面积，
+     * 最大块占 41.7%、最小的只占 8.3%，同一块大小的洞在大块里算 1%、
+     * 在小块里算 5% —— 小块缺了永远"看不出来"。逐块归一化后，
+     * 缺了哪一块就是 100% 缺。
+     *
+     * 实测（103 关 × 逐块 613 个样本，膨胀半径 = bandCells = 3 格）：
+     *   标准解 0%；手摆 ±0.10u p99 2.5% / max 4.5%；
+     *   手摆 ±0.15u p99 9.6% / max 14%；
+     *   单块偏 0.25u 中位 0% / p90 6.9%；偏 0.35u 中位 4.6% / p90 17.3%；
+     *   偏 0.45u 中位 11% / p90 27.2%。
+     * 取 0.20 而不是更严的 0.13：这一条的职责只是「抓整块搬走」（那种情况是 100%），
+     * 收太紧会把「只重叠了一部分」也当错，代价是手摆误伤翻倍 ——
+     * 实测 0.13 时 ±0.15u 通过率 98.1%、全量审计 95.1%，0.20 时 99.0% / 99%+。
+     * 大块缺一口的任务交给下面的 holeAbsTol。 */
+    this.holeTol = 0.20;
+    /* v0.89：洞的**绝对**上限（占整幅面积）。
+     * 只有逐块归一化还不够：大块占 41.7%，13% 的相对洞＝整幅 5.4%，
+     * 那是很大一块缺口却照样放过；小块占 8.3%，13% 只等于整幅 1.1%。
+     * 人眼看到的是缺口在屏幕上多大，不是它占那块板多少，所以两个口径都要卡，
+     * 哪个超了都算错。实测（同批 613 个逐块样本，膨胀 3 格）：
+     *   手摆 ±0.15u 绝对洞 p99 1.50% / max 2.42%；
+     *   单块偏 0.25u 中位 0.32% / p90 1.35%；偏 0.35u 中位 1.18% / p90 2.68%。
+     * 取 1.8%：全量审计里 ±0.15u 通过率 96.8%（关掉这条是 97.3%，只掉 0.5 个点），
+     * 而单块偏 0.35u 的拦下率从 14.4% 提到 40.6%、偏 0.45u 从 54.0% 提到 74.2%、
+     * 单块原地转 45° 从 38.0% 提到 51.7%。这一条才是主力，上面那条只兜「整块搬走」。 */
+    this.holeAbsTol = 0.018;
     this.pass = 0.05;
     this.near = 0.09;
     this.rawDiff = 0;
@@ -456,6 +489,22 @@
     var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
     res.ok = d0.diff <= pass && this.rawDiff <= cap &&
       (res.homeMax == null || res.homeMax <= tolHome || inBounds);
+
+    /* v0.89：只在「本来要判过」时才查空洞 —— 已经判错的没必要再花几毫秒。
+     * 理由见构造函数里 holeTol 那段。 */
+    res.pieceHole = 0;
+    res.pieceHoleAt = -1;
+    res.pieceHoleAbs = 0;
+    if (res.ok) {
+      var hole = this._hole();
+      res.pieceHole = hole.max;
+      res.pieceHoleAt = hole.at;
+      res.pieceHoleAbs = hole.abs;
+      res.holeMiss = hole.miss;
+      var tolHole = this.holeTol == null ? 1 : this.holeTol;
+      var tolAbs = this.holeAbsTol == null ? 1 : this.holeAbsTol;
+      if (hole.max > tolHole || hole.abs > tolAbs) res.ok = false;
+    }
 
     if (!res.ok && opt.tryRotate !== false) {
       /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
@@ -611,6 +660,35 @@
     return out;
   };
 
+  /* v0.89：逐目标块空洞（见构造函数 holeTol）。
+   * 候选并集先膨胀 bandCells 格 —— 与 _diff 同一口径，细缝不算洞；
+   * 再对每个目标块量「没被膨胀后的候选盖住」的占比。
+   * 只读 this.cand / this.targPolys，不改任何状态。 */
+  FreeJudge.prototype._hole = function () {
+    var tg = this.targPolys || [], r = this.bandCells || 0;
+    if (!tg.length) return { max: 0, at: -1, miss: [], abs: 0, absAt: -1 };
+    var cd = dilateMask(this.cand, r);
+    var buf = this.holeBuf || (this.holeBuf = new Uint8Array(CELLS * CELLS));
+    var tt = this.targTotal || 0;
+    var miss = [], max = 0, at = -1, abs = 0, absAt = -1, j, i;
+    for (j = 0; j < tg.length; j++) {
+      rasterUnion([tg[j]], buf);
+      var tot = 0, o = 0;
+      for (i = 0; i < buf.length; i++) {
+        var b = buf[i];
+        if (!b) continue;
+        tot += b;
+        if (!cd[i]) o += b;
+      }
+      var v = tot ? o / tot : 0;
+      miss.push(v);
+      if (v > max) { max = v; at = j; }
+      var av = tt ? o / tt : 0;
+      if (av > abs) { abs = av; absAt = j; }
+    }
+    return { max: max, at: at, miss: miss, abs: abs, absAt: absAt };
+  };
+
   FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
     var i, j, n = polys.length, self = this;
 
@@ -683,6 +761,18 @@
     if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
       res.worstPiece = res.homeWorst;
       res.code = 'PIECE_FAR';
+      return;
+    }
+    /* v0.89：某个目标位置空着。必排在 OVERLAP 前 —— 一块被搬到邻块头上时，
+     * 它自己的坑是空的、同时压着邻块，两件事同时成立；但对玩家来说要做的
+     * 不是「把压着的挪开一点」，而是「把空着那个坑填上」。
+     * 也排在 NEAR 前：这种局面总 diff 常常很小（带的容差把洞吃掉了），
+     * 落到 NEAR 会说「很接近了」，玩家反而找不到问题。 */
+    if (res.pieceHole > (self.holeTol == null ? 1 : self.holeTol) ||
+        res.pieceHoleAbs > (self.holeAbsTol == null ? 1 : self.holeAbsTol)) {
+      if (wi >= 0) res.worstPiece = wi;
+      else if (res.homeWorst != null && res.homeWorst >= 0) res.worstPiece = res.homeWorst;
+      res.code = 'PIECE_HOLE';
       return;
     }
     /* 压叠：在压住的那一对里挑更歪的那块点名（原来取 overlaps[0][0]，
