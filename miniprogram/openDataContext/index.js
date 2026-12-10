@@ -106,7 +106,10 @@ function why(e) {
   return s.replace(/^[A-Za-z]+:fail\s*/, '').slice(0, 42);
 }
 
-var cfg = { w: L.w, h: L.h, k: 2, pad: 16, me: null, scrollY: 0 };
+/* v0.122：sx / sy = 「设计 px → 画布像素」的真实比例，由 sizeCanvas 按读回的
+ * 画布尺寸算出来（不再是固定的 cfg.k）。两者不等时画布内部会变形，
+ * 但主域按「整块画布 → 请求矩形」贴图，正好抵消，最终仍然是 1:1。 */
+var cfg = { w: L.w, h: L.h, k: 2, pad: 16, sx: 2, sy: 2, me: null, scrollY: 0 };
 var rows = [];            // [{nick, avatar, stars, cleared, streak, weekStars, me}]
 var state = 'init';       // init | loading | ready | error
 var errMsg = '';
@@ -119,9 +122,21 @@ var imgs = {};            // url -> Image（加载完重画）
  * 子域画在画布上就会被画布左边界切掉（用户截图里 1 号奖牌少了一角）。
  * 所以画布左右各留 pad，主域贴图时按 (V.x - pad, V.w + pad) 贴，坐标仍然 1:1。 */
 function sizeCanvas() {
-  var w = Math.round((cfg.w + cfg.pad) * cfg.k), h = Math.round(cfg.h * cfg.k);
-  if (sc.width !== w || sc.height !== h) { sc.width = w; sc.height = h; }
-  ctx.setTransform(cfg.k, 0, 0, cfg.k, cfg.k * cfg.pad, 0);
+  var W = cfg.w + cfg.pad, H = cfg.h;
+  var wantW = Math.round(W * cfg.k), wantH = Math.round(H * cfg.k);
+  if (sc.width !== wantW || sc.height !== wantH) { sc.width = wantW; sc.height = wantH; }
+  /* v0.122（真机「排名被放大了」的根因）：
+   * 原来这里按 cfg.k 设变换 —— 也就是**相信画布一定是我们请求的那个尺寸**。
+   * 真机实测不是：有些基础库会把 sharedCanvas 改成别的尺寸（跟着主画布的比例走），
+   * 我们按 2 倍画、画布只按 1 倍大，贴回主域就变成「横着拉大、竖着压扁」，
+   * 于是奖牌巨大、头像压成宽条、右侧星数被挤出画布。
+   * 现在按**读回来的真实尺寸**铺满整块画布：主域把整块画布贴进它请求的那块矩形，
+   * 这里的（可能非等比的）缩放正好被贴图抵消，几何永远是 1:1 —— 画布多大都不变形。
+   * 代价只是清晰度跟着真实尺寸走（尺寸对时仍然是 cfg.k 倍超采样）。 */
+  var aw = sc.width || wantW, ah = sc.height || wantH;
+  cfg.sx = aw / W;
+  cfg.sy = ah / H;
+  ctx.setTransform(cfg.sx, 0, 0, cfg.sy, cfg.sx * cfg.pad, 0);
 }
 
 /* ---------------- 小工具 ---------------- */
@@ -555,7 +570,9 @@ wx.onMessage(function (msg) {
   if (msg.type !== 'show') return;
   cfg.w = Math.max(200, Math.round(msg.w || L.w));
   cfg.h = Math.max(200, Math.round(msg.h || L.h));
-  cfg.k = Math.max(1, Math.min(3, msg.k || 2));
+  /* v0.122：取整 —— 小数倍会让画布尺寸每帧微变，每帧重新 width 赋值等于每帧清屏重设变换，
+   * 画面会闪；1.13 这种倍率也不会比 1 倍更清楚。 */
+  cfg.k = Math.max(1, Math.min(3, Math.round(msg.k || 2)));
   /* v0.121：左侧出血（装 1 号奖牌的外沿），主域贴图时也会往左让出同样的宽度 */
   cfg.pad = Math.max(0, Math.min(40, Math.round(msg.pad == null ? 16 : msg.pad)));
   cfg.scrollY = Math.max(0, msg.scrollY | 0);   // 主域打开时的起点（一般 0）

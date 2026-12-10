@@ -398,6 +398,11 @@
        * 切回某个页签时先显缓存、再后台刷新，网络一抖也不会只剩「加载失败」。 */
       rankCache: {},
       rankListTab: -1,        // rankList 属于哪个页签（乱序响应据此丢弃）
+      /* v0.122：云函数回传的「查询失败」原因（索引/字段/权限）。空串 = 查询正常。
+       * 只用来区分「查询坏了」和「真的没人上榜」，不参与任何计算。 */
+      rankNote: '',
+      /* v0.122：本周榜「本地有星、云端 0 星」只自愈一次，避免后台没修好时反复补推 */
+      weekHealed: false,
       rankSeq: 0,             // 请求序号（只认最后一次发出的请求）
       /* v0.65：周榜重置时间点（云函数给的毫秒时间戳）与当前周键，
        * 倒计时文案与「跨周自动重拉」都靠它们；拿不到时只是不显示倒计时。 */
@@ -1453,11 +1458,32 @@
         }
         var data = res || { list: [], me: null };
         state.rankCache[ck] = data;
+        /* v0.122：云函数把查询错误（索引缺失 / 字段类型 / 权限）带回来了，
+         * 留一份给渲染用 —— 「查询失败」和「真的没人上榜」必须长得不一样。 */
+        state.rankNote = data.note || '';
         if (data.nextResetAt) state.rankMeta.nextResetAt = data.nextResetAt;
         if (data.weekKey) state.rankMeta.weekKey = data.weekKey;
         if (data.me && tab === 2) {
           state.rankMeta.weekStars = data.me.v || 0;
           state.rankMeta.weekCleared = data.me.v2 || 0;
+          /* v0.122 本周榜自愈：本地账本明明记着星，云端 me.v 却是 0 ——
+           * 只有一种解释：通关了但上行走丢（弱网 / 清档后首开 / 云函数换了版本）。
+           * 原来这种情况界面只会永远空着，玩家没有任何自救动作。现在补推一次，
+           * 2 秒后重拉一次。只补一次（weekHealed），不然后台没修好会一直打转。 */
+          if (!(data.me.v | 0) && !state.weekHealed) {
+            var wkLocal = 0;
+            try { wkLocal = weekStats().stars; } catch (e) { wkLocal = 0; }
+            if (wkLocal > 0) {
+              state.weekHealed = true;
+              cloudPush(true);
+              try {
+                setTimeout(function () {
+                  if (state.rankTab === 2) cloudRank(2);
+                  else delete state.rankCache[rankCacheKey(2)];
+                }, 2000);
+              } catch (e2) { /* 没有 setTimeout 的环境（沙箱）忽略 */ }
+            }
+          }
         }
         state.dirty = true;          // v0.62：榜单异步到达 → 立刻重画
         if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
@@ -1507,7 +1533,11 @@
       /* 离屏画布按「设计 px × 主画布缩放 × 设备像素比」开，贴回来 1:1 不糊 */
       var k = (view.scale || 1) * (view.dpr || 1);
       if (!(k > 0)) k = 2;
-      k = Math.max(1, Math.min(3, k));
+      /* v0.122：取整。真机上 view.scale 通常是 0.47 左右，乘 dpr 得到 1.13 / 1.9 这种
+       * 小数 —— 画布尺寸带小数时，个别基础库的 width 赋值会被改写，
+       * 于是「按 k 画、画布却不是 k 倍大」，贴回来就整块变形（用户看到的「排名被放大」）。
+       * 取整 + 子域按真实尺寸铺满，两道保险。 */
+      k = Math.max(1, Math.min(3, Math.round(k)));
       state.friendT = Date.now();
       /* v0.120：回执字段留着只为兼容（子域根本没有向主域发消息的能力），
        * 界面不再依赖它 —— 名次 / 条数 / 错误原因全部由子域自己画。 */
@@ -10531,6 +10561,19 @@
       } else if (!cloudOn() && !C.RANK.useMock && !state.rankList) {
         text('未开启云同步', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, COL.textSub, 'center');
+      } else if (d.empty && state.rankNote) {
+        /* v0.122：云函数自己报了查询失败（索引/字段/权限）。以前这种和「没人上榜」
+         * 长得一模一样 —— 本周榜空了三版都说不清是哪一种。现在直接把原因摆出来。 */
+        text('本周榜查询失败', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
+        text(state.rankNote, C.DESIGN.w / 2, ry + 140, 18, COL.textSub, 'center');
+      } else if (d.empty && state.rankTab === 2) {
+        /* v0.122：本周榜空榜要把「你本周多少星」写出来 ——
+         * 玩家凭这个就能分清「我还没打出星」和「打出了但没进榜」。 */
+        var wk = weekStats();
+        text('本周还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
+        text('你本周 ' + wk.stars + ' 星 · 拼完一关就会上榜',
+          C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
+        text('每周一 00:00 清零重排', C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
       } else if (d.empty) {
         text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');

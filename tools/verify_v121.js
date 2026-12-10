@@ -190,7 +190,7 @@ check('记录里**有** stars 字段时用真值（0 就是 0）',
   !run3.rec.texts.some(t => t.s === '120' || t.s === '201'));
 
 console.log('\n== 7. 版本 / 三端 ==');
-check('config 版本是 v0.121', CFG.version === 'v0.121', CFG.version);
+check('config 版本 ≥ v0.121', /^v0\.12[1-9]$/.test(CFG.version), CFG.version);
 const semHash = p => require('crypto').createHash('md5')
   .update(require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'))).digest('hex').slice(0, 8);
 check('preview / miniprogram 的 core.js 与源码同语义',

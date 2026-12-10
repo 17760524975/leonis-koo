@@ -232,6 +232,10 @@ async function rankOf(openid, tab, player) {
   const spec = TAB_SPEC[tab] || TAB_SPEC[0];
   const field = spec.v, f2 = spec.v2;
   let list = [];
+  /* v0.122：查询失败原来是**静默吞掉**（catch 里 list = []）。
+   * 于是「索引没建 / 字段类型不对 / 权限」在界面上长得和「真的没人上榜」一模一样，
+   * 本周榜空了三版都说不清是哪一种。现在把 errMsg 带回给客户端显示。 */
+  let note = '';
   try {
     /* 云数据库的多字段 orderBy 逐级生效，但同分时仍可能乱序 →
      * 取回 60 条在函数内再排一次，保证展示顺序与名次算法完全一致。 */
@@ -260,6 +264,7 @@ async function rankOf(openid, tab, player) {
     });
   } catch (e) {
     list = [];
+    note = '查询失败：' + String((e && e.message) || e).slice(0, 60);
   }
 
   /* 名次 = 主值更高的人数 + 主值相等但次值更高的人数 + 1（复合条件，不能只数主值） */
@@ -291,7 +296,7 @@ async function rankOf(openid, tab, player) {
     v: mv, v2: m2, rank
   };
   if (spec.v3) me.v3 = player[spec.v3] | 0;
-  return { list, me, totalPlayers };
+  return { list, me, totalPlayers, note };
 }
 
 exports.main = async (event, context) => {
@@ -468,6 +473,8 @@ exports.main = async (event, context) => {
       const rk = await rankOf(OPENID, tab, p);
       return {
         ok: true, list: rk.list, me: rk.me,
+        /* v0.122：把查询错误（索引/字段/权限）带回界面，别和「真的没人上榜」混在一起 */
+        note: rk.note || '',
         totalPlayers: rk.totalPlayers,
         nextResetAt: nextResetAt(now), weekKey: weekKeyOf(now)
       };

@@ -269,6 +269,8 @@ rankErr: '',
 rankLoading: false,
 rankCache: {},
 rankListTab: -1,
+rankNote: '',
+weekHealed: false,
 rankSeq: 0,
 rankMeta: { nextResetAt: 0, weekKey: '', weekStars: 0, weekCleared: 0 },
 friendRankInfo: null,
@@ -1004,11 +1006,26 @@ return;
 }
 var data = res || { list: [], me: null };
 state.rankCache[ck] = data;
+state.rankNote = data.note || '';
 if (data.nextResetAt) state.rankMeta.nextResetAt = data.nextResetAt;
 if (data.weekKey) state.rankMeta.weekKey = data.weekKey;
 if (data.me && tab === 2) {
 state.rankMeta.weekStars = data.me.v || 0;
 state.rankMeta.weekCleared = data.me.v2 || 0;
+if (!(data.me.v | 0) && !state.weekHealed) {
+var wkLocal = 0;
+try { wkLocal = weekStats().stars; } catch (e) { wkLocal = 0; }
+if (wkLocal > 0) {
+state.weekHealed = true;
+cloudPush(true);
+try {
+setTimeout(function () {
+if (state.rankTab === 2) cloudRank(2);
+else delete state.rankCache[rankCacheKey(2)];
+}, 2000);
+} catch (e2) { }
+}
+}
 }
 state.dirty = true;
 if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
@@ -1042,7 +1059,7 @@ if (!friendOn()) return;
 var L = C.RANK.list, V = rankView();
 var k = (view.scale || 1) * (view.dpr || 1);
 if (!(k > 0)) k = 2;
-k = Math.max(1, Math.min(3, k));
+k = Math.max(1, Math.min(3, Math.round(k)));
 state.friendT = Date.now();
 state.friendRankInfo = null;
 var fs = friendStats();
@@ -7652,6 +7669,15 @@ drawButton(bR);
 } else if (!cloudOn() && !C.RANK.useMock && !state.rankList) {
 text('未开启云同步', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, COL.textSub, 'center');
+} else if (d.empty && state.rankNote) {
+text('本周榜查询失败', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
+text(state.rankNote, C.DESIGN.w / 2, ry + 140, 18, COL.textSub, 'center');
+} else if (d.empty && state.rankTab === 2) {
+var wk = weekStats();
+text('本周还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
+text('你本周 ' + wk.stars + ' 星 · 拼完一关就会上榜',
+C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
+text('每周一 00:00 清零重排', C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
 } else if (d.empty) {
 text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');

@@ -87,6 +87,10 @@ function createFriend() {
            * 不带时那边用内置的浅色默认值，行为与旧版一致。 */
           pal: opt.pal || null,
           me: opt.me || null,
+          /* v0.122：**这条以前漏了** —— core 传了 reload（再点一次已在的页签 = 强制重拉），
+           * 这里没往下发，子域收到的永远是 undefined，1.5s 冷却期内的「重试」全是空点。
+           * 好友榜读不到时唯一的自救出口就是它，断在这里等于没有出口。 */
+          reload: !!opt.reload,
           /* v0.119：打开时从第几行开始（好友榜也要能滑，位置跟着当前页签走） */
           scrollY: Math.max(0, Math.round(opt.scrollY || 0))
         });
