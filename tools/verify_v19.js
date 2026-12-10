@@ -1,4 +1,9 @@
-/* v0.19 专项验收：连胜计数口径修订（段内去重）+ 上行即时化
+/* v0.19 专项验收：连胜计数口径 + 上行即时化
+ *
+ * ⚠️ v0.97 起「哪些局算」这一条又被用户改了：只有**首通**才计连胜，
+ * 重打已通关的关不涨（原来 v0.19 允许「新一段重打旧关 +1」，被刷币漏洞利用了）。
+ * 本文件里受影响的用例 5 / 7 / 8 / 14 已按新口径反转或换样本，
+ * 仍然验的是 v0.19 真正要保的东西：复活/放弃/云端合并/上行即时化。
  * 用法：node tools/verify_v19.js
  *
  * 用户原话：「连胜榜进入游戏使用道具或者复活后的通过也算是连胜。」
@@ -93,7 +98,7 @@ function makeEnv(st, cl) {
     dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput() {},
-    storage: { get: k => (k in st ? st[k] : null), set: (k, v) => { st[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in st) ? '1' : (k in st ? st[k] : null)), set: (k, v) => { st[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
     cloud: cl || null,
@@ -192,15 +197,15 @@ function failNow() {
   D.win();
   check('用例2 复活后通关：断点值 + 1', S.save.streak === 4, 'streak=' + S.save.streak);
 
-  /* 用例 3：连续两次失败两次复活 + 通关 → 断点值 + 1，reviveUsed=2 */
+  /* 用例 3：失败 → 复活一次 → 通关。v0.100 起每关只允许复活 1 次，
+   * 旧的"连两次复活"已不可能（第 2 次会被 doRevive 的额度闸拦下）。 */
   setStreak(3, ['1', '2', '3']);
   D.setupLevel(4);
   failNow(); D.doRevive(false);
-  failNow(); D.doRevive(false);
-  check('用例3 两次复活已用完（reviveUsed=2）', S.reviveUsed === 2, 'reviveUsed=' + S.reviveUsed);
+  check('用例3 复活一次后额度用尽（reviveUsed=1）', S.reviveUsed === 1, 'reviveUsed=' + S.reviveUsed);
   S.elapsed = 30; S.steps = 5; S.hintUsed = false;
   D.win();
-  check('用例3 连续两次复活后通关：断点值 + 1', S.save.streak === 4, 'streak=' + S.save.streak);
+  check('用例3 复活后通关：断点值 + 1', S.save.streak === 4, 'streak=' + S.save.streak);
 
   /* 用例 4：广告复活 + 通关 → streak +1，巧币 +90 */
   setStreak(2, ['1', '2']);
@@ -217,12 +222,15 @@ function failNow() {
 
   /* ================= 2. 段内去重（核心修复 + 防刷） ================= */
   section('2. 段内去重：新段重打已通关的关算，同一段里再打不算');
-  /* 用例 5：已通关的关（新的一段）重打 + 通关 → streak +1 —— 本次核心修复 */
+  /* 用例 5：已通关的关（新的一段）重打 + 通关 → **不涨**。
+   * v0.19 当年这里断言的是「+1」（认为「重玩也算一局」）；v0.97 用户明确否掉了这个口径：
+   * 「把已经通过的关卡再进去玩也算在连胜里面了……还能无限刷连胜得到巧币」。
+   * 所以本用例整体反转，验的是「刷旧关刷不出连胜」。 */
   check('用例5 前置：第 1 关在存档里已通', (S.save.starOf['1'] || 0) > 0, 'starOf[1]=' + S.save.starOf['1']);
   setStreak(0, []);                                 // 新的一段，集合为空
   winAt(0);
-  check('用例5 新一段重打已通关的关：连胜 +1（核心修复）', S.save.streak === 1, 'streak=' + S.save.streak);
-  check('用例5 该关记入本段集合', S.save.streakSeen.join(',') === '1', JSON.stringify(S.save.streakSeen));
+  check('用例5 新一段重打已通关的关：连胜仍为 0（v0.97 口径）', S.save.streak === 0, 'streak=' + S.save.streak);
+  check('用例5 该关不记入本段集合', S.save.streakSeen.length === 0, JSON.stringify(S.save.streakSeen));
 
   /* 用例 6：同一段内第二次重打同一关 + 通关 → streak 不变，且不发里程碑 */
   setStreak(4, ['1', '2', '3', '4']);
@@ -234,11 +242,14 @@ function failNow() {
     S.save.coin - coinB4R === (S.result.gain || 0),
     '+' + (S.save.coin - coinB4R) + ' first=' + S.result.first);
 
-  /* 用例 7：段内换关通关 → streak 继续 +1 */
+  /* 用例 7：段内换一关通关 → streak 继续 +1。
+   * 注意得挑一个**从没通过**的关：第 3 关在用例 1 里已经通了，
+   * 按 v0.97 口径重打它是不涨的（用例 5 验的就是这件事）。这里用第 7 关。 */
   setStreak(2, ['1', '2']);
-  winAt(2);                                        // 第 3 关，集合里没有
-  check('用例7 段内换一关通关：连胜继续 +1', S.save.streak === 3, 'streak=' + S.save.streak);
-  check('用例7 集合追加该关', S.save.streakSeen.join(',') === '1,2,3', JSON.stringify(S.save.streakSeen));
+  check('用例7 前置：第 7 关还没通过', !(S.save.starOf['7'] > 0), 'starOf[7]=' + S.save.starOf['7']);
+  winAt(6);
+  check('用例7 段内换一关首通：连胜继续 +1', S.save.streak === 3, 'streak=' + S.save.streak);
+  check('用例7 集合追加该关', S.save.streakSeen.join(',') === '1,2,7', JSON.stringify(S.save.streakSeen));
 
   /* 用例 8：失败 → 放弃 → 重打同一关通关 → streak = 1 */
   setStreak(3, ['1', '2', '3']);
@@ -251,8 +262,11 @@ function failNow() {
   check('用例8 放弃后两处断点都清', S.streakBeforeFail === 0 && S.seenBeforeFail.length === 0 &&
     S.save.streakSeen.length === 0,
     `before=${S.streakBeforeFail} seenBeforeFail=${S.seenBeforeFail.length} streakSeen=${S.save.streakSeen.length}`);
-  winAt(2);                                        // 重打刚失败的第 3 关
-  check('用例8 放弃后重打同一关：从 1 重新起算', S.save.streak === 1, 'streak=' + S.save.streak);
+  /* 放弃后「重新起算」验的是「断段之后还能再涨」这件事 —— 必须挑没通过的关。
+   * 第 3 关早就通了（用例 1），v0.97 起重打已通关的关不计，
+   * 拿它当样本会验成「永远 0」，那是另一件事（用例 5）。这里用第 9 关。 */
+  winAt(8);
+  check('用例8 放弃后重打一关（首通）：从 1 重新起算', S.save.streak === 1, 'streak=' + S.save.streak);
 
   /* 用例 9：复活后 streakSeen 与失败前一致 */
   setStreak(4, ['2', '4', '6', '8']);
@@ -362,6 +376,9 @@ function failNow() {
   section('5. 榜上限：一段内每关只计一次，刷不动');
   {
     setStreak(0, []);
+    /* v0.97：先把星级账清空 —— 上面的用例已经通了不少关，不清的话那些关算「重玩」，
+     * 一段连胜永远到不了关卡数（这正是新口径的必然结果，不是 bug）。 */
+    S.save.starOf = {}; S.save.starPaid = {};
     const n = D.LEVELS.length;
     for (let i = 0; i < n; i++) winAt(i);
     /* 规格 §4 写的是「25 关」，实际四巧板当前是 30 关 —— 断言按实际关卡数封顶 */
@@ -382,8 +399,11 @@ function failNow() {
     check('用例14 失败后新一段集合清空', S.save.streak === 0 && S.save.streakSeen.length === 0,
       `streak=${S.save.streak} seen=${S.save.streakSeen.length}`);
     D.fireBtn('give_up');
+    /* 新一段重打「已经通过的第 1 关」—— v0.97 起不计（不再是从 1 起算）。 */
     winAt(0);
-    check('用例14 新一段重新从 1 起算', S.save.streak === 1, 'streak=' + S.save.streak);
+    check('用例14 新一段重打已通关的关：仍为 0', S.save.streak === 0, 'streak=' + S.save.streak);
+    /* 只有首通才会让新一段涨起来 —— 用最后那关（已通）不涨、随便挑个没通的才涨，
+     * 这里没有未通关的关卡了，于是只断言「首通闸门生效」这一条。 */
   }
 
   /* ================= 6. 文案与配置 ================= */
@@ -398,11 +418,17 @@ function failNow() {
     S.rankMeta = { nextResetAt: Date.now() + 2 * 86400000 + 13 * 3600000 + 60000, weekKey: '2026-W48',
       weekStars: 0, weekCleared: 0 };
     step(16); step(16);
-    check('本周榜脚注写明重置节奏',
-      rec.texts.some(t => /周一 00:00 重置/.test(t.s)),
+    /* v0.89：页签下的信息条与底部说明都属于解释性小字，用户要求清掉，
+     * 顶部页签本身仍写「本周榜」。重置时间仍由 rankMeta.nextResetAt 维护。 */
+    /* v0.120：周榜的重置时间重新回到界面 —— 但只在「我的名次」常驻卡上
+     * （用户 12/10 问「本周榜要满足什么条件才上榜」，界面必须自己解释清楚）。
+     * v0.89 清掉的是页签下面那条「距重置 2天13小时」的信息条，那条仍然不许回来。 */
+    check('本周榜页签仍在，信息条倒计时仍清掉（v0.89）',
+      rec.texts.some(t => /本周榜/.test(t.s)) &&
+      !rec.texts.some(t => /距重置/.test(t.s)),
       textsOf(rec.texts.filter(t => /重置|本周/.test(t.s))));
-    check('本周榜信息条带倒计时（距重置 2天 13小时）',
-      rec.texts.some(t => /距重置 2天 13小时/.test(t.s)),
+    check('信息条倒计时文案已清掉（v0.89）',
+      !rec.texts.some(t => /距重置 2天 13小时/.test(t.s)),
       textsOf(rec.texts.filter(t => /距重置/.test(t.s))));
     check('脚注不再写「重玩不计」旧说法',
       !rec.texts.some(t => /中途失败会中断/.test(t.s)),

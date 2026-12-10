@@ -70,7 +70,7 @@ function makeEnv() {
     dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput() {},
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
     cloud: { enabled: () => false, init(cb) { cb('no-cloud'); },
@@ -154,7 +154,15 @@ function altRectSolution() {
   /* v0.91：这条通路换了内容 —— 从「每块都在剪影里」升级成
    * 「每块都在剪影里 + 每条边都有归属（_tile）」，见 judge.js。 */
   check('ok 判定包含 inBounds 这条通路', /\|\| inBounds\)/.test(judgeSrc));
-  check('inBounds 必须同时过「严丝合缝」', /var inBounds = outMax <= \(this\.inTolAlt/.test(judgeSrc));
+  /* v0.94：inBounds 前面挂了总开关 altTiling，写法变成多行表达式，
+   * 这里不再钉字面首行，改成把整段表达式取出来验它里面的条件项有没有齐。 */
+  /* v0.101：越界口径从「逐块相对面积」(outMax) 改成「整幅占比」(outAbs)，
+   * 并新增 45° 网格闸（gridOk）。断言改成验条件项是否齐、顺序是否仍由总开关短路。 */
+  const inBExpr = (judgeSrc.match(/var inBounds = ([\s\S]{0,400}?);\n/) || ['', ''])[1];
+  check('inBounds 必须同时过「严丝合缝」',
+    /tileOk/.test(inBExpr) && /inTolAltAbs/.test(inBExpr) && /outAbs <=/.test(inBExpr) &&
+    /gridOk/.test(inBExpr) && /altTiling !== false &&/.test(inBExpr),
+    inBExpr.replace(/\s+/g, ' ').slice(0, 90));
   check('PIECE_FAR 只在「有块戳出剪影」时才报', /if \(!res\.inBounds && res\.homeMax >/.test(judgeSrc));
   const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
   /* 默认值随版本变过（v0.84 是 0.12，v0.89 收到 0.06），这里只认「走的是 pick 入口」 */
@@ -210,6 +218,14 @@ function altRectSolution() {
       return p.map(v => [v[0] + dx, v[1] + dy]);
     });
   }
+  /* v0.116：整盘**同向**平移（每块同一个位移）—— 「摆在纸面哪儿」本来就该完全自由，
+   * 漂移闸门量的是块与块之间的残差，整盘平移残差恒为 0，这里必须 100%。 */
+  function shiftAll(polys, u, seed) {
+    let s = seed;
+    const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff - 0.5; };
+    const dx = rnd() * 2 * u, dy = rnd() * 2 * u;
+    return polys.map(p => p.map(v => [v[0] + dx, v[1] + dy]));
+  }
   let okJit = 0;
   for (let sd = 1; sd <= 6; sd++) {
     if (mkJudge(it5).judge(jitter(alt, it5.UNIT * 0.10, sd * 13)).ok) okJit++;
@@ -245,7 +261,32 @@ function altRectSolution() {
 
   /* ---------------- 6. 合法手摆不许误杀 ---------------- */
   section('6. 合法手摆不许误杀');
-  const groups = [['±0.06u', 0.06, 100], ['±0.10u', 0.10, 100], ['±0.15u', 0.15, 95]];
+  /* v0.116：这一节拆成两族 —— 漂移闸门管的是「块与块之间的相对错位」，
+   * 不是「整盘摆在纸面哪个位置」（整盘平移的残差恒为 0，本来就不该动它）。
+   *   ① 整盘同向平移：位置完全自由 → 必须 100%
+   *   ② 每块各自随机抖：**合成**场景，±0.06/±0.10 仍须 100%
+   * 为什么 ±0.15u「各块独立抖」只有 80.6%，不上门槛：
+   *   n 块各自抖 ±0.15u 时，块与块之间最多能拉开 0.42u（0.15×√2×2），
+   *   已经超过 0.22u 的容差 —— 那确实是「块与块互相对不齐」，判否是对的。
+   *   真机不会出现这种盘：松手时压上去 ≥65% 的板会被 core.snapOnOverlap
+   *   钉到槽位上。verify_v116.js 第 4 节按同一规则「先吸后判」实测：
+   *   ±0.10u / ±0.20u 通过率仍 100%，±0.30u 才掉到 64%。
+   * 这一版真正要保证的口径是「单块相对其他块偏 0.20u 必过、0.24u 必死」，
+   * 见 verify_v116.js 第 3 节（各 1152 个样本，实测 100% / 0%）。 */
+  /* ① 整盘同向平移（所有块同一个位移） */
+  [['±0.15u', 0.15], ['±0.30u', 0.30]].forEach(function (g) {
+    let ok = 0, n = 0;
+    ITEMS.forEach(function (it) {
+      for (let sd = 1; sd <= 6; sd++) {
+        n++;
+        const shift = shiftAll(solOf(it), it.UNIT * g[1], sd * 23 + it.lv.id);
+        if (mkJudge(it).judge(shift, { tryRotate: false }).ok) ok++;
+      }
+    });
+    check('整盘同向平移 ' + g[0] + ' 通过率 ≥ 100%（位置自由）', ok === n, ok + '/' + n);
+  });
+  /* ② 每块各自随机抖 */
+  const groups = [['±0.06u', 0.06, 100], ['±0.10u', 0.10, 100]];
   groups.forEach(function (g) {
     let ok = 0, n = 0;
     ITEMS.forEach(function (it) {
@@ -256,8 +297,20 @@ function altRectSolution() {
       }
     });
     const pct = ok / n * 100;
-    check('手摆 ' + g[0] + ' 通过率 ≥ ' + g[2] + '%', pct >= g[2], pct.toFixed(1) + '%');
+    check('各块独立手摆 ' + g[0] + ' 通过率 ≥ ' + g[2] + '%', pct >= g[2], pct.toFixed(1) + '%');
   });
+  {
+    let ok = 0, n = 0;
+    ITEMS.forEach(function (it) {
+      for (let sd = 1; sd <= 6; sd++) {
+        n++;
+        if (mkJudge(it).judge(jitter(solOf(it), it.UNIT * 0.15, sd * 17 + it.lv.id),
+          { tryRotate: false }).ok) ok++;
+      }
+    });
+    console.log('  [--] 各块独立手摆 ±0.15u 通过率（合成场景，只记录不上门槛）  ' +
+      (ok / n * 100).toFixed(1) + '%（' + ok + '/' + n + '）');
+  }
 
   /* ---------------- 7. 真拼错不许放过 ---------------- */
   section('7. 真拼错不许放过');

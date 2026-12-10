@@ -74,7 +74,7 @@ const env = {
   size: () => ({ w: 750, h: 1624 }), dpr: () => 3,
   safeInsets: () => ({ top: 0, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, duck() {}, setVisible() {}, play() {}, halt() {}, setScene() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
 };
@@ -118,9 +118,9 @@ const f2 = n => Math.round(n * 100) / 100;
 section('A. 配置：内容面配对字色（三套浅色皮肤 + 深色调色板）');
 /* v0.50：本脚本验的是 v0.49 引入的能力，版本号只要求「≥ v0.49 且三端一致」，
  * 否则每升一版这条都要回来改一次（v0.48 那条也一起改成比对三端一致性了）。 */
-const numOf = v => parseFloat(String(v).replace(/^v/, '')) || 0;
+const numOf = require('./vercmp');   // v0.100 起不能 parseFloat（0.100 → 0.1）
 check('版本 ≥ v0.49（三端一致）',
-  numOf(CFG.version) >= 0.49 &&
+  numOf(CFG.version) >= numOf('v0.49') &&
   require(path.join(ROOT, 'preview/js/config.js')).version === CFG.version &&
   require(path.join(ROOT, 'miniprogram/js/config.js')).version === CFG.version,
   CFG.version);
@@ -221,22 +221,28 @@ function inkOf(s) {
     `${tabOn} / ${tabOff}`);
 
   /* 行内昵称：必须是配对字色，且 vs 行底 ≥ 4.5 */
+  /* v0.107：行高 68→136（前三名改用大号奖牌图），一屏只有 RANK.list.rows = 4 行，
+   * 示例榜的 7 个昵称后 3 个本来就不入画 —— 只验可见行，不能拿 7 个去要 7 个。 */
+  const visRows = (CFG.RANK.list && CFG.RANK.list.rows) || 4;
+  const visNames = mockNames.slice(0, visRows);
   const bad = [];
   let seenName = 0;
-  mockNames.forEach(n => {
+  visNames.forEach(n => {
     const ink = inkOf(n);
     if (!ink) return;
     seenName++;
     const cH = Math.max(contrast(ink, F.surface), contrast(ink, F.surfaceHi));
     if (cH < 4.5) bad.push(`${n}=${ink}(${f2(cH)})`);
   });
-  check(`${skin}：${mockNames.length} 个昵称全部画出来且 ≥ 4.5:1`,
-    seenName === mockNames.length && bad.length === 0, `seen=${seenName} ${bad.join(' ')}`);
+  check(`${skin}：可见 ${visNames.length} 行昵称全部画出来且 ≥ 4.5:1`,
+    seenName === visNames.length && bad.length === 0, `seen=${seenName}/${visNames.length} ${bad.join(' ')}`);
 
   /* 名次 / 数值 */
   /* v0.65：三榜主值统一成「★N」，不再有「N 关」这种单位混排 */
-  const vInk = rec.texts.filter(t => /^★\d+$/.test(t.s)).map(t => t.color);
-  check(`${skin}：数值字色全部 ≥ 4.5:1`,
+  /* v0.107：主值的「★」换成美术星星图标（drawStar），fillText 里只有纯数字，
+   * 所以这里匹配纯数字 —— 名次那列的数字一并纳进来，本来就该同样能读。 */
+  const vInk = rec.texts.filter(t => /^\d+$/.test(t.s)).map(t => t.color);
+  check(`${skin}：数值与名次数字字色全部 ≥ 4.5:1`,
     vInk.length > 0 && vInk.every(c => Math.max(contrast(c, F.surface), contrast(c, F.surfaceHi),
       contrast(c, F.card)) >= 4.5),
     vInk.slice(0, 3).join(','));
@@ -341,8 +347,9 @@ const odc = fs.readFileSync(path.join(ROOT, 'miniprogram/openDataContext/index.j
 check('state.darkUi = 深色皮肤 || 深色背景特效',
   /state\.darkUi = !!\(state\.darkSkin \|\| state\.darkFx\)/.test(coreSrc));
 check('rankRow 昵称不再直接吃 COL.text',
-  /* v0.65：行高从 74 收到 68，昵称改成「名字 + 副信息」两行，用 textFit 收长度 */
-  /textFit\(item\.n, x0 \+ 128, y - 11, 22, rowInk/.test(coreSrc) &&
+  /* v0.107：行高 68→136，昵称位置/字号跟着重排（nameX, y-18, 26），但口径不变：
+   * 必须走配对字色 rowInk（inkOnSurface 算出来的），不能直接吃 COL.text。 */
+  /textFit\(item\.n, nameX, y - 18, 26, rowInk/.test(coreSrc) &&
   !/text\(item\.n, [^,]+, [^,]+, 2\d, COL\.text[,)]/.test(coreSrc));
 check('开放数据域也用同一套配对字色',
   /rowText: '#2C3A4B'/.test(odc) && /rowSub: '#4E5E72'/.test(odc) &&

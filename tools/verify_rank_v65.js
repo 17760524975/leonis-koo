@@ -101,7 +101,7 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: fakeCloud, friend: fakeFriend,
@@ -250,7 +250,8 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
 
   /* ================= 4. 三页签 / 缓存分桶 ================= */
   section('4. 三页签不串数据，周榜缓存带 weekKey');
-  check('页签文案 = 全服 / 好友 / 本周', CFG.RANK.tabs.join('/') === '全服榜/好友榜/本周榜', CFG.RANK.tabs.join('/'));
+  /* 页签已从「全服榜」改成「全国榜」（排行榜里避开「服」这个游戏词），三档不变。 */
+  check('页签文案 = 全国 / 好友 / 本周', CFG.RANK.tabs.join('/') === '全国榜/好友榜/本周榜', CFG.RANK.tabs.join('/'));
   check('三榜单位都是星星', CFG.RANK.unit.join('') === '★★★', CFG.RANK.unit.join(''));
   S.rankMeta.weekKey = '2026-W48';
   check('本周榜缓存键带 weekKey', D.rankCacheKey(2) === '2:2026-W48', D.rankCacheKey(2));
@@ -274,11 +275,16 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   CFG.RANK.useMock = true;
   S.overlay = 'rank'; S.rankTab = 0; S.rankT = 999; S.rankErr = '';
   clearRec(); step(16);
-  check('非前 7：给出「再得 X 星进入前 7」',
-    rec.texts.some(t => /^再得 \d+ 星进入前 7$/.test(t.s)),
+  /* v0.119：文案里的「前 7」是旧口径 —— 一屏只摆 4 行（C.RANK.list.rows），
+   * 写死 7 会让玩家按 7 名去追、追到第 5 名就上不了榜。改成按 rows 拼。 */
+  check('非前 4：给出「再得 X 星进入前 4」',
+    rec.texts.some(t => /^再得 \d+ 星进入前 4$/.test(t.s)),
     textsOf(rec.texts.filter(t => /再得|已在榜上/.test(t.s))));
-  const nums = rec.texts.filter(t => /^★\d+ · \d+ 关$/.test(t.s)).map(t => t.s);
-  check('常驻卡右侧是「★星数 · 通关数 关」', nums.length >= 1, nums.join(','));
+  /* v0.107：右侧那颗五角星从「★」字符换成与榜单行同一枚美术图标（drawStar），
+   * fillText 里只剩「星数 · 通关数 关」—— ★ 字符不该再出现，两条一起验。 */
+  const nums = rec.texts.filter(t => /^\d+ · \d+ 关$/.test(t.s)).map(t => t.s);
+  check('常驻卡右侧是「星数 · 通关数 关」（星星是图标不是字符）',
+    nums.length >= 1 && !rec.texts.some(t => t.s.indexOf('★') >= 0), nums.join(','));
 
   /* 前 7：把自己塞进 mock 首位 */
   const keepMock = CFG.RANK.mock[0];
@@ -312,7 +318,14 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   check('开放数据域 v2 优先、旧键兜底',
     /KEY = 'tangram_v2'/.test(odcSrc) && /KEY_OLD = 'tangram'/.test(odcSrc) &&
     /keyList: \[KEY, KEY_OLD\]/.test(odcSrc));
-  check('只画 7 行、不顶掉第 7 名', !/list\.push\(rows\[i\]\)/.test(odcSrc) && /rows\.slice\(0, L\.rows\)/.test(odcSrc));
+  /* v0.119：好友榜也要能滑（用户 12/10 补的「好友榜和本周榜也需要滑动」），
+   * 所以不再是 slice(0, rows) 只画一屏，而是「按 scrollY 取视口内的行 + 裁剪」。
+   * 不变的是：自己不在可视区时不顶掉最后一行（我的名次另有常驻卡）。 */
+  check('按滚动位置取可见行 + 画布内裁剪（不顶掉别人名次）',
+    !/list\.push\(rows\[i\]\)/.test(odcSrc) &&
+    /ctx\.rect\(-cfg\.pad, 0, cfg\.w \+ cfg\.pad, cfg\.h\)/.test(odcSrc) &&
+    /i0 = Math\.max\(0, Math\.floor\(sy \/ L\.step\)\)/.test(odcSrc),
+    'slice=' + /rows\.slice\(0, L\.rows\)/.test(odcSrc));
   check('画完回传名次（friendRank）', /postMessage\(\{[\s\S]{0,120}type: 'friendRank'/.test(odcSrc));
   check('主域注册了名次回传回调', friendLog.rankCbs.length >= 1, 'cbs=' + friendLog.rankCbs.length);
   /* 名次回传只在好友榜开着时落地：切走以后迟到的响应丢弃，避免串到别的页签 */
@@ -332,7 +345,7 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   check('只认当天事件（补刷历史不收）', /day !== dayKeyCN\(Date\.now\(\)\)/.test(CFN));
   check('去重键 openid+uid+rev+day（同键二次上报幂等）',
     /const _id = openid \+ '\|' \+ uid \+ '\|' \+ rev \+ '\|' \+ day/.test(CFN) &&
-    /if \(stars <= prev\) return \{ delta: 0, fresh: false \}/.test(CFN));
+    /if \(stars <= prev\) return \{ delta: 0, fresh: false, known: prev > 0 \}/.test(CFN));
 
   /* ================= 8. uid 跟关卡走 ================= */
   section('8. 周星归属跟「关卡」不跟「关号」');
@@ -348,7 +361,7 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   if (oldUid === undefined) delete lv1.uid; else lv1.uid = oldUid;
 
   /* v0.66 起版本号会继续往前走，这里只锁"不低于 v0.65" */
-  check('版本号 ≥ v0.65', /^v0\.(6[5-9]|[7-9]\d*)/.test(CFG.version), CFG.version);
+  check('版本号 ≥ v0.65', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.65'), CFG.version);
 
   /* ================= 9. 三端一致 ================= */
   section('9. 三端模块一致');

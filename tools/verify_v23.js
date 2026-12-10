@@ -70,7 +70,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },
@@ -184,6 +184,8 @@ function resultTexts(S, D) {
     `+${S.save.coin - cWin} / want ${gain0 * E.coinWinAdMul}`);
   check('result.adUsed 被锁住', S.result.adUsed === true, String(S.result.adUsed));
 
+  /* v0.99：数字从 N 滚到 10N（520ms），拨到终值帧再验总额口径 */
+  if (S.mulFx) S.mulFx.t = CFG.WIN.mulAnimMs;
   tx = resultTexts(S, D);
   check('翻倍后数字变成 +' + (gain0 * E.coinWinAdMul),
     tx.some(s => s === '+' + gain0 * E.coinWinAdMul),
@@ -218,8 +220,8 @@ function resultTexts(S, D) {
   check('重复通关没有「看视频」按钮', tx.indexOf(E.coinWinAdMul + '倍奖励') < 0,
     tx.filter(s => /看视频/.test(s)).join('|'));
 
-  /* ================= 6. 广告复活：不给币、不限次 ================= */
-  section('6. 广告复活：不给巧币、不设次数上限');
+  /* ================= 6. 广告复活：不给币、每关仅 1 次 ================= */
+  section('6. 广告复活：不给巧币、v0.100 起每关仅 1 次（视频/巧币共用）');
   D.setupLevel(0);
   S.page = 'play'; S.overlay = null; S.win = null;
   S.save.coin = 300;
@@ -232,20 +234,20 @@ function resultTexts(S, D) {
   check('广告复活：时间补回、弹窗关闭', S.timeLeft > 0 && S.overlay === null,
     'left=' + S.timeLeft.toFixed(1));
 
-  for (let i = 0; i < 6; i++) {
-    S.timeLeft = 0.004; step(20);
-    D.doRevive(true);
-  }
-  check('连看 7 次广告复活都成功（旧版第 3 次就被拦）',
-    S.reviveUsed === 7 && S.overlay === null && S.running === true,
-    'used=' + S.reviveUsed + ' overlay=' + S.overlay);
-  check('巧币复活价 80 生效',
-    (() => {
-      S.timeLeft = 0.004; step(20);
-      const c1 = S.save.coin;
-      D.doRevive(false);
-      return c1 - S.save.coin === 80;
-    })(), 'coin=' + S.save.coin);
+  /* v0.100：复活只有 1 次 —— 第 1 次已经用掉（used=1），巧币和视频都必须被拦。
+   * 巧币那条路的价格在 verify_v05 第 4 节单独验（换关后用巧币做第 1 次）。 */
+  S.timeLeft = 0.004; step(20);
+  const cCoinRev = S.save.coin;
+  D.doRevive(false);
+  check('第 2 次巧币复活被拦：次数用完，钱也没扣',
+    S.reviveUsed === 1 && S.overlay === 'fail' && S.save.coin === cCoinRev,
+    `used=${S.reviveUsed} overlay=${S.overlay} coin=${S.save.coin}`);
+  S.timeLeft = 0.004; step(20);
+  const cBlocked = S.save.coin;
+  D.doRevive(true);
+  check('第 3 次视频复活同样被拦（视频/巧币共用这 1 次）',
+    S.reviveUsed === 1 && S.overlay === 'fail' && S.save.coin === cBlocked,
+    `used=${S.reviveUsed} overlay=${S.overlay} coin=${S.save.coin}`);
 
   /* ================= 7. 重复通关不扣体力 ================= */
   section('7. 体力：重复通关不收门票');

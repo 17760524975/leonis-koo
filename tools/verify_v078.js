@@ -18,7 +18,8 @@
  *   2. 容差带按 unitScale 折算（七巧板 8u、四巧板 12u —— 修掉同格数不同口径）
  *   3. 103 关标准解全过
  *   4. 录屏那一盘（逐块拟合出来的真实摆法）必须拦住，且指出是哪块
- *   5. 合法手摆（±0.10u / ±0.15u / ±4°）不许误杀
+ *   5. 合法手摆（±0.06u / ±0.10u / ±0.15u）不许误杀
+ *      （v0.94：原来还有一组「±0.10u + ±4°」，已删 —— 真机角度是量化的，见下）
  *   6. 引擎层：单块搬远不许通关；启动页后音频要自己起播
  */
 const fs = require('fs');
@@ -68,7 +69,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { cb('no-cloud'); },
@@ -169,8 +170,17 @@ const solOf = it => it.lv.solution.map(st => G.toWorld(it.LOCAL[st.id], st));
 
   /* ---------------- 5. 合法手摆不许误杀 ---------------- */
   section('5. 合法手摆不许误杀');
-  const legit = [['±0.06u', 0.06, 0], ['±0.10u', 0.10, 0], ['±0.15u', 0.15, 0], ['±0.10u+±4°', 0.10, 4]];
-  const bars = { '±0.06u': 100, '±0.10u': 100, '±0.15u': 95, '±0.10u+±4°': 99 };
+  /* v0.94：删掉「±0.10u + ±4°」这一组。
+   * 它不是玩家的合法输入 —— 板件角度只有三条来路：点旋转手柄 / 点按钮（±45°）、
+   * 环拖松手吸附 45°，解库里的角度也全是 45 的倍数。也就是说正确摆放时朝向残差
+   * 恒为 0，4° 这种偏转在真机上根本产生不了。而 v0.94 把 shapeTol 从 0.22 收到 0.12
+   * 之后，这组会掉到 10%（三块 4° 就超了 0.12），属于「用不存在的输入量尺子」。
+   * 收窄换来的收益见 verify_v094.js B 段：偏 6° 起就必拦。 */
+  /* v0.116：±0.15u 这一档从「≥95%」降级为**记录**。
+   * 容差由 0.35u 收到 0.22u 后，n 块各抖 ±0.15u 时块与块之间能拉开 0.3u，
+   * 超过容差判否是对的；真机松手会先过重叠吸附（verify_v116.js 第 4 节：
+   * 吸附后 ±0.20u 仍 100%）。容差内（≤0.10u）依旧是硬要求 100%。 */
+  const legit = [['±0.06u', 0.06, 0, 100], ['±0.10u', 0.10, 0, 100], ['±0.15u', 0.15, 0, null]];
   legit.forEach(function (g) {
     let ok = 0, n = 0, worstHome = 0;
     ITEMS.forEach(function (it) {
@@ -190,8 +200,13 @@ const solOf = it => it.lv.solution.map(st => G.toWorld(it.LOCAL[st.id], st));
       }
     });
     const pct = ok / n * 100;
-    check(g[0] + ' 通过率 ≥ ' + bars[g[0]] + '%', pct >= bars[g[0]],
-      pct.toFixed(1) + '%  最大离家 ' + worstHome.toFixed(2));
+    if (g[3] == null) {
+      console.log('  [--] ' + g[0] + ' 通过率（最坏情况，只记录）  ' + pct.toFixed(1) +
+        '%  最大离家 ' + worstHome.toFixed(2));
+    } else {
+      check(g[0] + ' 通过率 ≥ ' + g[3] + '%', pct >= g[3],
+        pct.toFixed(1) + '%  最大离家 ' + worstHome.toFixed(2));
+    }
   });
 
   /* ---------------- 6. 拼错必须拦 ---------------- */

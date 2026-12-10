@@ -74,7 +74,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: {
     unlock() {}, setEnabled() {}, duck() {}, setVisible() {}, setScene() {},
     play(n) { sfxLog.push(n); }
@@ -117,7 +117,7 @@ const CARD_L = DW / 2 - W.cardW / 2, CARD_R = DW / 2 + W.cardW / 2;
 
 /* ================= 0. 版本 ================= */
 section('0. 版本');
-check('版本号 v0.92', CFG.version === 'v0.92', CFG.version);
+check('版本号 ≥ v0.92', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.92'), CFG.version);
 
 /* ================= 1. 悬浮图标（要求①） ================= */
 section('1. 分享 / 排行榜：卡外悬浮圆钮');

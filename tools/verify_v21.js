@@ -62,7 +62,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },
@@ -197,21 +197,30 @@ function putSolved(S, lv, id) {
   /* 指令随"走到哪一步"换口，但换的始终是通用提示，不是具体落点 */
   S2.steps = 1;
   let st1 = D2.tutStep();
-  check('走过一步 → 指令切到"角靠近会自动粘住"', st1 && /粘住/.test(st1.text), st1 && st1.text);
+  /* v0.100：白纸模式第 2 步的文案从「两块板靠近会自动粘住」改成
+   * 「按住板子，拖到纸上」—— 因为中央演示卡已经把拖动演了一遍，
+   * 顶栏这句话的职责变成"叫玩家自己上手"，不再解释吸附算法。 */
+  check('走过一步 → 指令叫玩家自己上手（拖到纸上）',
+    st1 && /拖到纸上/.test(st1.text), st1 && st1.text);
 
   /* 判定发生过（且不是"还没动手"）→ 教学退场：玩家已经把整个循环走过一遍 */
   S2.fres = { code: 'PIECE_OUT' };
-  check('真正判过一次 → 指令收尾（返回 null）', D2.tutStep() === null);
+  /* v0.106 反转：判定发生过之后**教学仍在**（旧版在这里整条收掉，玩家看到的
+   * 就是「拼法示意拼着拼着没了」）。收场只由「通关」或「点跳过教学」触发。 */
+  const stAfterJudge = D2.tutStep();
+  check('真正判过一次后教学仍在（不是判一次就收场）',
+    !!stAfterJudge && !!stAfterJudge.text, stAfterJudge && stAfterJudge.text);
   step(16);
-  check('下一帧教学真的收起（不是指令自己消失）', !S2.tut);
-  check('收尾有一句"教学完成"', S2.toast && /教学完成/.test(S2.toast.text), S2.toast && S2.toast.text);
+  check('下一帧教学还在（只由通关/跳过收起）', !!S2.tut);
+  check('不再弹「教学完成」提示（收场是通关或玩家自己点跳过）',
+    !(S2.toast && /教学完成/.test(S2.toast.text || '')), S2.toast && S2.toast.text);
 
   /* "板还摊在下面"不算教完 —— 那是玩家没动手，不是学会了 */
   D2.setupLevel(0);
   S2.fres = { code: 'NOT_STARTED' };
   const stN = D2.tutStep();
   check('"板还没挪上来"不算教完（还会继续教）',
-    !!stN && /拖上来/.test(stN.text), stN && stN.text);
+    !!stN && /看中间的拼法/.test(stN.text), stN && stN.text);
   S2.fres = null;
 
   section('5. 教学关的收尾：自动完成 / 跳过 / 通关后仍是教学');
@@ -288,8 +297,13 @@ function putSolved(S, lv, id) {
     check(`${m}.js 三端一致`, a === b && a === c, a.slice(0, 8));
   }
   const mpProj = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram', 'project.config.json'), 'utf8'));
+  /* 旧写法 /v0\.(2\d|[3-9]\d)/ 只认两位次版本号，v0.108 的三位数一过就红；
+   * parseFloat('0.108') 也不靠谱（比 0.21 还小）。改成取数字比大小。 */
+  const descM = (mpProj.description || '').match(/v0\.(\d+)/);
+  const descMinor = descM ? parseInt(descM[1], 10) : -1;
   check('小程序工程说明跟着版本走（不低于 v0.21）',
-    /v0\.(2\d|[3-9]\d)/.test(mpProj.description || ''), (mpProj.description || '').slice(0, 12));
+    descMinor >= 21 && /方寸巧拼/.test(mpProj.description || ''),
+    'v0.' + descMinor + ' | ' + (mpProj.description || '').slice(0, 12));
 
   console.log('\n' + (fail === 0 ? 'v0.21 验收全部通过' : `!! ${fail} 项失败`));
   process.exit(fail === 0 ? 0 : 1);

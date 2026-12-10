@@ -55,7 +55,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { this._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: {
     unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {}
   },

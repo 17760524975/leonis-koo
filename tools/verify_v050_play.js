@@ -54,7 +54,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}
 };
@@ -128,7 +128,25 @@ for (const idx of [0, 19]) {
     'maxErr=' + maxErr.toFixed(2) + '（<20 说明还在吸向答案）');
 
   /* ② 整盘平移 40 单位**必须判过** —— 判定是按质心对齐的，和放在纸面哪个角落无关。
-   * 这条正好反证「吸附被删了不影响游玩」：玩家不需要被吸到某个固定位置也能通关。 */
+   * 这条正好反证「吸附被删了不影响游玩」：玩家不需要被吸到某个固定位置也能通关。
+   *
+   * v0.110 修正（这里原来是一条假前提）：
+   * 上面那轮 snapPiece 走的是 snapOnOverlap —— 只要一块有 ≥65% 面积压在自己
+   * 的目标槽位上，就被**钉到该槽位**。第 20 关实测 T1 和 P 被钉回 d=(0,0)
+   *（两块的角度恰好是和题库解同向的 135°），其余 5 块留在 (40,-40)，
+   * 于是这个盘面根本不是「整盘平移」，而是「2 块在标准位 + 5 块各偏 0.435u」。
+   * 这种相对错位在 v0.109 的 0.55u 松弛下还能被吃掉（当轮判过），
+   * v0.110 收到 0.35u 后按设计判死 —— 这正是用户 12/5「四巧第六关拼错了还能过」
+   * 要收掉的那类漏判。所以这里把盘面**重新摆成刚体平移**再看判定：
+   * 七块统一摆到 solution+(40,-40)，平移后必须 diff=0、必须判过，
+   * 这才验的是「判定与板放在纸面哪个角落无关」。 */
+  S.pieces.forEach(p => {
+    const s = sol.find(q => q.id === p.id);
+    p.x = s.x + 40; p.y = s.y - 40;
+    p.dAngle = s.angle;
+    p.dFlipped = !!s.flipped;
+  });
+  step(16);
   D.autoJudge();
   check('整盘平移 40 单位仍判过（判定与位置无关）', !!S.win,
     'win=' + !!S.win + ' code=' + (S.fres || {}).code +

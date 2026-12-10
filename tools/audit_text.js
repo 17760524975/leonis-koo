@@ -61,12 +61,21 @@ ctx.fillText = function (txt, x, y) {
   let weight = '400', size = 0, fam = f;
   if (m && m.length === 4) { weight = m[1]; size = +m[2]; fam = m[3]; }
   else if (m) { size = +m[1]; fam = m[2]; }
-  const disp = /QiaoDisplay|ZCOOL/.test(fam);
+  /* v0.96：全游戏一套字体后，这里不再区分「展示体 / 正文体」，
+   * 改判「本体字体是否真的可用」—— 族名对 **且** 字体文件真的随包，
+   * 两个条件缺一都算回退（只看族名会骗人：配置文件里写着 QingKeBY 也能搜到，
+   * 但文件不在时浏览器/小游戏根本没这个字面，实际画的是系统宋体）。 */
+  /* v0.105：字体改回系统黑体后「不随包」才是正常态 —— 没有配置自定义字体时，
+   * 只要族名命中的是 config 里那条系统栈，就算"用对了"，不算回退。 */
+  const custom = typeof __FONT_FAM !== 'undefined' && !!__FONT_FAM;
+  const disp = custom
+    ? ((typeof __FONT_OK !== 'undefined' && __FONT_OK) && fam.indexOf(__FONT_FAM) >= 0)
+    : (typeof __FONT_STACK !== 'undefined' && fam.indexOf(__FONT_STACK) >= 0);
   const outlined = !!(lastStroke && lastStroke.txt === String(txt) &&
     Math.abs(lastStroke.x - x) < 0.01 && Math.abs(lastStroke.y - y) < 0.01);
   hits.push({
     screen: CUR, txt: String(txt).slice(0, 26), size: size, weight: weight,
-    fam: disp ? 'display' : 'body', color: String(ctx.fillStyle),
+    fam: disp ? 'story' : 'fallback', color: String(ctx.fillStyle),
     align: ctx.textAlign || 'left', outlined: outlined, x: Math.round(x), y: Math.round(y)
   });
   return rawFill(txt, x, y);
@@ -123,8 +132,20 @@ console.log('<!--JSON-->');
 console.log(JSON.stringify(hits));
 `;
 
+/* v0.96：字体文件是否真的随包 —— 注入给上面的 fillText hook 用。
+ * 不注入的话「族名写的是 QingKeBY」会让报告虚报成已用真字体。 */
+const CONFIG_FOR_AUDIT = require(path.join(ROOT, 'js', 'config.js'));
+const FONT_FILE_REL = (CONFIG_FOR_AUDIT.FONT && CONFIG_FOR_AUDIT.FONT.file) || '';
+const FONT_FILE_OK = !!FONT_FILE_REL && fs.existsSync(path.join(ROOT, FONT_FILE_REL));
+
 const tmp = path.join(__dirname, '_audit_text_run.js');
-fs.writeFileSync(tmp, head + '\n' + driver);
+/* 族名也从配置取 —— 别在检查器里写死字体名，换一次字体就要改一次判定。 */
+const FONT_FAM_NAME = (CONFIG_FOR_AUDIT.FONT && CONFIG_FOR_AUDIT.FONT.family) || '';
+fs.writeFileSync(tmp,
+  'var __FONT_OK = ' + (FONT_FILE_OK ? 'true' : 'false') + ';\n' +
+  'var __FONT_FAM = ' + JSON.stringify(FONT_FAM_NAME) + ';\n' +
+  'var __FONT_STACK = ' + JSON.stringify((CONFIG_FOR_AUDIT.FONT && CONFIG_FOR_AUDIT.FONT.body) || '') + ';\n' +
+  head + '\n' + driver);
 let out = '';
 try {
   const { spawnSync } = require('child_process');
@@ -157,7 +178,7 @@ for (const h of real) {
 }
 
 const rows = [...groups.values()].sort((a, b) =>
-  (a.fam === b.fam ? 0 : a.fam === 'display' ? -1 : 1) || (b.size - a.size) || (a.weight - b.weight));
+  (a.fam === b.fam ? 0 : a.fam === 'story' ? -1 : 1) || (b.size - a.size) || (a.weight - b.weight));
 
 if (process.argv.indexOf('--json') >= 0) {
   console.log(JSON.stringify(rows.map(r => ({ ...r, screens: [...r.screens], colors: [...r.colors] })), null, 2));
@@ -174,7 +195,7 @@ const pad = (s, n) => { s = String(s); let w = 0; for (const c of s) w += c.code
 console.log(pad('字族', 9) + pad('字重', 6) + pad('字号', 6) + pad('描边', 7) + pad('次数', 6) + pad('出现页面', 40) + '样例');
 console.log('-'.repeat(120));
 for (const r of rows) {
-  console.log(pad(r.fam === 'display' ? '展示体' : '正文体', 9) +
+  console.log(pad(r.fam === 'story' ? (FONT_FAM_NAME ? '故事体' : '系统黑体') : '回退', 9) +
     pad(r.weight, 6) + pad(r.size + 'px', 6) +
     pad(r.outlined ? '有' : '-', 7) + pad(r.n, 6) +
     pad([...r.screens].join(','), 40) +
@@ -188,3 +209,11 @@ console.log('字重全集（' + weights.length + ' 档）：' + weights.join(' /
 const fams = [...new Set(real.map(h => h.fam))];
 console.log('字族（' + fams.length + ' 种）：' + fams.join(' / '));
 console.log('描边文字：' + real.filter(h => h.outlined).length + ' 次 / 其余 ' + real.filter(h => !h.outlined).length + ' 次');
+console.log('字体文件：' + (FONT_FILE_OK
+  ? '已随包 ' + FONT_FILE_REL + '（' + (fs.statSync(path.join(ROOT, FONT_FILE_REL)).size / 1024).toFixed(0) + ' KB）'
+  : (FONT_FAM_NAME
+    ? '**缺失** ' + (FONT_FILE_REL || '(未配置)') + ' —— 当前画面落在系统回退栈上'
+    : '未随包（v0.105 起改用系统黑体，属预期）')));
+if (FONT_FAM_NAME && !FONT_FILE_OK) {
+  console.log('  ↳ 把字体文件放到该路径后重跑本脚本，字族会从「回退」变成「故事体」。');
+}

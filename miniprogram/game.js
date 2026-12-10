@@ -87,12 +87,11 @@ var storage = {
  * 全部失败 → Web Audio 合成兜底。任何一步失败都不抛异常。
  * iOS 静音键：obeyMuteSwitch 必须关掉，否则用户开静音就听不见。
  */
-var AC = null, masterGain = null, bgmGain = null, bgmSrc = null;
+var AC = null, masterGain = null;
 var buf = {}, pool = {}, poolIdx = {};
 var enabled = { sfx: true, bgm: true };
 var ducked = false, snapVoices = 0, lastTapAt = 0;
 var unlocked = false, buffersReady = false, loadedOk = 0, elementMode = false;
-var bgmStarted = false;
 
 try { if (wx.setInnerAudioOption) wx.setInnerAudioOption({ obeyMuteSwitch: false, mixWithOther: true }); } catch (e) {}
 
@@ -104,27 +103,26 @@ function initAudio() {
       masterGain = AC.createGain();
       masterGain.gain.value = 1;
       masterGain.connect(AC.destination);
-      bgmGain = AC.createGain();
-      bgmGain.gain.value = 0;
-    /* v0.7：合成 BGM 音符振幅提高后挂一道软限幅兜住瞬态，避免破音；
-     * 没有 createDynamicsCompressor 时静默回退直连。 */
-    var bgmBus = masterGain;
-    try {
-      if (AC.createDynamicsCompressor) {
-        var lim = AC.createDynamicsCompressor();
-        lim.threshold.value = -7;
-        lim.knee.value = 8;
-        lim.ratio.value = 6;
-        lim.attack.value = 0.005;
-        lim.release.value = 0.28;
-        lim.connect(masterGain);
-        bgmBus = lim;
-      }
-    } catch (e) { bgmBus = masterGain; }
-    bgmGain.connect(bgmBus);
     }
   } catch (e) { AC = null; }
 }
+
+/* v0.14.2：WebAudio 会被系统挂起 —— 回主页没声音的根因
+ *
+ * 现象：第一次进主页有音乐 → 进关卡（InnerAudioContext 播 mp3）→ 回主页静音。
+ * 原因：小游戏在原生音频起播/音频会话切换时会把 wx.createWebAudioContext 置为
+ * suspended，此时 currentTime 冻结、排进去的音符一个都不发。mp3 走的是另一套
+ * （InnerAudioContext），所以关卡那边照常有声——这就是"只有主页没音乐"的原因。
+ * 我们的代码从来没主动 suspend 过，所以只需要在"要出声"的时机确保它在 running。
+ * v0.115：合成主页曲已删，这两个函数只剩音效链路在用（play() 每次点击都叫醒）。 */
+function ensureAC() {
+  if (!AC) return false;
+  try {
+    if (AC.state === 'suspended' && AC.resume) AC.resume();
+  } catch (e) {}
+  return true;
+}
+function acRunning() { return !!(AC && AC.state === 'running'); }
 
 function tone(freq, dur, type, gain, delay, slideTo) {
   if (!AC) return;
@@ -388,264 +386,22 @@ function loadBuffers() {
   });
 }
 
-/* ---------------- v0.13 主页轻音乐（合成，零音频文件） ----------------
- * 四个声部按 8 小节谱排程：低音 / 和弦轻扫 / 八分琶音 / 主旋律，谱在 CONFIG.AUDIO.home。
- * 中间多一个闸门 homeGate 是为了"切场景立刻静音"：振荡器是提前一小节排进
- * 时间轴的，只 clearInterval 拦不住已排好的音，会再响一整小节（2.4s）。
- * 闸门归零 + 硬停振荡器，才能做到进关卡时主页曲当场消失。 */
-var HOME_OSC = [], homeGate = null, homeLead = null, homeSeq = null;
-/* v0.49：主页曲改成「按代隔离」。
+/* ---------------- v0.115：删掉 v0.13 的合成主页曲引擎 ----------------
+ * 用户 12/9：「把代码里老的音乐素材都删除掉，减少包大小」。
  *
- * v0.47 已经会在重新开闸前把上一代振荡器同步 stop()，但两代仍共用同一个
- * homeGate 和同一条 delay/feedback 回声线。快速进出主页时会出现两类残留：
- *   ① stop() 在个别基础库上只覆盖「未来 stop」，旧音符仍挂在旧时间轴上；
- *   ② 回声反馈环里的尾音不会因为 stop() 立刻消失，新代一开闸就把旧尾音放大。
- * 听感就是"两首主页曲叠在一起，过一会儿才自己好"。
+ * 这一段是 v0.13~v0.78 的主页 BGM：100 BPM 八小节、四个声部、几百行排程，
+ * 乐谱在 CONFIG.AUDIO.home。v0.79 起主页改成预渲染的 bgm_home.mp3（主包），
+ * 合成曲只留作「mp3 解码失败」的兜底 —— 两年没被走到过一次，却整段留在包里。
  *
- * 现在每一代都拥有自己的 gate / lead / delay / feedback / wet / osc；
- * homeStart() 先 flushHomeDead() 把旧代整张图断开，再建新图。旧代即使
- * stop() 没生效，也只挂在已经归零的旧 gate 上，永远不可能被新代开闸复活。 */
-var homeGen = null;          // 当前代 { osc, gate, lead, delay, fb, wet, seq, watch, stopTimer }
-var homeDying = [];          // 正在淡出、等待硬停的旧代
-
-function stopHomeGen(gen) {
-  if (!gen) return;
-  if (gen.stopTimer) { clearTimeout(gen.stopTimer); gen.stopTimer = 0; }
-  if (gen.seq && gen.seq.timer) { clearInterval(gen.seq.timer); gen.seq.timer = 0; }
-  if (gen.watch) { clearTimeout(gen.watch); gen.watch = 0; }
-  for (var i = 0; i < gen.osc.length; i++) {
-    try { gen.osc[i].stop(); } catch (e) {}
-  }
-  gen.osc = [];
-  try {
-    if (gen.gate && gen.gate.gain) {
-      if (gen.gate.gain.cancelScheduledValues) gen.gate.gain.cancelScheduledValues(0);
-      if (gen.gate.gain.setValueAtTime) gen.gate.gain.setValueAtTime(0, AC ? AC.currentTime : 0);
-      gen.gate.gain.value = 0;
-    }
-  } catch (e) {}
-  try { if (gen.gate) gen.gate.disconnect(); } catch (e) {}
-  try { if (gen.lead) gen.lead.disconnect(); } catch (e) {}
-  try { if (gen.delay) gen.delay.disconnect(); } catch (e) {}
-  try { if (gen.fb) gen.fb.disconnect(); } catch (e) {}
-  try { if (gen.wet) gen.wet.disconnect(); } catch (e) {}
-  var k = homeDying.indexOf(gen);
-  if (k >= 0) homeDying.splice(k, 1);
-}
-
-/* 把旧代彻底停掉（同步），连同回声反馈环一起断开。 */
-function flushHomeDead() {
-  var list = homeDying.slice(0);
-  homeDying = [];
-  for (var i = 0; i < list.length; i++) stopHomeGen(list[i]);
-}
-
-/* 当前这一代里还有多少音"在时间轴上"（尚未到 stop 时刻）—— 供验收断言用 */
-function homeOscLive() {
-  if (!AC || !homeGen) return 0;
-  var now = AC.currentTime, n = 0, list = homeGen.osc;
-  for (var i = 0; i < list.length; i++) {
-    if ((list[i]._end || 0) > now) n++;
-  }
-  return n;
-}
-
-/* v0.14.2：WebAudio 会被系统挂起 —— 回主页没声音的根因
- *
- * 现象：第一次进主页有音乐 → 进关卡（InnerAudioContext 播 mp3）→ 回主页静音。
- * 原因：小游戏在原生音频起播/音频会话切换时会把 wx.createWebAudioContext 置为
- * suspended，此时 currentTime 冻结、排进去的音符一个都不发。mp3 走的是另一套
- * （InnerAudioContext），所以关卡那边照常有声——这就是"只有主页没音乐"的原因。
- * 我们的代码从来没主动 suspend 过，所以只需要在"要出声"的时机确保它在 running。 */
-function ensureAC() {
-  if (!AC) return false;
-  try {
-    if (AC.state === 'suspended' && AC.resume) AC.resume();
-  } catch (e) {}
-  return true;
-}
-function acRunning() { return !!(AC && AC.state === 'running'); }
-
-/* 闸门写入：cancelScheduledValues(0) 连历史一起清（包括在飞的淡出 ramp），
- * 再补一条显式 setValueAtTime —— 只写 .value 在某些实现里会被旧 ramp 覆盖，
- * 结果就是"闸门永远停在 0"，听起来同样是没声音。 */
-function gateTo(v) {
-  if (!homeGate || !AC) return;
-  var g = homeGate.gain;
-  try {
-    if (g.cancelScheduledValues) g.cancelScheduledValues(0);
-    if (g.setValueAtTime) g.setValueAtTime(v, AC.currentTime);
-    g.value = v;
-  } catch (e) { try { g.value = v; } catch (e2) {} }
-}
-
-/* 新建一代完整的音频图。注意这里绝不能复用旧 gate / delay ——
- * 复用就是 v0.47 仍然会叠回声的根因。 */
-function createHomeGen() {
-  if (!AC) return null;
-  var gen = { osc: [], gate: null, lead: null, delay: null, fb: null, wet: null,
-    seq: null, watch: 0, stopTimer: 0 };
-  try {
-    gen.gate = AC.createGain();
-    gen.gate.gain.value = 0;
-    gen.gate.connect(bgmGain);
-    var E = (CONFIG.AUDIO.home && CONFIG.AUDIO.home.echo) || {};
-    gen.lead = AC.createGain();
-    gen.lead.gain.value = 1;
-    gen.lead.connect(gen.gate);
-    if (AC.createDelay && E.delay) {
-      gen.delay = AC.createDelay(1.0);
-      gen.fb = AC.createGain();
-      gen.wet = AC.createGain();
-      gen.delay.delayTime.value = E.delay;
-      gen.fb.gain.value = E.feedback || 0.24;
-      gen.wet.gain.value = E.wet || 0.22;
-      gen.lead.connect(gen.delay);
-      gen.delay.connect(gen.fb); gen.fb.connect(gen.delay);
-      gen.delay.connect(gen.wet); gen.wet.connect(gen.gate);
-    }
-  } catch (e) {
-    stopHomeGen(gen);
-    return null;
-  }
-  return gen;
-}
-
-function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
-
-/* 单个泛音：线性起音 + 指数衰减 —— 木琴/音盒的"颗粒"就来自这个包络 */
-function homePartial(freq, at, dur, peak, type, attack, dest) {
-  var o = AC.createOscillator(), g = AC.createGain();
-  o.type = type;
-  o.frequency.value = freq;
-  var a = Math.max(0.003, attack || 0.006);
-  var d = Math.max(dur, a + 0.03);
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.linearRampToValueAtTime(peak, at + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + d);
-  o.connect(g); g.connect(dest || homeGate);
-  o.start(at); o.stop(at + d + 0.05);
-  o._end = at + d + 0.05;
-  HOME_OSC.push(o);
-  /* v0.47：主页放久了 HOME_OSC 只增不减（每个音都自己停下了，但引用还留着）。
-   * 超过 300 个就按"是否已经响完"清一遍，长驻主页也不会几百个对象不释放。 */
-  if (HOME_OSC.length > 300) {
-    var keep = [], nowT = AC.currentTime;
-    for (var pi = 0; pi < HOME_OSC.length; pi++) {
-      if ((HOME_OSC[pi]._end || 0) > nowT) keep.push(HOME_OSC[pi]);
-    }
-    HOME_OSC = keep;
-    if (homeGen) homeGen.osc = keep;   // 当前代也要指向新数组，否则 stop 漏掉后来的音
-  }
-}
-function homeMallet(freq, at, dur, peak, dest) {
-  homePartial(freq, at, dur, peak, 'sine', 0.006, dest);
-  homePartial(freq * 4.02, at, dur * 0.26, peak * 0.14, 'sine', 0.004, dest);
-}
-function hJit(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); }
-
-function homeBar(bar, t0, beat) {
-  var H = CONFIG.AUDIO.home, P = H.prog, i = bar % P.length;
-  var ch = P[i], g = H.gain || {};
-  homePartial(mtof(ch.b), t0, beat * 1.7, g.bass || 0.17, 'triangle', 0.012);
-  homePartial(mtof(ch.b), t0 + beat * 2, beat * 1.5, (g.bass || 0.17) * 0.82, 'triangle', 0.012);
-  for (var c = 0; c < ch.ch.length; c++) {
-    homePartial(mtof(ch.ch[c]), t0 + c * 0.02, beat * 1.6, g.chord || 0.05, 'triangle', 0.02);
-  }
-  var arp = H.arp || [0, 1, 2, 1];
-  for (var k = 0; k < 8; k++) {
-    var idx = arp[k % arp.length];
-    var m = idx === 3 ? ch.ch[0] + 12 : ch.ch[idx];
-    var v = (g.arp || 0.085) * (0.85 + 0.3 * hJit(bar * 8 + k));
-    homeMallet(mtof(m), t0 + k * beat / 2 + hJit(bar * 8 + k + 99) * 0.006, beat * 0.55, v);
-  }
-  var mel = H.melody || [], mb = bar % P.length;
-  for (var q = 0; q < mel.length; q++) {
-    var n = mel[q];
-    if (n[0] !== mb) continue;
-    homeMallet(mtof(n[2]), t0 + n[1] * beat, n[3] * beat * 1.15, g.lead || 0.125, homeLead);
-  }
-}
-
-function homeStart() {
-  if (!AC || !enabled.bgm) return;
-  ensureAC();                                   // 系统可能把 WebAudio 挂了，先叫醒
-  /* 已在放：只同步音量，绝不再排一代。 */
-  if (homeGen && homeGen.seq) { applyBgmGain(); return; }
-  /* 异常残留（gen 在但 seq 没了）：先硬停，避免它挡住新代。 */
-  if (homeGen) homeStop(false);
-  var H = CONFIG.AUDIO.home;
-  if (!H || !H.prog) return;
-  /* 新代开建之前，把旧代连同回声反馈环彻底断开。
-   * 这一步是新旧两代不共用 gate/delay 的关键：即使旧 stop() 没生效，
-   * 旧音符也只挂在旧 gate 上，而旧 gate 已经是 0 且已 disconnect。 */
-  flushHomeDead();
-  var gen = createHomeGen();
-  if (!gen) return;
-  homeGen = gen; HOME_OSC = gen.osc; homeGate = gen.gate; homeLead = gen.lead;
-  gateTo(1);
-  var beat = 60 / (H.bpm || 100), bar = beat * 4;
-  var seq = gen.seq = { bar: 0, nextT: AC.currentTime + 0.04, timer: 0, watch: 0 };
-  homeSeq = seq;
-  var tick = function () {
-    if (!homeGen || homeGen.seq !== seq || !AC) return;
-    if (!acRunning()) {                          // 挂起时时钟是冻的，别拿它算时刻
-      ensureAC();
-      return;
-    }
-    /* 从挂起里醒来时时钟可能跳过一段：落后太多就重新对表，避免一次性补放一堆音 */
-    if (seq.nextT < AC.currentTime - 0.25) seq.nextT = AC.currentTime + 0.05;
-    var horizon = AC.currentTime + bar * 0.98 + 0.05, guard = 0;
-    while (seq.nextT < horizon && guard++ < 4) {
-      homeBar(seq.bar, seq.nextT, beat);
-      seq.nextT += bar; seq.bar++;
-    }
-  };
-  tick();
-  seq.timer = setInterval(tick, 400);
-  /* 健康检查：600ms 后如果还没醒（有些机型 resume 会被静默拒），再叫一次；
-   * 闸门若被旧的淡出 ramp 拖到接近 0，也顺手拉回来。 */
-  seq.watch = setTimeout(function () {
-    if (!homeGen || homeGen.seq !== seq) return;
-    if (!acRunning()) ensureAC();
-    try {
-      if (gen.gate.gain.value < 0.5) gateTo(1);
-    } catch (e) {}
-  }, 600);
-  gen.watch = seq.watch;
-  applyBgmGain();
-}
-
-function homeStop(soft) {
-  var gen = homeGen;
-  if (gen) {
-    if (gen.seq && gen.seq.timer) { clearInterval(gen.seq.timer); gen.seq.timer = 0; }
-    if (gen.watch) { clearTimeout(gen.watch); gen.watch = 0; }
-    gen.seq = null;
-  }
-  homeGen = null; homeSeq = null; HOME_OSC = [];
-  homeGate = null; homeLead = null;
-  /* 比当前代更早的残留先全部清掉 */
-  flushHomeDead();
-  if (!gen || !AC) return;
-  /* soft=true：进关卡时主页曲淡出 150ms，给 mp3 一点缓冲时间。
-   * 硬切（30ms）会先静音一两百毫秒，听感就是"音乐没了"；
-   * 关音乐 / 切后台仍然用硬切，那两处不需要过渡。 */
-  var ramp = soft ? 0.15 : 0.03;
-  try {
-    var g = gen.gate.gain, cur = g.value;
-    if (g.cancelScheduledValues) g.cancelScheduledValues(0);   // 清历史，含上一次淡出
-    if (g.setValueAtTime) g.setValueAtTime(cur, AC.currentTime);
-    g.linearRampToValueAtTime(0, AC.currentTime + ramp);
-  } catch (e) { try { if (gen.gate) gen.gate.gain.value = 0; } catch (e2) {} }
-  /* 这一代挂进 homeDying，等淡出走完再停。它的 gate 和 delay 都是自己的，
-   * 新代开闸不会把它重新放出来；homeStart() 若在淡出中到来，会先 flush 掉它。 */
-  homeDying.push(gen);
-  gen.stopTimer = setTimeout(function () {
-    gen.stopTimer = 0;
-    stopHomeGen(gen);
-  }, soft ? 190 : 60);
-}
+ * 一并清掉的东西：
+ *   · HOME_OSC / homeGate / homeLead / homeSeq / homeGen / homeDying 这一套状态；
+ *   · stopHomeGen / flushHomeDead / gateTo / createHomeGen / homeTone /
+ *     homeMallet / homeBar / homeStart / homeStop 这十来个函数；
+ *   · WebAudio 侧的 bgmGain 总线（连同只服务它的软限幅）；sfx 走 masterGain，
+ *     不受影响。
+ * 行为变化只有一处：主页 mp3 解码失败时不再退回合成曲，而是安静（原来那种
+ * 兜底本身听着就不是曲子）。要恢复旧行为，git 里 v0.114 的这段代码完整可查。
+ */
 
 /* ---------------- 关卡 mp3：每首一个 InnerAudioContext，解锁时建好预载 ----------------
  * 切曲 = 暂停旧的 + 播新的，同步完成；实例在解锁时就建好并设 src，
@@ -653,7 +409,6 @@ function homeStop(soft) {
  * v0.62：4 首 mp3 搬进分包 audio-pkg/，上面这套逻辑不变，只在「拿路径」处加一道闸门。
  */
 var BGM_CTX = {}, curCtx = null, bgmScene = 'home', bgmFileNow = '';
-var homeFallbackTried = false;   // v0.79：主页 mp3 失败只回退一次，避免反复重试
 
 /* v0.62 音频分包闸门 —— BGM 占旧主包 2.0MB / 63%，是「关卡扩不动」的真正原因。
  * 现在主包只装短音效，mp3 全部在 audio-pkg/ 里按需下载：
@@ -731,14 +486,10 @@ function ctxFor(file) {
       if (enabled.bgm && bgmFileNow === file && a.paused) { try { a.play(); } catch (e) {} }
     });
     if (a.onError) a.onError(function (e) {
+      /* v0.115：原来这里会退回 WebAudio 合成曲兜底，合成引擎已随「清老素材」删除，
+       * 现在只记错误码。主页曲在主包、本地 mp3，解码失败概率极低；
+       * 真失败了就是安静，不再播一首不是曲子的兜底音。 */
       a._err = (e && (e.errMsg || e.errCode)) || 'audio error';
-      /* v0.79：主页曲解码/加载失败时不静音，退回 WebAudio 合成曲兜底。
-       * 合成曲需要 AC 已经 running（用户手势之后才会有），所以只在满足时起，
-       * 否则保持安静等 onDown 里的 unlock。 */
-      if (isMainBgm(file) && !homeFallbackTried) {
-        homeFallbackTried = true;
-        try { if (unlocked && enabled.bgm && bgmScene === 'home' && acRunning()) homeStart(); } catch (e2) {}
-      }
     });
   } catch (e) { return null; }
   BGM_CTX[file] = a;
@@ -764,6 +515,17 @@ function preloadBgm() {
   var lv = (CONFIG.AUDIO.bgm && CONFIG.AUDIO.bgm.lv) || [];
   for (var i = 0; i < lv.length; i++) ctxFor(lv[i]);
 }
+/* v0.116：进出关卡「一律从头起播」 --------------------------------------
+ * 用户 12/9 第 4 条：「进入关卡音乐从新开始播放，退出关卡回到主页或列表页
+ * 主页音乐也从新开始播放，不需要接着上次进度播放」。
+ *
+ * v0.115 那版把这句话读反了 —— 做成了「位置记账、接着上次放」，
+ * 所以这一版把 BGM_POS / 心跳 / resumePos 整套删掉，回到「每次切场景 seek(0)」。
+ *
+ * 为什么不能只靠 pause()/play()：pause 名义上保留位置，主页曲在主包、关卡曲在
+ * 分包，来回切是两个实例换焦点，平台给旧实例一次 stop 之后更是什么都不剩。
+ * 与其赌底层，不如每次起播前显式把位置按回 0（见 startCtx）。
+ */
 function pauseAll(except) {
   for (var k in BGM_CTX) {
     if (!Object.prototype.hasOwnProperty.call(BGM_CTX, k)) continue;
@@ -786,26 +548,18 @@ function trimOf(key) {
 function applyBgmGain() {
   var v = bgmTarget();
   if (curCtx) { try { curCtx.volume = Math.max(0, Math.min(1, v * trimOf(bgmFileNow))); } catch (e) {} }
-  if (bgmGain && AC) {
-    try {
-      if (bgmGain.gain.cancelScheduledValues) bgmGain.gain.cancelScheduledValues(AC.currentTime);
-      bgmGain.gain.value = v * trimOf('home');
-    } catch (e) {}
-  }
 }
 function bgmPlay(key) {
   var file = bgmFile(key);
-  if (!file) {                                  // 主页/关卡列表：合成轻音乐
+  if (!file) {                                  // 配置里没给文件：安静（合成兜底已删）
     pauseAll(null);
     curCtx = null; bgmFileNow = '';
-    homeStart();
     return;
   }
-  /* v0.62：分包还没就绪 —— 先让主页合成曲继续响着，别提前把音乐掐成静音。
+  /* v0.62：分包还没就绪 —— 先让当前那首继续响着，别提前把音乐掐成静音。
    * 分包成功回调里会再调一次 bgmPlay(bgmScene) 补播。
    * v0.79：主页曲在主包，不该等分包。 */
   if (!isMainBgm(file) && !bgmPkgReady()) { loadBgmPkg(); return; }
-  homeStop(true);                               // 进关卡：主页曲淡出 150ms 让位给 mp3
   var a = ctxFor(file);
   if (!a) return;
   /* 同一首已经在放就别重头开始——1~5 关都是 lv1，换关不该把音乐倒回去 */
@@ -816,8 +570,6 @@ function bgmPlay(key) {
   }
   pauseAll(a);
   curCtx = a; bgmFileNow = file;
-  /* v0.14.1：不再 seek(0)。新建的实例本来就在 0，seek 在还没 canplay 时会触发
-   * 一次多余的解码；而回到同一首时"接着放"比"倒回开头"更不容易听出接缝。 */
   try { a.volume = Math.min(1, bgmTarget() * trimOf(file)); } catch (e) {}
   startCtx(a, file);
 }
@@ -832,8 +584,21 @@ function armWatch(a, file) {
     if (a.paused) { try { a.play(); } catch (e) {} }
   }, 300);
 }
+/* v0.116：每次起播都「回到第 0 秒再放」。
+ *   · 先 seek(0)：实例可能停在上一轮的中途（换场景时 pauseAll 只暂停不归零），
+ *     不按回去就会接着那半句往下放 —— 用户 12/9 第 4 条要的正是「不要接着播」；
+ *   · 再 play()；
+ *   · 120ms 后核对一次：个别机型在暂停态下 seek 不落地，这时位置还在老地方，
+ *     补一次 seek(0)。只补一次，不做无限重试。
+ * 注意反过来也成立：这里绝不能「按记录的位置 seek」——那是 v0.115 的做法，
+ * 用户已经明确否掉。 */
 function startCtx(a, file) {
+  try { a.seek(0); } catch (e) {}
   try { a.play(); } catch (e) {}
+  setTimeout(function () {
+    if (!a || bgmFileNow !== file || a.paused) return;
+    try { if (a.currentTime > 0.6) a.seek(0); } catch (e) {}
+  }, 120);
   armWatch(a, file);
 }
 function bgmSetScene(key) {
@@ -847,7 +612,6 @@ function bgmSetScene(key) {
  * 不用 setScene('home')：那会把主页曲放起来，比关卡曲还吵。 */
 function bgmHalt() {
   pauseAll(null);
-  homeStop(false);
   curCtx = null; bgmFileNow = '';
 }
 /* 第一次用户手势（解锁音频）后进入：主页直接起播 */
@@ -891,8 +655,13 @@ function playSfx(name) {
   /* v0.48：sfx_timeup 与 sfx_win 同属情绪表达，任何音效风格下都直接走合成 */
   /* v0.92：sfx_coin 也走素材播放 —— 它只在结算页响一次，
    * 没有对应的合成实现，跟风格走会变成静音。 */
+  /* v0.97：sfx_yes 是预制人声，同样只走素材 —— 合成器里没有它，
+   * 一旦落到 synth[name] 分支就是静音。 */
+  /* v0.99：sfx_mul（10 倍奖励的翻倍音）也是预渲染素材，合成器里没有它。 */
+  /* v0.111：sfx_perfect（三星通关的「Perfect!」）同样是预制人声。 */
   if (sfxStyleKey === 'wood' || name === 'sfx_win' || name === 'sfx_timeup' ||
-      name === 'sfx_coin') {
+      name === 'sfx_coin' || name === 'sfx_yes' || name === 'sfx_mul' ||
+      name === 'sfx_perfect') {
     if (buf[name] && AC) {
       try {
         var s = AC.createBufferSource();
@@ -934,7 +703,7 @@ var audio = {
     if (!bgm) {
       /* 关音乐：先撤看门狗再停，否则 300ms 后的重播会把刚关掉的又放起来 */
       if (curCtx && curCtx._watch) { clearTimeout(curCtx._watch); curCtx._watch = null; }
-      pauseAll(null); curCtx = null; bgmFileNow = ''; homeStop();
+      pauseAll(null); curCtx = null; bgmFileNow = '';
     } else if (unlocked) bgmPlay(bgmScene);
     applyBgmGain();
   },
@@ -949,7 +718,7 @@ var audio = {
   setVisible: function (v) {
     if (!v) {
       if (curCtx && curCtx._watch) { clearTimeout(curCtx._watch); curCtx._watch = null; }
-      pauseAll(null); homeStop();               // 切后台：两边都停，别继续排程
+      pauseAll(null);                           // 切后台：全停（位置已记账，回前台接着放）
     } else if (unlocked && enabled.bgm) {
       ensureAC();                             // 切后台也可能被挂起
       bgmPlay(bgmScene);
@@ -965,17 +734,20 @@ var audio = {
 audio.bgmInfo = function () {
   var n = 0, k;
   for (k in BGM_CTX) if (BGM_CTX[k] && BGM_CTX[k].paused === false) n++;
+  var a = BGM_CTX[bgmFileNow];
   return {
-    scene: bgmScene, home: !!homeGen,
-    gate: homeGen && homeGen.gate && homeGen.gate.gain ? homeGen.gate.gain.value : null,
-    gain: bgmGain && bgmGain.gain ? bgmGain.gain.value : null,
+    scene: bgmScene,
+    /* v0.115：合成主页曲引擎已删（清老素材），这三个字段只为兼容验收脚本保留：
+     * home 恒 false —— verify_audio 的「没走合成路径」断言因此仍然成立。 */
+    home: false, gate: null, gain: null,
     file: bgmFileNow, playing: n, ctxs: Object.keys(BGM_CTX).length,
     volume: curCtx ? curCtx.volume : null, paused: curCtx ? curCtx.paused : null,
     preloaded: bgmPreloaded, ac: AC ? AC.state : null,
-    /* v0.49：主页曲的"代际"健康度。
-     * live = 当前代还在时间轴上的音符数；
-     * dead = 仍在淡出的旧代数（每代都有独立 gate/delay，正常应很快归 0）。 */
-    live: homeOscLive(), dead: homeDying.length
+    /* v0.116：位置不再记账（进出关卡一律从头）。cur = 实例此刻的 currentTime，
+     * seeks = 这个实例被 seek 过几次 —— 验收据此断言「切场景后确实按回了 0」。 */
+    cur: (a && typeof a.currentTime === 'number') ? a.currentTime : null,
+    seeks: (a && a._seeks) || 0,
+    live: 0, dead: 0
   };
 };
 globalThis.__audio = audio;
@@ -987,23 +759,91 @@ function vibrate(ms) {
 
 /* ---------------- 图片（素材未到位则跳过） ---------------- */
 var images = {};
-/* v0.77：加进度回调 —— 启动页按「已到几张 / 共几张」推进度条 */
+/* v0.117：加载页进度改成「真加载」-------------------------------------------
+ * 用户 12/10 第 1 条：「第一次进入游戏的加载页需要把进度条的加载和游戏资源加载
+ * 做成真实的，现在加载页很快就过了，很不真实」。
+ *
+ * 旧实现是 24 张图**并行**、每张算 1/24：快机上 150ms 全到齐，进度条一瞬到底；
+ * 然后靠 BOOT_ART.holdMs 干等 1.4 秒 —— 观感当然假。
+ *
+ * 现在分四段**串行**，每段都是一个真实阶段，段内按张数推进（标注也换成阶段名）：
+ *   ① 木盒    boot_bg                     0.00 → 0.14  没有它连加载页都画不出来
+ *   ② 主界面  logo / home_bg / 全部图标    0.14 → 0.46  进主页要用的全在这一段
+ *   ③ 卡纸    六张底板 + 对局墙 + 奖牌小手  0.46 → 0.78  进关卡要用的
+ *   ④ 预热    逐张缩到 8×8 离屏画一遍      0.78 → 1.00
+ * 第④段为什么是「真」的：离屏 drawImage 会强制解码并建纹理，正是首帧卡顿的来源；
+ * 20 多张全部预热掉之后，进主页/进对局的第一帧不会再顿一下。这一段不是 sleep。
+ * 段与段之间 setTimeout(0) 让出一帧，进度条才会「一格一格」地走。
+ *
+ * 兜底：8 秒看门狗。某张图既不 load 也不 error（极少见）时也要能进游戏 ——
+ * 宁可缺一张图，绝不能卡死在加载页。
+ */
 function loadArt(done, onp) {
   if (!CONFIG.ART.enabled) { done(); return; }
-  var keys = Object.keys(CONFIG.ART.files);
-  var left = keys.length, total = keys.length, finished = false;
-  function tick() { if (onp) { try { onp((total - left) / total); } catch (e) {} } }
+  var all = Object.keys(CONFIG.ART.files);
+  if (!all.length) { done(); return; }
+  var bootKeys = all.filter(function (k) { return k === 'boot_bg'; });
+  var rest = all.filter(function (k) { return k !== 'boot_bg'; });
+  var homeKeys = rest.filter(function (k) { return k === 'logo' || k === 'home_bg' || /^ic_/.test(k); });
+  var playKeys = rest.filter(function (k) { return homeKeys.indexOf(k) < 0; });
+  var PH = [
+    { keys: bootKeys, w: 0.14, label: '正在打开木盒…' },
+    { keys: homeKeys, w: 0.32, label: '正在加载主界面…' },
+    { keys: playKeys, w: 0.32, label: '正在准备卡纸…' }
+  ];
+  var finished = false;
   function finish() { if (finished) return; finished = true; done(); }
-  if (!left) { done(); return; }
-  keys.forEach(function (k) {
+  function report(v, label) { if (onp) { try { onp(v, label); } catch (e) {} } }
+  var watchdog = setTimeout(finish, 8000);
+
+  var pi = 0;
+  function phase() {
+    if (finished) return;
+    if (pi >= PH.length) { warm(); return; }
+    var ph = PH[pi], keys = ph.keys, total = keys.length;
+    var base = 0, i;
+    for (i = 0; i < pi; i++) base += PH[i].w;
+    if (!total) { pi++; phase(); return; }
+    var left = total, moved = false;
+    function tick() {
+      report(base + ph.w * (total - left) / total, ph.label);
+    }
+    function oneDone() {
+      if (moved) return;
+      left--; tick();
+      if (!left) { moved = true; pi++; setTimeout(phase, 0); }
+    }
+    tick();
+    keys.forEach(function (k) {
+      try {
+        var img = wx.createImage();
+        img.onload = function () { images[k] = img; oneDone(); };
+        img.onerror = oneDone;
+        img.src = (CONFIG.ART.base + CONFIG.ART.files[k]).replace(/^\.\//, '');
+      } catch (e) { oneDone(); }
+    });
+  }
+
+  /* ④ 预热：真解码 + 建纹理，不是 sleep */
+  function warm() {
+    var keys = Object.keys(images), i = 0, g2 = null, cv = null;
     try {
-      var img = wx.createImage();
-      img.onload = function () { images[k] = img; left--; tick(); if (!left) finish(); };
-      img.onerror = function () { left--; tick(); if (!left) finish(); };
-      img.src = (CONFIG.ART.base + CONFIG.ART.files[k]).replace(/^\.\//, '');
-    } catch (e) { left--; tick(); if (!left) finish(); }
-  });
-  setTimeout(finish, 2000);
+      cv = wx.createCanvas();
+      cv.width = 8; cv.height = 8;
+      g2 = cv.getContext('2d');
+    } catch (e) { g2 = null; }
+    function next() {
+      if (finished) return;
+      if (i >= keys.length) { report(1, '正在校验画面…'); clearTimeout(watchdog); finish(); return; }
+      var im = images[keys[i++]];
+      if (g2) { try { g2.clearRect(0, 0, 8, 8); g2.drawImage(im, 0, 0, 8, 8); } catch (e) {} }
+      report(0.78 + 0.22 * i / Math.max(1, keys.length), '正在校验画面…');
+      setTimeout(next, 0);
+    }
+    next();
+  }
+
+  phase();
 }
 
 /* ---------------- 触摸 ---------------- */
@@ -1054,19 +894,59 @@ try {
   if (wx.onShow) wx.onShow(function () { if (unlocked && enabled.bgm) loadBgmPkg(); });
 } catch (e) {}
 
-/* ---------------- v0.76 展示字体 ----------------
- * 站酷快乐体子集（assets/fonts/qiao-display.ttf，约 244KB，SIL OFL 1.1）。
- * wx.loadFont 是同步注册、返回可用的字体族名；拿到后写回 CONFIG.FONT.display，
- * core 的 font() 每次都现取这个字符串，所以下一帧就是新字体。
- * 失败（基础库不支持 / 文件缺失）就保持圆体回退栈，不会画成豆腐块。 */
+/* ---------------- v0.105 字体：回到系统黑体 ----------------
+ * v0.96 曾用 wx.loadFont 随包加载开源楷体（霞鹜文楷 GB）。用户 12/4 要求撤回：
+ * 「还是把字体改为默认的黑体，删除下载的开源字体」。
+ * 现在 CONFIG.FONT.file 为空串 → 整段加载直接跳过，栈落在苹方 / 思源黑 / 雅黑上，
+ * 主包也少 305KB。将来若要再嵌字体，把 file/family 填回 config 即可，这段留着。 */
 try {
-  var _fontFile = (CONFIG.FONT && CONFIG.FONT.file) || 'assets/fonts/qiao-display.ttf';
-  var _fontFam = wx.loadFont ? wx.loadFont(_fontFile) : '';
-  if (_fontFam) CONFIG.FONT.display = '"' + _fontFam + '",' + CONFIG.FONT.displayFallback;
+  var _fontFile = CONFIG.FONT && CONFIG.FONT.file;
+  if (_fontFile && wx.loadFont) {
+    var _fontFam = wx.loadFont(_fontFile);
+    if (_fontFam) {
+      var _fontStack = '"' + _fontFam + '",' + CONFIG.FONT.displayFallback;
+      CONFIG.FONT.story = _fontStack;
+      CONFIG.FONT.body = _fontStack;
+      CONFIG.FONT.display = _fontStack;
+    }
+  }
 } catch (e) {}
+
+/* ---------------- v0.120 隐私授权 ---------------- */
+/* 关系链（好友榜）是隐私接口。小游戏侧的正确姿势：
+ *   1) MP 后台「设置-服务内容声明-用户隐私保护指引」里声明「微信朋友关系」；
+ *   2) MP 后台「设置-基本设置-隐私授权弹窗」开启官方弹窗组件；
+ *   3) 主域在调隐私接口之前先 wx.requirePrivacyAuthorize 拉一次授权。
+ * 第 3 步就是我们这里做的：成功 → 好友榜照常读；失败 → 也照常进去，
+ * 由子域把「没同意授权」的原因画在榜上（比一片空白强）。
+ * 会话内只申请一次，玩家拒绝后不再反复弹。 */
+var privacyApi = (function () {
+  var asked = false, ok = false;
+  return {
+    ensure: function (cb) {
+      cb = cb || function () {};
+      if (asked) return cb(ok);
+      if (typeof wx === 'undefined' || !wx.requirePrivacyAuthorize) {
+        asked = true; ok = true; return cb(true);       // 老基础库没有这套接口
+      }
+      try {
+        wx.requirePrivacyAuthorize({
+          success: function () { asked = true; ok = true; cb(true); },
+          fail: function () { asked = true; ok = false; cb(false); },
+          complete: function () {}
+        });
+      } catch (e) { asked = true; ok = true; cb(true); }
+    },
+    /* 调试/验收用 */
+    state: function () { return { asked: asked, ok: ok }; }
+  };
+})();
 
 /* ---------------- 启动 ---------------- */
 function boot() {
+  /* v0.111：邀请有礼和云存档共用同一个云实例（两次 createCloud 会各自持有一份
+   * openid / 昵称缓存，登出登录后会不一致）。 */
+  var cloudApi = cloudLib.createCloud();
   var game = core({
     ctx: ctx,
     size: viewportSize,
@@ -1083,30 +963,100 @@ function boot() {
     images: images,
     /* v0.77：先停在启动页，等图片就绪再进主页 */
     boot: true,
-    cloud: cloudLib.createCloud(),           // 没配 CLOUD.envId 时 enabled() 返回 false
+    cloud: cloudApi,                         // 没配 CLOUD.envId 时 enabled() 返回 false
+    /* v0.120：隐私授权闸门。好友榜读的是微信关系链，属于隐私接口 ——
+     * 用户没点过同意时子域里的 getFriendCloudStorage 直接失败
+     *（errno 104 / 1025 / 1026，报错原文是「please go to mp ... announce your privacy」）。
+     * 子域没有 requirePrivacyAuthorize，只能主域在拉起好友榜之前申请一次：
+     * 后台开启「设置-基本设置-隐私授权弹窗」后，这一步弹的就是官方弹窗。 */
+    privacy: privacyApi,
+    /* v0.111：邀请有礼改成真邀请 —— 这四个方法全部落到云函数 player 的
+     * ivcode / ivbind / ivreport / ivstat。云不可用时回调 err，core 降级显示文案，
+     * **不再有任何本地计时模拟**（v0.41~v0.110 那套 60 秒自动 +1 已删）。 */
+    invite: {
+      code: function (cb) { cloudApi.inviteCode(cb); },
+      bind: function (code, cb) { cloudApi.inviteBind(code, cb); },
+      report: function (cb) { cloudApi.inviteReport(cb); },
+      stat: function (cb) { cloudApi.inviteStat(cb); }
+    },
     profile: profileLib.createProfile(),     // v0.14：微信昵称/头像（不可用时 core 自动降级）
     friend: friendLib.createFriend(),        // v0.18：好友榜（开放数据域，不可用时降级文案）
     ad: adLib.createAd(),                    // 没配 unitId 时 banner 空操作、rewarded 不存在
     share: function (opt) {                   // v0.5 邀请有礼 / v0.8 分享成品图案
       opt = opt || {};
       var title = opt.title || '方寸巧拼 · 一起来拼图！';
+      /* v0.111：邀请分享必须带 ?iv=<我的邀请码> —— 好友点开时 game.js 从
+       * getLaunchOptionsSync().query 取回它交给 core.bindInvite，云端据此建关系。
+       * 不带码的分享（作品卡）照旧，只是不能用来计入邀请。 */
+      var ivq = opt.invite ? ('iv=' + encodeURIComponent(opt.invite)) : '';
       var doShare = function (imageUrl) {
         try {
-          wx.shareAppMessage(imageUrl ? { title: title, imageUrl: imageUrl } : { title: title });
+          var o = { title: title };
+          if (imageUrl) o.imageUrl = imageUrl;
+          /* v0.118：图位编号 —— 官方规则 imageUrl 与 imageUrlId 同时存在时
+           * imageUrl 优先，所以作品卡（capture）不受影响；邀请分享没有 imageUrl，
+           * 这里才轮到后台那张固定图。 */
+          if (opt.imageUrlId) o.imageUrlId = opt.imageUrlId;
+          /* v0.118：邀请码与关卡参数可以同时存在（一次分享既是拉新也是作品卡），
+           * 旧版 `if (ivq) o.query = ivq` 会把 opt.query 直接覆盖掉。
+           * 官方要求格式是 key1=val1&key2=val2，这里拼起来而不是二选一。 */
+          var q = [];
+          if (ivq) q.push(ivq);
+          if (opt.query) q.push(opt.query);
+          if (q.length) o.query = q.join('&');
+          wx.shareAppMessage(o);
         } catch (e) {}
       };
-      /* v0.8：分享成品图案时把当前画面（结算页）截成图片一起转发。
-       * toTempFilePath 是画布实例方法；老基础库没有就退回纯文字分享。 */
-      if (opt.capture && canvas && canvas.toTempFilePath) {
-        try {
-          canvas.toTempFilePath({
-            x: 0, y: 0, width: canvas.width, height: canvas.height,
-            destWidth: 500, destHeight: Math.round(500 * canvas.height / Math.max(1, canvas.width)),
-            success: function (res) { doShare(res.tempFilePath); },
-            fail: function () { doShare(null); }
-          });
-          return;
-        } catch (e) { /* 落到纯文字 */ }
+      /* 兜底（v0.8 老路）：整屏截图。只在「作品卡」画不出来时才用。 */
+      var screenShare = function () {
+        if (canvas && canvas.toTempFilePath) {
+          try {
+            canvas.toTempFilePath({
+              x: 0, y: 0, width: canvas.width, height: canvas.height,
+              destWidth: 500, destHeight: Math.round(500 * canvas.height / Math.max(1, canvas.width)),
+              success: function (res) { doShare(res.tempFilePath); },
+              fail: function () { doShare(null); }
+            });
+            return true;
+          } catch (e) { /* 落到纯文字 */ }
+        }
+        return false;
+      };
+      /* v0.105：分享「拼好的图案」改成单独画一张 5:4 作品卡 —— 图案居中放大，
+       * 不再是"整个结算页的截图（面板压着棋盘、图案只露半截）"。
+       * 版式在 core.paintShareCard 里，这里只负责给一块离屏画布 + 导出临时文件。
+       * wx.createCanvas() 在离屏画布上画、wx.canvasToTempFilePath 传 canvas 参数，
+       * 都需要基础库 2.7.0+；任何一步不成立就退回老的整屏截图。 */
+      if (opt.capture) {
+        var CARD_W = 500, CARD_H = 400, SS = 2;      // 2 倍出图 = 1000×800，压缩后 ~100KB
+        var cardShare = function () {
+          var g = globalThis.__game;
+          if (!g || !g.paintShareCard || !wx.createCanvas || !wx.canvasToTempFilePath) return false;
+          var off, oc;
+          try {
+            off = wx.createCanvas();
+            off.width = CARD_W * SS; off.height = CARD_H * SS;
+            oc = off.getContext('2d');
+            if (!oc) return false;
+            g.paintShareCard(oc, CARD_W * SS, CARD_H * SS);
+          } catch (e) { return false; }
+          try {
+            wx.canvasToTempFilePath({
+              canvas: off,
+              x: 0, y: 0, width: CARD_W * SS, height: CARD_H * SS,
+              destWidth: CARD_W * SS, destHeight: CARD_H * SS,
+              fileType: 'jpg', quality: 0.92,
+              success: function (res) {
+                if (res && res.tempFilePath) doShare(res.tempFilePath);
+                else if (!screenShare()) doShare(null);
+              },
+              fail: function () { if (!screenShare()) doShare(null); }
+            });
+          } catch (e) { return false; }
+          return true;
+        };
+        if (cardShare()) return;
+        if (screenShare()) return;
       }
       doShare(null);
     },
@@ -1115,6 +1065,28 @@ function boot() {
   });
   game.init();
   globalThis.__game = game;
+  /* v0.111：从分享卡片进来时把邀请码交给 core（云登录是异步的，
+   * core 会先记下、登录成功后自己补绑，见 bindInvite / CLOUD.init）。 */
+  /* v0.118：分享落地。分享卡里带的参数有两类，都从 query 里取：
+   *   iv         邀请码 → core.bindInvite（v0.111）
+   *   lv / s     关卡号 + 数据集 → core.openSharedLevel（v0.118「点开就拼这一关」）
+   * 冷启动读 getLaunchOptionsSync()，热启动（已在后台被卡片唤起）读 onShow(res)。
+   * 两路共用这一个函数，免得两边解析口径漂移。 */
+  var applyLaunchQuery = function (query) {
+    if (!query) return;
+    if (query.iv) { try { game.bindInvite(String(query.iv)); } catch (e) {} }
+    if (query.lv) {
+      try { game.openSharedLevel(query.s ? String(query.s) : '', String(query.lv)); } catch (e) {}
+    }
+  };
+  try {
+    var _lo = wx.getLaunchOptionsSync ? wx.getLaunchOptionsSync() : null;
+    applyLaunchQuery(_lo && _lo.query);
+  } catch (e) { /* 老基础库没有这个 API */ }
+  /* 已经在后台时点分享卡片回来：走 onShow 的 query（getLaunchOptionsSync 只给冷启动那次） */
+  try {
+    if (wx.onShow) wx.onShow(function (res) { applyLaunchQuery(res && res.query); });
+  } catch (e) {}
   /* v0.62：官方《垃圾回收》—— 内存告警时先丢缓存（渐变/测宽/粒子），再请系统 GC。
    * 贴图与存档不动：丢图片会让首页闪白，存档丢了更不可接受。 */
   try {
@@ -1141,14 +1113,21 @@ var _g0 = globalThis.__game;
  * bgmSetScene('home') 直接 return，于是主页静音，直到玩家点了某个按钮。
  *
  * 小游戏端本来就不需要手势就能起播（InnerAudioContext / WebAudio 都允许），
- * 所以这里主动解一次。unlock() 本身幂等：homeStart() 见到已有序列只同步音量，
- * bgmPlay() 见到同一首在放不会从头开始，重复调用不会叠出两代音乐。
+ * 所以这里主动解一次。unlock() 本身幂等：bgmPlay() 见到同一首在放不会从头开始，
+ * 重复调用不会叠出两首音乐。
  * 万一某个机型仍然拦，onDown 里每次触摸都会再调一次 unlock()，照样能响。 */
 try { audio.unlock(); } catch (e) {}
 
-if (_g0 && _g0.setBoot) _g0.setBoot(0.10, '正在加载材质…');
+/* 注（v0.117）：一度想在加载页顺手 `kickBgmPkg()` 把 BGM 分包拉下来「让这两秒更真实」，
+ * 最后没做 —— 音频实例的建立时机是 v0.14.1 明确设计的「解锁之后 120ms，不堵点击那一拍」，
+ * 提前拉会把这个保证打掉，而玩家并没有要求「更长的加载」。加载页的真实性靠
+ * 「分阶段真加载 + 时间闸」就够了，见 loadArt 的注释。
+ */
+if (_g0 && _g0.setBoot) _g0.setBoot(0.10, '正在准备画框…');
 loadArt(function () {
   if (_g0 && _g0.bootDone) _g0.bootDone();
-}, function (p) {
-  if (_g0 && _g0.setBoot) _g0.setBoot(0.10 + 0.90 * p, '正在加载材质…');
+}, function (p, label) {
+  /* v0.117：label 由 loadArt 按阶段给（打开木盒 / 加载主界面 / 准备卡纸 / 校验画面），
+   * 不再是一句「正在加载材质…」从头挂到尾。 */
+  if (_g0 && _g0.setBoot) _g0.setBoot(0.10 + 0.90 * p, label);
 });

@@ -64,15 +64,40 @@ function check(label, ok, detail) {
 function section(t) { console.log('\n== ' + t + ' =='); }
 
 const store = {};
+/* v0.111：邀请改成真邀请后，宿主的 4 个方法在 core 创建时就被捕获了，
+ * 所以 mock 必须在这里装好（不能像 v0.41 那样中途 env.invite = ...）。
+ * 这份 mock 只负责「把云函数换成可观测的桩」，判定语义由 core 决定。 */
+const ivMock = { calls: [], code: 'AB12CD', count: 0, pending: 0, fail: false };
 const env = {
   ctx: makeCtx(), tutorial: false,
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {},
     setSfxStyle() {} },
-  vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
+  vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {},
+  invite: {
+    code: function (cb) {
+      ivMock.calls.push('code');
+      if (ivMock.fail) { cb({ msg: '云服务未连接' }); return; }
+      cb(null, { code: ivMock.code, count: ivMock.count });
+    },
+    bind: function (code, cb) {
+      ivMock.calls.push('bind:' + code);
+      if (ivMock.fail) { cb({ msg: '邀请码已失效' }); return; }
+      cb(null, { already: false, inviter: '巧手1234', counted: false, need: 4 });
+    },
+    report: function (cb) {
+      ivMock.calls.push('report');
+      cb(null, { counted: true, need: 4, have: 8 });
+    },
+    stat: function (cb) {
+      ivMock.calls.push('stat');
+      if (ivMock.fail) { cb({ msg: '云服务未连接' }); return; }
+      cb(null, { count: ivMock.count, pending: ivMock.pending, need: 4 });
+    }
+  }
 };
 
 const game = CORE(env);
@@ -152,48 +177,55 @@ WANT.forEach(function (w) {
   check(`第 ${w.n} 档：${t.label || '缺失'}`, same, JSON.stringify(t));
 });
 
-/* ================= 3. 分享不再限每日一次 ================= */
+/* ================= 3. 分享：不当场发奖、不限次数 ================= */
 section('3. 分享：不当场发奖、不限次数');
-S.save.inviteCount = 0; S.save.invitePend = []; S.save.inviteGot = [];
+S.save.inviteCount = 0; S.save.inviteGot = [];
 S.save.coin = 100; S.save.hintItems = 0;
-S.inviteCd = 0;
+S.inviteCd = 0; ivMock.calls.length = 0; ivMock.fail = false;
+const shared = [];
+env.share = function (o) { shared.push(o || {}); };
 D.doInviteShare();
-check('分享后只多一张待确认邀请',
-  S.save.invitePend.length === 1 && S.save.coin === 100 && S.save.hintItems === 0,
-  `pend=${S.save.invitePend.length} coin=${S.save.coin} items=${S.save.hintItems}`);
-check('toast 说明「完成 4 关后计入」', S.toast && /完成 4 关/.test(S.toast.text),
+check('分享只发链接，不当场发奖',
+  S.save.coin === 100 && S.save.hintItems === 0 && S.save.inviteCount === 0,
+  `coin=${S.save.coin} items=${S.save.hintItems} count=${S.save.inviteCount}`);
+check('分享前先向云端要我的邀请码（v0.111 真邀请）',
+  ivMock.calls.indexOf('code') >= 0, ivMock.calls.join(','));
+check('分享内容带上邀请码', shared[0] && shared[0].invite === ivMock.code,
+  JSON.stringify(shared[0] || null));
+check('toast 说明「通关 4 关后计入」', !!S.toast && /通关 4 关后计入/.test(S.toast.text),
   S.toast && S.toast.text);
-S.inviteCd = 0;
-D.doInviteShare();
-S.inviteCd = 0;
-D.doInviteShare();
-check('同一天连发 3 次都收下（不再有每日 1 次）', S.save.invitePend.length === 3,
-  'pend=' + S.save.invitePend.length);
+S.inviteCd = 0; D.doInviteShare();
+S.inviteCd = 0; D.doInviteShare();
+check('连发 3 次都发得出去（不再有每日 1 次上限）', shared.length === 3,
+  'shared=' + shared.length);
 S.inviteCd = Date.now() + 1000;
 D.doInviteShare();
-check('冷却期内连点不再加券', S.save.invitePend.length === 3, 'pend=' + S.save.invitePend.length);
+check('冷却期内连点不再发', shared.length === 3, 'shared=' + shared.length);
 S.inviteCd = 0;
 
 /* ================= 4. 「完成 4 关」的判定 ================= */
-section('4. 判定：好友完成 4 关才计数');
-S.save.invitePend = [Date.now()];          // 刚发出，未到时间
-let r = D.inviteVerify();
-check('刚发出的邀请不计数', r.added === 0 && S.save.inviteCount === 0,
-  `added=${r.added} count=${S.save.inviteCount}`);
-S.save.invitePend = [Date.now() - (V.verifySec + 1) * 1000];   // 已过等待期
-r = D.inviteVerify();
-check('等待期满 → 计入 1 人', r.added === 1 && S.save.inviteCount === 1,
-  `added=${r.added} count=${S.save.inviteCount}`);
-check('待确认队列清空', S.save.invitePend.length === 0, 'pend=' + S.save.invitePend.length);
-
-/* 宿主钩子优先：即使时间没到，只要宿主说完成了也计数 */
-env.invite = { confirmed: function () { return true; } };
-S.save.invitePend = [Date.now()];
-r = D.inviteVerify();
-check('宿主 env.invite.confirmed 优先于本地计时', r.added === 1 && S.save.inviteCount === 2,
-  `added=${r.added} count=${S.save.inviteCount}`);
-delete env.invite;
-S.inviteCd = 0;
+section('4. 判定：好友通关 4 关才计数（云端说了算）');
+check('配置里已经没有本地模拟时长 verifySec',
+  CFG.INVITE.verifySec === undefined, String(CFG.INVITE.verifySec));
+let st4 = null, err4 = null;
+ivMock.count = 1; ivMock.pending = 2;
+D.inviteSync(function (err, r) { err4 = err; st4 = r; });
+check('云端 stat 回 1 人 → 存档人数 = 1', !err4 && !!st4 && S.save.inviteCount === 1,
+  'count=' + S.save.inviteCount + ' err=' + (err4 && err4.msg));
+check('「在闯关中」的人数读云端 pending（2）',
+  S.inviteStat && S.inviteStat.pending === 2, JSON.stringify(S.inviteStat));
+ivMock.count = 0;
+D.inviteSync();
+check('云端回更小的数不会把本地冲掉（只增不减）', S.save.inviteCount === 1,
+  'count=' + S.save.inviteCount);
+ivMock.count = 3;
+D.inviteSync();
+check('云端涨到 3 → 存档跟上', S.save.inviteCount === 3, 'count=' + S.save.inviteCount);
+ivMock.fail = true;
+D.inviteSync();
+check('云端失败只记原因，人数不动', S.save.inviteCount === 3 && /云服务/.test(S.inviteErr),
+  'count=' + S.save.inviteCount + ' err=' + S.inviteErr);
+ivMock.fail = false;
 
 /* ================= 5. 8 档阶梯逐档发放 ================= */
 section('5. 阶梯奖励：逐档对照清单');
@@ -205,8 +237,9 @@ delete store[D.shopKey];
 const coinBase = S.save.coin, hintBase = S.save.hintItems, energyBase = S.save.energy;
 let coinAcc = 0, hintAcc = 0, energyAcc = 0;
 WANT.forEach(function (w, i) {
-  S.save.invitePend = [Date.now() - (V.verifySec + 1) * 1000];
-  const rr = D.inviteVerify();
+  /* v0.111：人数由云端推上来，测试直接喂 inviteApplyCount(n) —— 它等于
+   * 「stat 回来 n 人」这一条产品路径，返回本次新发的档位数组。 */
+  const rr = D.inviteApplyCount(w.n);
   coinAcc += (w.coin || 0); hintAcc += (w.hint || 0); energyAcc += (w.energy || 0);
   const okCoin = S.save.coin === coinBase + coinAcc;
   const okHint = S.save.hintItems === hintBase + hintAcc;
@@ -214,7 +247,7 @@ WANT.forEach(function (w, i) {
   const okStyle = !w.pstyle || D.ownsItem('pstyle', w.pstyle);
   const okBg = !w.bgfx || D.ownsItem('bgfx', w.bgfx);
   check(`邀请 ${w.n} 人 → ${V.tiers[w.n - 1].label}`,
-    rr.added === 1 && rr.tiers.length === 1 && okCoin && okHint && okEnergy && okStyle && okBg,
+    rr.length === 1 && okCoin && okHint && okEnergy && okStyle && okBg,
     `coin=${S.save.coin} energy=${S.save.energy} items=${S.save.hintItems}`);
 });
 check('8 档发完，人数 = 8', S.save.inviteCount === 8, String(S.save.inviteCount));
@@ -224,25 +257,26 @@ check('体力累计 +40 且溢出上限（16 → 56）', S.save.energy === 56, S
 
 /* 再确认一次不会重复发 */
 const coinAfter = S.save.coin;
-S.save.invitePend = [Date.now() - (V.verifySec + 1) * 1000];
-r = D.inviteVerify();
-check('第 9 位不发奖励（已满 8 档）', r.tiers.length === 0 && S.save.coin === coinAfter,
-  'tiers=' + r.tiers.length + ' coin=' + S.save.coin);
+const r9 = D.inviteApplyCount(9);
+check('第 9 位不发奖励（已满 8 档）', r9.length === 0 && S.save.coin === coinAfter,
+  'tiers=' + r9.length + ' coin=' + S.save.coin);
 check('人数继续累计（只计数不发奖）', S.save.inviteCount === 9, String(S.save.inviteCount));
 
 /* ================= 6. 真实入口链路 ================= */
-section('6. 点主页入口：先结算再开面板');
+section('6. 点主页入口：先向云端拉人数再开面板');
 S.page = 'home'; S.overlay = null; S.fade = 1; S.pageT = 9999;
 S.save.inviteCount = 0; S.save.inviteGot = []; S.save.coin = 100; S.save.hintItems = 0;
-S.save.invitePend = [Date.now() - (V.verifySec + 1) * 1000];
+S.save.inviteSeen = 0;
+ivMock.count = 1; ivMock.pending = 0;
 step(16);                       // 先渲染一帧主页，把入口热区生成出来
 D.fireBtn('entry_invite');
-check('打开面板即结算：人数 +1、第 1 档到账',
-  S.overlay === 'invite' && S.save.inviteCount === 1 && S.save.coin === 130 &&
-  S.save.hintItems === 1,
-  `overlay=${S.overlay} count=${S.save.inviteCount} coin=${S.save.coin} items=${S.save.hintItems}`);
-check('结算后的邀请不再挂在待确认队列', S.save.invitePend.length === 0,
-  'pend=' + S.save.invitePend.length);
+check('打开面板就去云端拉人数（v0.111）', S.overlay === 'invite',
+  'overlay=' + S.overlay);
+check('拉到的 1 人立即入账、第 1 档自动到账',
+  S.save.inviteCount === 1 && S.save.coin === 130 && S.save.hintItems === 1,
+  `count=${S.save.inviteCount} coin=${S.save.coin} items=${S.save.hintItems}`);
+check('看过的数记进 inviteSeen（红点靠它灭）', S.save.inviteSeen === 1,
+  String(S.save.inviteSeen));
 
 /* ================= 7. 面板渲染 ================= */
 section('7. 面板：奖励图标化 + 进度条 + 8 行阶梯');
@@ -289,14 +323,14 @@ check('滚动量夹在最大值上（不会拉飞）', S.inviteScroll === S.invi
   S.inviteScroll + '/' + S.inviteScrollMax);
 
 /* ================= 8. 红点 ================= */
-section('8. 主页红点：有新完成的邀请才亮');
+section('8. 主页红点：云端人数比上次看过的多才亮');
 S.overlay = null; S.page = 'home';
-S.save.invitePend = [Date.now()];
-check('刚发出、好友还没打完 → 不亮', D.inviteHasNews() === false, String(D.inviteHasNews()));
-S.save.invitePend = [Date.now() - (V.verifySec + 1) * 1000];
-check('好友已完成 4 关 → 亮红点', D.inviteHasNews() === true, String(D.inviteHasNews()));
-D.inviteVerify();
-check('打开面板结算后红点灭', D.inviteHasNews() === false, String(D.inviteHasNews()));
+S.save.inviteCount = 2; S.save.inviteSeen = 2;
+check('人数没涨 → 不亮', D.inviteHasNews() === false, String(D.inviteHasNews()));
+S.save.inviteCount = 3;
+check('云端多出 1 人 → 亮红点', D.inviteHasNews() === true, String(D.inviteHasNews()));
+S.save.inviteSeen = 3;
+check('看过之后红点灭', D.inviteHasNews() === false, String(D.inviteHasNews()));
 
 /* ================= 9. 三端一致 / 包体 ================= */
 section('9. 三端同步与包体积');

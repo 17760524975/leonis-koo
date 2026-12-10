@@ -422,8 +422,16 @@
      *   手摆 ±0.10u + ±4° 最大 **0.145**（这档角度是理论压力值，真机只走 45° 步进）；
      *   单块原地转 45°/90°/180° 中位 0.65/0.65/0.56。
      * 取 0.22：对 0.145 留 50% 余量，对 0.34 起的错法全部拦下。
+     *
+     * v0.94：0.22 → **0.12**。用户 12 月 3 日又报了四巧板第 6 关（这次绿块只被
+     * 拧了几度）。0.22 等效于「偏转 ≤8° 仍判过」—— 实测绿块转 8° 残差 0.189 放过、
+     * 转 10° 残差 0.228 才拦下，而 8° 在屏幕上已经一眼看出歪。
+     * 0.22 里那截余量本是留给「±4° 理论压力值」的，可真机的角度是**量化**的
+     *（点手柄/按钮 = 45°、环拖松手吸附 GESTURE.ringSnap = 45°、解库角度也全是
+     * 45 的倍数），所以正确摆放的朝向误差恒为 0、残差实测就是 0。
+     * 收到 0.12 = 只容 ≤4°：对 45° 起的错法（0.56+）仍隔着 4.7 倍。
      * 注意这条只管「朝向」，位移那条仍归 homeTol —— 两者互补，缺一不可。 */
-    this.shapeTol = 0.22;
+    this.shapeTol = 0.12;
     /* v0.91：粗块差异 —— 大半径下仍然存在的**块状**缺口/多余。
      *
      * v0.74 的容差带（bandCells ≈ 0.08u）是为了吃掉接缝细缝，代价是
@@ -445,8 +453,25 @@
      * 于是 homeTol 只能往宽里取，取到 0.35 —— 而 0.35u 的错位正好卡在阈值上被放过。
      * 改用 u 之后同一个 0.15u 手摆在哪块板都量出 0.15，阈值可以收到 0.25。 */
     this.unitPx = 0;
+    /* v0.94：「另一种合法拼法」这条通路本身的总开关（见 judge 里 inBounds）。
+     *
+     * 为什么要能关：v0.84 加这条通路是为了七巧板第 5 关（长方形）—— 7 块小板的
+     * 剪影本来就有好几种合法分割，只认题库那一份会误杀。但四巧板只有 4 块大板，
+     * 剪影小、切法几乎只有一种，玩家「换一种拼法」十有八九是把一块放错了位置；
+     * 用户 12/2、12/3 两次反馈的四巧板第 6 关全属这一类。
+     * 所以口径按板数分：板数 ≥ altMinPieces（默认 5）才允许走另一解通路，
+     * 四巧板（4 块）只认「每块都在自己家、朝向也对」。 */
+    this.altTiling = true;
+    this.altMinPieces = 5;
     /* v0.91：走「严丝合缝」那条通路时的越界上限。见 judge 里 inBounds 的注释。 */
     this.inTolAlt = 0.18;
+    /* v0.101：同一件事换**整幅**口径（占目标面积），这才是「另一解」通路的门槛。
+     * 逐块口径（inTolAlt）仍留给诊断点名，但不参与判过 —— 理由见 _outside 的注释。
+     * 实测（四巧板 4 关 × 标准解/另一解 × 手摆 ±0.10~0.15u，共 368 样本）：
+     *   合法解整幅越界 p50 4.6% / max 11.8%；
+     *   而真正的错法（原地转、整块搬走）要么越界 >14%，要么边贴不上（tile 掉到 0.6~0.9）。
+     * 取 0.13：比合法最差（11.8%）留一档余量，又不至于把「整块戳出去」放进来。 */
+    this.inTolAltAbs = 0.13;
     this.pass = 0.05;
     this.near = 0.09;
     this.rawDiff = 0;
@@ -471,6 +496,201 @@
     this.last = null;
   };
 
+  /* v0.102：「这块板还摊在下面没挪上来」的判据。
+   * 旧版拿**绝对世界 y ≥ 1000** 当摊放区，而白纸模式允许玩家把图案摆在纸面任意位置 ——
+   * 玩家把整幅往下挪一点（第 58 关「回眸」实测下移 3u 很常见），图案最下面那块的
+   * bbox 就落到 y>1000，被当成「还没挪上来」：
+   *   · autoJudge 由此走进 stillPile 分支，只念一句「加油，只差最后一步啦」，
+   *     真实差异被吞掉（用户 12/3 录屏里这条提示从头念到尾）；
+   *   · _diagnose 又把它翻译成 code=SPREAD，失败原因整个说错。
+   * 现在改成「这块的质心还在它自己的初始摊放槽位附近」—— 玩家只要动过就立刻不算摊着，
+   * 与图案摆在纸面哪个位置无关。没传槽位时退回旧判据（旧验收脚本不必改）。 */
+  FreeJudge.prototype.setPileSlots = function (slots, tol) {
+    this.pileSlots = slots || null;
+    this.pileTol = tol == null ? 48 : tol;
+  };
+
+  /* ---------- v0.104：判定前的「平移松弛」 ----------
+   *
+   * 用户 12/4：「板材的吸附做的太过头了…吸附取消掉」。吸附一关，误差全靠手摆：
+   * 每块整体偏 0.2u（手机上约 7px）很常见。而判定拿**并集**跟剪影比对称差，
+   * 七块同时偏一点就顶到 5%，于是「拼好了不给过」。
+   *
+   * 但「手摆偏了」和「摆错了」在几何上是两件事，可以分开：
+   *   · 手摆偏了 —— 每块板的**形状和朝向都对**，只是整体平移了几十个单位；
+   *   · 摆错了   —— 形状不对、转了角度、少一块，没有任何一对一配对能让它们落位。
+   *
+   * 所以判定前先试一次配对：给每块板找一个「只靠平移就能完全重合」的目标槽位，
+   * 且平移量 ≤ R、一对一。配齐了就把每块钉到槽位上再判一次（此时并集必然等于
+   * 剪影，等于「按玩家想放的位置」判）。配不齐就原样判，走原来的严格通路。
+   *
+   * **这不是吸附**：不改 state.pieces，不参与拖拽，玩家感觉不到；也不会像吸附那样
+   * 隔老远把板拽过去 —— R 只用来兜手摆误差。
+   *
+   * 「只靠平移重合」= 两块多边形以各自质心为原点、按极角排序后的 (r, θ) 列表逐项相等。
+   */
+  function polySig(p) {
+    var c = G.centroid(p), out = [], i;
+    for (i = 0; i < p.length; i++) {
+      var dx = p[i][0] - c[0], dy = p[i][1] - c[1];
+      out.push({ r: Math.hypot(dx, dy), a: Math.atan2(dy, dx) });
+    }
+    return out;
+  }
+
+  /* a 能不能只靠平移就盖住 b（形状 + 朝向都一致）。
+   * 逐顶点做一对一匹配，**不要按极角排序** —— 平行四边形那种有两个顶点极角很接近的，
+   * 排序结果会随浮点噪声翻面，r 就对错了（第一版就是这么在 P 上判 null 的）。 */
+  function onlyShift(a, b, rtol, atol) {
+    if (!a || !b || a.length !== b.length) return false;
+    var sa = polySig(a), sb = polySig(b), n = sa.length;
+    var used = new Array(n), i;
+    for (i = 0; i < n; i++) used[i] = 0;
+    function rec(k) {
+      if (k === n) return true;
+      for (var j = 0; j < n; j++) {
+        if (used[j]) continue;
+        if (Math.abs(sa[k].r - sb[j].r) > rtol) continue;
+        var da = Math.abs(sa[k].a - sb[j].a);
+        if (da > Math.PI) da = 2 * Math.PI - da;
+        if (da > atol) continue;
+        used[j] = 1;
+        if (rec(k + 1)) return true;
+        used[j] = 0;
+      }
+      return false;
+    }
+    return rec(0);
+  }
+
+  /* 求一对一配对；配得齐返回「每块都钉到槽位上」的位姿，否则 null。
+   * 坐标口径：`setPieces` 把目标整幅平移到了画布中心，玩家多边形还是原始坐标，
+   * 所以先把两边放进同一个帧里再比距离。
+   *
+   * v0.109：**公共帧不再用「整幅面积质心」**。旧量法把玩家整幅的质心对到目标
+   * 质心，于是一块挪开 d，整幅质心也跟着走 w·d（w = 该块占面积的比例），这块
+   * 在归一化坐标里只剩 (1-w)d —— 名义 slotTolU 被放大成 `slotTolU/(1-w)`。
+   * 实测（tools/probe_slot_tol.js，四巧板 144 样本）：名义 0.45u，真实可容忍
+   * 单块位移中位 0.537u、最大 0.769u —— 也就是一块板整体偏出近 0.8u（约 100px）、
+   * 轮廓上明显缺口，仍会判通过。用户反复反馈的「没拼好也给过」里就有这一类。
+   *
+   * 现在改成两步：① 配对时用宽松半径找候选；② 配对算完各块的平移量，取
+   * **使最大残差最小的那个平移**当公共帧（1-中心问题，候选点就是这些平移量
+   * 本身，n ≤ 7 枚举得动），再要求**每块相对公共帧的残差 ≤ R**。
+   * 整体平移（图形摆在纸面别处）残差恒为 0，照常放行；单块漂移则实打实按 R 计。 */
+  /* v0.116：配对这一步抽出来单独成函数 —— 松弛与「漂移闸门」共用同一套配对。
+   * 返回 { poly: 每块钉到槽位后的位姿, res: 各块平移量到公共帧的最大残差(世界单位) }；
+   * 配不齐（块数不符 / 有块找不到同形同朝向的槽位）返回 null。
+   * seed 是配对搜索半径（世界单位）：只找这一步，门在调用方按 res 卡。 */
+  FreeJudge.prototype._pairSlots = function (polys, seed) {
+    var good = [], i, j;
+    for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+    if (good.length !== this.targPolys.length) return null;
+    var n = good.length, m = this.targPolys.length;
+    var cf = faceCentroid(good);
+    var nrm = shiftPolys(good, BOARD / 2 - cf[0], BOARD / 2 - cf[1]);
+    var cps = [], cts = [];
+    for (i = 0; i < n; i++) cps.push(G.centroid(nrm[i]));
+    for (i = 0; i < m; i++) cts.push(G.centroid(this.targPolys[i]));
+    var cand = [];
+    for (i = 0; i < n; i++) {
+      cand[i] = [];
+      for (j = 0; j < m; j++) {
+        if (!onlyShift(nrm[i], this.targPolys[j], 2.0, 0.0175)) continue;   // 2 单位 / 1°
+        var dx = cts[j][0] - cps[i][0], dy = cts[j][1] - cps[i][1];
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d > seed) continue;
+        cand[i].push({ j: j, dx: dx, dy: dy, d: d });
+      }
+      if (!cand[i].length) return null;
+      cand[i].sort(function (a, b) { return a.d - b.d; });
+    }
+    var used = [], pick = [];
+    for (j = 0; j < m; j++) used.push(0);
+    function rec(k) {
+      if (k === n) return true;
+      for (var t = 0; t < cand[k].length; t++) {
+        var cj = cand[k][t].j;
+        if (used[cj]) continue;
+        used[cj] = 1; pick[k] = cand[k][t];
+        if (rec(k + 1)) return true;
+        used[cj] = 0;
+      }
+      return false;
+    }
+    if (!rec(0)) return null;
+    /* 公共帧 = 让「最远的那块」尽量近的那个平移。
+     * v0.116：候选帧必须是**某一真实块自己的平移量**（整对 dx/dy），不能把一块的 dx
+     * 和另一块的 dy 拼起来 —— 拼出来的那个平移谁也不对应，残差会被凭空压低：
+     * 实测「一块沿 45° 偏 0.30u」，拼出来的帧把 (27.6, 27.6) 的位移量成 27.6（=0.21u），
+     * 于是漂移闸门在斜方向上整片失效（单块 0.30u 判过率 50% 就是这么来的）。
+     * n ≤ 7 时逐个候选帧扫一遍，代价可以忽略。 */
+    var bestRes = -1, bi = 0, k1, k2, rx, ry, rr;
+    for (k1 = 0; k1 < n; k1++) {
+      var worst = 0;
+      for (i = 0; i < n; i++) {
+        rx = pick[i].dx - pick[k1].dx;
+        ry = pick[i].dy - pick[k1].dy;
+        rr = Math.sqrt(rx * rx + ry * ry);
+        if (rr > worst) worst = rr;
+      }
+      if (bestRes < 0 || worst < bestRes) { bestRes = worst; bi = k1; }
+    }
+    this._relaxRes = bestRes;
+    var out = [];
+    for (i = 0; i < n; i++) out.push(shiftPolys([nrm[i]], pick[i].dx, pick[i].dy)[0]);
+    this._relaxFrame = { x: pick[bi].dx, y: pick[bi].dy };
+    return { poly: out, res: bestRes };
+  };
+
+  /* v0.116：松弛 = 「配对成功 且 残差 ≤ R」才放行。
+   * 残差 > R 时返回 null（配上了但摆歪了 —— 这正是「很乱不能过」的那一族）。 */
+  FreeJudge.prototype.relaxBySlots = function (polys, R) {
+    var pi = this._pairSlots(polys, R * 3);   // 配对半径放宽；真正把门的是下面的残差
+    if (!pi) return null;
+    if (pi.res > R) return null;
+    return pi.poly;
+  };
+
+  /* v0.116：**单块漂移**（u 单位）—— 「把这盘按题库那副图的摆法，每块还要挪多远」。 */
+  FreeJudge.prototype._driftU = function (polys) {
+    /* 没有 unitPx 就没法把「0.22u」换成世界单位。这时宁可让这条闸门不生效，
+     * 也不能拿 0.22 个世界单位（约 0.22px）去卡人 —— 那会把拼对的盘判死，
+     * 而「拼好了不给过」是历史上最不能犯的错。（verify_free 就踩过这个坑：
+     * 它只设 pass/near，没设 unitPx，于是 2px 的手抖被当成 1.37u 的漂移判否。）
+     * 生产路径不受影响：core.setupLevel 一定会设 unitPx 与 driftTol。 */
+    if (!(this.unitPx > 0)) return null;
+    var U = this.unitPx;
+    /* 搜索半径只用来「找得到槽位」，不参与放不放行 —— 真正把门的是下面量的残差。
+     * 所以它必须比容差大得多：一块大板偏 0.54u 时，面积质心归一化本身还会把
+     * 这块在归一化坐标里推到 0.54 + w·0.54 ≈ 0.77u（w = 这块面积占比），
+     * 半径按 3×容差（0.66u）取就会把这块自己滤掉 → 配对失败 → 闸门静默失效
+     * （实测第 1 关大板偏 0.54u 因此判过，v109 §4 量到的「上界 0.554u」就是它）。
+     * 取 3u：容差 0.22u 之外仍有 13 倍余量，足够覆盖偏移 + 偏斜；
+     * 再远的错位主通路早判否了，轮不到这条闸门。 */
+    var seed = 3 * U;
+    var pi = this._pairSlots(polys, seed);
+    if (!pi) return null;
+    return pi.res / U;
+  };
+
+  /* 先原样判；不过时再按「平移松弛」判一次。对外就用这个入口。 */
+  FreeJudge.prototype.judgeFlex = function (polys, opt) {
+    opt = opt || {};
+    var r = this.judge(polys, opt);
+    if (r.ok) return r;
+    /* v0.116：默认值与 config.FREE.slotTolU 对齐（0.18u × 130 = 23.4 世界单位）。
+     * core 每次都会显式传 relaxR，这里只是没传时的兜底，别让兜底比配置松。 */
+    var R = opt.relaxR == null ? 28.6 : opt.relaxR;
+    var p2 = this.relaxBySlots(polys, R);
+    if (!p2) return r;
+    var r2 = this.judge(p2, opt);
+    if (r2.ok) { r2.relaxed = true; return r2; }
+    /* 两次都没过：重判原样，别让失败反馈（差异图/点名）画在槽位那副上 */
+    this.judge(polys, opt);
+    return r;
+  };
+
   /* 候选：把玩家拼的图形按质心对齐到同一位置，再比较。
    * opt.pass / opt.near 可覆盖阈值；opt.tryRotate=false 可跳过旋转试探（省 7ms）。 */
   FreeJudge.prototype.judge = function (polys, opt) {
@@ -481,18 +701,28 @@
       ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
       code: null, pieceOutside: [], isolated: [], overlaps: [],
       n: polys.length, candPolys: null,
-      homeMax: 0, homeWorst: -1, homeDist: []
+      homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0
     };
     var good = [], i, j;
     for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
     if (!good.length) { res.code = 'EMPTY'; return res; }
 
     /* 全都在盘面底（世界 y=1000）以下 = 还没开始拼。必须用原始坐标判断，
-     * 因为下面一步就会把它们整体平移到画布中心，位置信息就没了。 */
-    var allBelow = true, pile = [];
-    for (i = 0; i < good.length; i++) {
-      if (G.bbox([good[i]])[1] < 1000) allBelow = false;
-      else pile.push(i);       // 还躺在摊放区没挪上来的那块
+     * 因为下面一步就会把它们整体平移到画布中心，位置信息就没了。
+     * v0.102：优先用「离自己的初始摊放槽位还有多远」判断（见 setPileSlots）。 */
+    var allBelow = true, pile = [], gi = 0;
+    for (i = 0; i < polys.length; i++) {
+      if (!polys[i] || polys[i].length < 3) continue;
+      var inPile;
+      if (this.pileSlots && this.pileSlots[i]) {
+        var gc = G.centroid(polys[i]), sl0 = this.pileSlots[i];
+        inPile = Math.hypot(gc[0] - sl0.x, gc[1] - sl0.y) <= this.pileTol;
+      } else {
+        inPile = G.bbox([polys[i]])[1] >= 1000;
+      }
+      if (inPile) pile.push(gi);       // 还躺在摊放区没挪上来的那块
+      else allBelow = false;
+      gi++;
     }
     res.allBelow = allBelow;
     res.stillPile = pile;
@@ -521,6 +751,8 @@
       if (res.pieceOutside[i] > outMax) outMax = res.pieceOutside[i];
     }
     res.outMax = outMax;
+    /* v0.101：整幅越界量（「另一解」通路的门槛，见 _outside 与 inBounds 的注释） */
+    res.outAbs = this.outAbsSum || 0;
     var tolHome = this.homeTol == null ? 1 : this.homeTol;
     var inTol = this.inTol == null ? 1 : this.inTol;
     /* v0.84：第二条通路 —— 每块都在剪影里。
@@ -549,6 +781,18 @@
     res.shapeWorst = shapeWorst;
     var tolShape = this.shapeTol == null ? 2 : this.shapeTol;
     var shapeOk = shapeMax <= tolShape;
+    /* v0.108：每块到自己被指派槽位的质心距离（u）。
+     * 与 _home 的「最大重叠目标」不同：搬去另一处铺满的板，指派仍落在同形那一家，
+     * 距离会明显变大，不会被误当成原地转身。 */
+    res.ownDist = new Array(nrm.length);
+    var assign = this._shapeAssign || [];
+    for (i = 0; i < nrm.length; i++) {
+      var aj = assign[i];
+      if (aj == null || aj < 0 || !this.targPolys[aj]) { res.ownDist[i] = 99; continue; }
+      var pc = G.centroid(nrm[i]), tc = G.centroid(this.targPolys[aj]);
+      res.ownDist[i] = Math.hypot(pc[0] - tc[0], pc[1] - tc[1]) /
+        (this.unitPx > 0 ? this.unitPx : 1);
+    }
     /* v0.91：堵「原地转身」从另一解通路溜过去。
      *
      * 绕自己的质心把一块板转 180°，质心一格都不动（homeDist = 0），
@@ -565,16 +809,61 @@
      * 又离另一解的下界留着 24% 余量。这条只关 inBounds 通路，
      * 主通路（逐块归位 + 朝向）本来就已经被 shapeOk 挡住了。 */
     var inPlaceTol = this.inPlaceTol == null ? 0.12 : this.inPlaceTol;
+    /* v0.108：这条闸门只认「只有一块朝向不对」的情形。
+     *
+     * 用户 12/4 第一条反馈：四巧板最后一关（T 字型）按另一种拼法拼好不给过。
+     * 用精确覆盖把那一关的合法拼法全搜出来（tools/_alt36.js）只有两种：
+     * 题库解，和它的**整盘镜像**。T 字型左右对称，所以镜像盘同样是严丝合缝的
+     * 合法解 —— 但镜像后大梯形 A 的质心只挪了 0.067u（0.9% 屏宽），朝向却变了，
+     * 于是被这条闸门当成「原地转身」判死（实测 rawDiff 0.0013、整幅越界 0，
+     * 几何上完全过关，只卡在这一条）。
+     *
+     * 区别「整盘镜像/另一种分割」与「单块原地转身」的干净信号是**几块朝向不对**：
+     *   · 单块转身 → 只有那一块 shape 残差超限，其余各块仍在自家朝向上；
+     *   · 整盘镜像 / 换一种分割 → 必然有多块同时不在题库朝向上。
+     * 所以只有「超限的块数 ≤ spinBadMax」时才算原地转身；多块同时超限属于合法另一解，
+     * 交给 rawDiff / outAbs / tile / grid 四条去管（它们才是面积与贴边的口径）。 */
+    var shapeBadN = 0;
+    for (i = 0; i < res.pieceShape.length; i++) if (res.pieceShape[i] > tolShape) shapeBadN++;
+    res.shapeBadN = shapeBadN;
+    var spinBadMax = this.spinBadMax == null ? 1 : this.spinBadMax;
     var inPlaceSpin = -1;
-    for (i = 0; i < res.homeDist.length; i++) {
-      if (res.homeDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+    if (shapeBadN <= spinBadMax) {
+      for (i = 0; i < res.ownDist.length; i++) {
+        if (res.ownDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+      }
     }
     res.inPlaceSpin = inPlaceSpin;
     /* 这条通路的「戳出剪影」上限单独放宽到 inTolAlt：
      * tileOk 已经把「每条边都有归属」卡死了，真正会戳出去的只剩贴边那点手摆误差
      *（实测另一种分割 + ±0.10u 手摆，outMax 到 16%，但每条边都贴得上）。
      * 沿用 inTol=6% 会把这种合法拼法误杀。 */
-    var inBounds = outMax <= (this.inTolAlt == null ? 0.18 : this.inTolAlt) && tileOk &&
+    /* v0.94：altTiling = false 时这条通路整条关掉（四巧板），
+     * 只剩「逐块回家 + 朝向对」那条主通路 —— 细见构造函数里 altTiling 的注释。
+     *
+     * v0.101：四巧板重新打开这条通路。v0.94 关它是为了堵「绿块被拧着放也算过」，
+     * 但真正堵住那类错法的是**同一批**改的 shapeTol 0.22→0.12 与 inPlaceSpin 闸门
+     *（实测四巧板 4 块 × 7 个角度全拦，一条不漏）。关掉通路的副作用是：
+     * 几何上完全合法的另一种拼法被判死 —— 第 2 关把绿块与蓝三角互换，
+     * 轮廓严丝合缝、四块互不重叠，却提示「小三角 不在这里」（用户 12/4 录屏）。
+     * 越界门槛同时从「逐块」改成「整幅」，理由见 _outside 的注释。 */
+    var inTolAltAbs = this.inTolAltAbs == null ? 0.13 : this.inTolAltAbs;
+    /* v0.101：再加一道「网格」闸 —— 所有边必须落在 45° 网格上（见 _gridDev）。
+     * 它只关「另一解」通路：主通路本来就有逐块朝向残差（shapeTol）盯着，
+     * 而这条通路必须容纳「换了位置的另一解」，没法用逐块朝向判，只能退一步
+     * 要求「角度是量化过的、不是随手拧的」。 */
+    res.gridDev = this._gridDev(nrm);
+    var gridOk = res.gridDev <= (this.gridTolDeg == null ? 1.5 : this.gridTolDeg);
+    /* v0.108：另一解通路再加一道裸对称差上限。
+     * v0.101 只看带容差的 diff（3%）+ 整幅越界 13%，而 13% 已经大到能装下
+     * 「整块搬到别的轮廓里」的错拼：轮廓差 10% 上下、接缝又碰巧贴得上，就放过了。
+     * 0.13 是合法另一解 + 手摆 ±0.15u 的实测上限；再粗的错拼直接拦。
+     * 第 6 关那张错拼裸差 0.129 虽在线上，但贴边 0.854 与整幅越界 0.110
+     * 都过不了 0.92 / 0.08 两道，仍会被判死。 */
+    var rawAltCap = this.rawAltCap == null ? 0.13 : this.rawAltCap;
+    var rawAltOk = res.rawDiff <= rawAltCap;
+    var inBounds = this.altTiling !== false &&
+      res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
       inPlaceSpin < 0;
     res.inBounds = inBounds;
     /* v0.91：粗块差异 —— 两条通路都要过（另一解那条也受它约束）。 */
@@ -592,6 +881,39 @@
     res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
       ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
 
+    /* v0.116：**单块漂移闸门** —— 「每块板离它该在的位置有多远」，去掉公共平移之后量。
+     *
+     * 为什么非加不可（用户 12/9 图一/图二：四巧板第 21、25 关「摆得很乱却给过」）：
+     *   judge 把整盘按**面积质心**对到目标上，一块挪开 d 会让质心跟着走 w·d
+     *   （w = 该块占面积），于是这块在归一化坐标里只剩 (1-w)d —— 这就是 v0.109
+     *   在「槽位松弛」里修掉的同一个毛病，但**主通路 homeTol 这一刀没修**：
+     *   实测那一盘（第 21 关，0.42/0.47/0.34u 三块一起往下左挪）homeMax 只量出
+     *   0.25，刚好压在 0.25 的线上，于是 diff 1.2% / raw 11% 就判过了 ——
+     *   而画面上是三块板整块错开、轮廓断成两截。
+     *   换成「配对 + 公共帧残差」量：同一盘 0.244u，仍在 0.25 线下；再收到 0.18
+     *   才拦得住（实测那两盘 0.323 / 0.258）。
+     *
+     * 口径：只有「配得齐」时才量（每块都能找到同形、同朝向、只差平移的槽位）。
+     * 配不齐说明这盘不是题库那副图（另一解 / 镜像 / 缺块），交给原来的通路判，
+     * 这里不掺和。配对半径 3×容差，量出来的 res 才是真正把门的数。
+     * 只在「本来就要判过」时算 —— 已经判错的没必要再花这几毫秒。 */
+    res.drift = null;
+    res.driftOk = true;
+    /* v0.116：**「本来要判过」之外，还有一条路也要先量一遍** —— 下面 `tryRotate`
+     * 那条「整幅转 45/90°…也算过」的救场分支会递归 judge 一份**旋转过的**多边形。
+     * 而配对（onlyShift）比对的是每块自身顶点相对自己质心的角度，整盘一转全变，
+     * 配对必然失败 → 闸门在那条路上**静默失效**。
+     * 实测：单块偏 0.24~0.54u 的盘面，主通路被闸门判否，紧接着被「整幅转 45°」
+     * 救回来（diff 2.1% ≤ 3% 的粗筛照样过），闸门等于没装。
+     * 所以这里把「会不会走旋转救场」也算进来：先量准，量出漂移过大就**不许旋转救场**。 */
+    if (this.unitPx > 0 && (res.ok || opt.tryRotate !== false)) {
+      var driftU = this._driftU(nrm);
+      res.drift = driftU;
+      if (driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
+        res.ok = false; res.driftOk = false;
+      }
+    }
+
     /* v0.89：只在「本来要判过」时才查空洞 —— 已经判错的没必要再花几毫秒。
      * 理由见构造函数里 holeTol 那段。 */
     res.pieceHole = 0;
@@ -605,18 +927,48 @@
       res.holeMiss = hole.miss;
       var tolHole = this.holeTol == null ? 1 : this.holeTol;
       var tolAbs = this.holeAbsTol == null ? 1 : this.holeAbsTol;
-      if (hole.max > tolHole || hole.abs > tolAbs) res.ok = false;
+      /* v0.102：整幅差异已经小到 2.2% 以内 —— 两块影子几乎逐像素重合，
+       * 此时的「空洞」只可能是一条手摆缝（一块偏 0.3u，手机上约 14px）。
+       * 这种缝该放过：玩家看着就是拼好了（用户 12/3 第 58 关「回眸」录屏），
+       * 拿面积绝对值把它判死，只会换来「我明明拼对了却不给过」。
+       * 相对口径 hole.max 继续生效 —— 整块缺失/整块搬走时它会逼近 1，
+       * 而那种错法的整幅差异必然远大于 2.2%，两条判据不会互相放水。 */
+      var tightDiff = d0.diff <= 0.022;
+      if (hole.max > tolHole || (!tightDiff && hole.abs > tolAbs)) res.ok = false;
     }
 
-    if (!res.ok && opt.tryRotate !== false) {
+    /* v0.116：漂移闸门已经确认「就是这副图，但某块摆散了」时，不许再用整幅旋转救场。
+     * 那盘的错不在朝向，而在散 —— 转是怎么也转不好的，救回来只会把乱摆盘判过。 */
+    if (!res.ok && opt.tryRotate !== false && res.driftOk !== false) {
       /* 先只试纯旋转，再试镜像。顺序不能反：图形本身有镜像对称时，
        * 「转 180°」和「转 90°+镜像」在几何上等价，两者 diff 都是 0，
-       * 按 diff 最小去挑会随机落到镜像上 —— 而玩家实际干的只是把整幅转了一下。 */
+       * 按 diff 最小去挑会随机落到镜像上 —— 而玩家实际干的只是把整幅转了一下。
+       *
+       * v0.110：**45° 步进的整幅旋转也要认**。板件角度本来就量化到 45°
+       * （GESTURE.ringSnap=45，解库里的角度全是 45 的倍数），所以玩家能把整幅图
+       * 转 45° 拼出来 —— 那是**同一个解**，不是错。旧版只试 90/180/270，
+       * 45/135/225/315 一律判死（用户 12/5 图一：七巧板第 5 关长方形整幅转了 45°，
+       * 面积/轮廓完全对得上，却报「某块不在这里」）。
+       * 命中不再只用来"解释为什么错"，而是**直接判过**：旋转后的位姿同样要过
+       * 裸差 / 越界 / 空洞那几关（走一遍完整 judge，所以这里不是放水）。
+       * 镜像仍然判错 —— 那是另一幅图。 */
       var rots = [90, 180, 270];
+      var spin45 = this.spin45 !== false;
+      if (spin45) rots = [45, 90, 135, 180, 225, 270, 315];
+      /* v0.110：整幅旋转这一招只在「整幅朝向不对」时才该用。
+       * 已经查出**某一块原地转身**（inPlaceSpin ≥ 0）时不许旋转救场 ——
+       * 否则「把一块原地转 180°」会被「整幅再转 180°」凑回去
+       * （四巧板第 1/24 关那种 180° 对称的题目实测能漏 5 例）。 */
+      var rotOkByPiece = res.inPlaceSpin == null || res.inPlaceSpin < 0;
       var hit = null, k2;
       for (k2 = 0; k2 < rots.length; k2++) {
-        rasterUnion(rotPolys(nrm, rots[k2]), this.cand);
-        if (this._diff().diff <= pass) { hit = { rot: rots[k2], mirror: false }; break; }
+        if (!rotOkByPiece) break;
+        var pl = rotPolys(nrm, rots[k2]);
+        rasterUnion(pl, this.cand);
+        if (this._diff().diff > pass) continue;
+        /* 粗筛过了才走完整判定：旋转后的位姿要自己再过一遍所有闸门 */
+        var rr = this.judge(pl, { pass: pass, near: near, tryRotate: false });
+        if (rr.ok) { hit = { rot: rots[k2], mirror: false, res: rr }; break; }
       }
       if (!hit) {
         var cands = [
@@ -624,15 +976,23 @@
           { rot: 180, mirror: true }, { rot: 270, mirror: true }
         ];
         for (k2 = 0; k2 < cands.length; k2++) {
-          var pl = mirPolys(nrm);
-          if (cands[k2].rot) pl = rotPolys(pl, cands[k2].rot);
-          rasterUnion(pl, this.cand);
+          var pl2 = mirPolys(nrm);
+          if (cands[k2].rot) pl2 = rotPolys(pl2, cands[k2].rot);
+          rasterUnion(pl2, this.cand);
           if (this._diff().diff <= pass) { hit = { rot: cands[k2].rot, mirror: true }; break; }
         }
       }
-      if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
       /* 掩码必须回到原朝向，否则差异图和「判否」这个结论对不上 */
       rasterUnion(nrm, this.cand);
+      if (hit && hit.res) {
+        /* 整幅转了 45/90/… 但确实是这副图 → 判过。数值沿用旋转后那一次，
+         * 差异图 / 点名都对着已经转正的位姿，不会画反。 */
+        var out = hit.res;
+        out.rot = hit.rot; out.mirror = false; out.wholeRot = hit.rot;
+        this.last = out;
+        return out;
+      }
+      if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
     }
 
     this._diagnose(res, nrm, pass, near);
@@ -751,9 +1111,16 @@
   };
 
   /* v0.84：逐块越界比例 —— 这块有多大面积落在目标剪影之外。
-   * 归一化坐标下算（调用方已经把图形质心对到画布中心）。 */
+   * 归一化坐标下算（调用方已经把图形质心对到画布中心）。
+   *
+   * v0.101：同时累计**整幅**越界量 this.outAbsSum。
+   * 逐块比例除以的是这块自己的面积，最小那块只占整幅 8%，同一份手摆误差
+   * 在小板上量出来是大板的 2.2 倍 —— 四巧板第 2 关实测：手摆 ±0.10u，
+   * 小三角 B 的逐块越界就冲到 23%，而整幅只有 4.6%。
+   * 「另一解」通路原来用逐块比例当门槛，于是玩家的合法拼法被小三角拖死
+   *（用户 12/4 录屏：绿块与蓝三角互换，轮廓严丝合缝，却提示「小三角 不在这里」）。 */
   FreeJudge.prototype._outside = function (polys) {
-    var n = polys.length, out = new Array(n), i, j;
+    var n = polys.length, out = new Array(n), i, j, absSum = 0;
     for (i = 0; i < n; i++) {
       rasterUnion([polys[i]], this.one);
       var tot = 0, o = 0;
@@ -764,7 +1131,9 @@
         if (!this.targ[j]) o += v;
       }
       out[i] = tot ? o / tot : 0;
+      absSum += o;
     }
+    this.outAbsSum = this.targTotal ? absSum / this.targTotal : 0;
     return out;
   };
 
@@ -838,7 +1207,8 @@
     }
     /* 贪心指派：每次取全局最小成本的一对，双方都划掉。n ≤ 7，O(n³) 足够。 */
     var usedR = new Array(n), usedC = new Array(tg.length);
-    for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; }
+    var assign = new Array(n);
+    for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; assign[i] = -1; }
     for (j = 0; j < tg.length; j++) usedC[j] = false;
     for (var step = 0; step < n; step++) {
       var bi = -1, bj = -1, bv = BIG;
@@ -852,7 +1222,15 @@
       if (bi < 0) break;
       usedR[bi] = true; usedC[bj] = true;
       out[bi] = bv;
+      assign[bi] = bj;
     }
+    /* v0.108：记下「这块被指派到哪个目标槽位」。
+     * 原地转身闸门必须用**自己的家**，不能用 _home 的「最大重叠目标」——
+     * 合法的另一种拼法里，一块板被搬到别处，质心恰好落在另一个目标块附近，
+     * _home 会把它认成那一家，shape 残差又大，于是被误判成原地转身。
+     * 指派结果是按形状/面积配出来的，搬走的板仍然会指到同形的那一家，
+     * 距离一下就能拉开。 */
+    this._shapeAssign = assign;
     return out;
   };
 
@@ -953,6 +1331,35 @@
       if (fracs[i] < worst) { worst = fracs[i]; wi = i; }
     }
     return { fracs: fracs, min: worst, at: wi };
+  };
+
+  /* v0.101：所有边是否都落在 45° 网格上（返回最大偏离角，单位度）。
+   *
+   * 这套拼图的板件角度是量化到 45° 的（点手柄 = 45°、环拖松手吸附
+   * GESTURE.ringSnap = 45°、解库角度全为 45 的倍数），所以「每条边都平行于
+   * 0°/45°/90°/135°」是一个与拼法无关的硬不变量 —— 换一种合法拼法也成立。
+   *
+   * 用途：堵「把一块拧几度再轻推」这一类。它既有大 homeDist（躲过原地转身闸门），
+   * 又因为长边仍压在轮廓上而让 _tile 的贴合比例保持在 0.95 以上，
+   * 于是从「另一解」通路漏过去（v0.94 用户截图里那块绿梯形就是拧着放的）。
+   * 实测：合法解与另一种拼法恒为 0°；拧 6°/8°/10° 分别量出 6/8/10。
+   * 取 1.5°：只留浮点误差，拦下 ≥2° 的一切。 */
+  FreeJudge.prototype._gridDev = function (polys) {
+    var worst = 0, i, k;
+    for (i = 0; i < polys.length; i++) {
+      var p = polys[i];
+      if (!p || p.length < 3) continue;
+      for (k = 0; k < p.length; k++) {
+        var a = p[k], b = p[(k + 1) % p.length];
+        var dx = b[0] - a[0], dy = b[1] - a[1];
+        if (dx * dx + dy * dy < 1) continue;
+        var ang = Math.atan2(dy, dx) * 180 / Math.PI;
+        var m = ((ang % 45) + 45) % 45;
+        var d = m < 45 - m ? m : 45 - m;
+        if (d > worst) worst = d;
+      }
+    }
+    return worst;
   };
 
   FreeJudge.prototype._diagnose = function (res, polys, pass, near) {

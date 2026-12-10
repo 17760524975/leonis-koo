@@ -5,7 +5,7 @@
  *      （T3 面积 18432 的 0.5%，超过 pairOverlapTol 0.4%），
  *      所以玩家把 T3 摆到它**自己的槽位**也会被判红，永远停在 6/7。
  *      断言：七块零压叠、剪影面积 = 板面积（零缝、零外扩）、标准解必通关。
- *   ② 倒计时 2 分钟 → 2 分 30 秒（v0.69 再放宽到 4 分钟）。断言：fixedSec = 240、两套数据集每关都 240、
+ *   ② 倒计时 2 分钟 → 2 分 30 秒（v0.69 放宽到 4 分钟，v0.93 收到 3 分钟）。断言：fixedSec = 180、每关都 180、
  *      HUD 显示 02:30。
  *   ③ 结算页看视频翻 10 倍，且「看视频」三个汉字换成可爱图标 + 「10倍奖励」。
  *      断言：coinWinAdMul = 10、到账 = gain×10、按钮文案 =「10倍奖励」、
@@ -80,7 +80,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },
@@ -146,22 +146,22 @@ S7.levels.forEach((lv, idx) => {
 check('57 关全部可通关（含蛇）', notWin.length === 0, notWin.join(' ') || '57/57');
 
 /* ================= 3. 倒计时 4 分钟 ================= */
-section('3. 倒计时 150 → 240 秒（v0.69）');
-check('TIMER.fixedSec = 240', CFG.TIMER.fixedSec === 240, String(CFG.TIMER.fixedSec));
+section('3. 倒计时 150 → 180 秒（v0.69 240，v0.93 180）');
+check('TIMER.fixedSec = 180', CFG.TIMER.fixedSec === 180, String(CFG.TIMER.fixedSec));
 let secOk = true, secSeen = {};
 ['tangram4', 'tangram7'].forEach(k => {
   D.useSet(k); step(16);
-  D.LEVELS.forEach(lv => { const t = D.timeLimitOf(lv); secSeen[k + ':' + lv.id] = t; if (t !== 240) secOk = false; });
+  D.LEVELS.forEach(lv => { const t = D.timeLimitOf(lv); secSeen[k + ':' + lv.id] = t; if (t !== 180) secOk = false; });
 });
-check('两套数据集每关都是 240 秒', secOk,
+check('两套数据集每关都是 180 秒', secOk,
   Object.keys(secSeen).length + ' 关，取值 ' + Array.from(new Set(Object.values(secSeen))).join('/'));
 D.useSet('tangram7'); step(16);
 D.setupLevel(0); S.page = 'play'; S.win = null; step(16);
 rec.texts.length = 0;
 step(16);
-check('对局 HUD 显示 04:00', rec.texts.some(t => t.s === '04:00'),
+check('对局 HUD 显示 03:00', rec.texts.some(t => t.s === '03:00'),
   rec.texts.filter(t => /^\d\d:\d\d$/.test(t.s)).map(t => t.s).join(','));
-check('三颗心按 80 秒一档（240/3）', Math.abs(CFG.TIMER.fixedSec / CFG.TIMER.hearts - 80) < 1e-9,
+check('三颗心按 60 秒一档（180/3）', Math.abs(CFG.TIMER.fixedSec / CFG.TIMER.hearts - 60) < 1e-9,
   String(CFG.TIMER.fixedSec / CFG.TIMER.hearts));
 
 /* ================= 4. 结算页：翻 10 倍 + 图标 ================= */
@@ -196,6 +196,8 @@ check('结算页不再出现「看视频」字样', !tx.some(s => /看视频/.te
 
 const cBefore = S.save.coin;
 D.fireBtn('win_ad5');
+/* v0.99：数字滚动 520ms，直接拨到终值帧再验金额口径 */
+if (S.mulFx) S.mulFx.t = CFG.WIN.mulAnimMs;
 step(16);
 check('到账 = 首通 × 10（补发 9 倍）', S.save.coin - cBefore === gain0 * 9,
   '+' + (S.save.coin - cBefore) + ' / 期望 +' + (gain0 * 9));
@@ -230,9 +232,11 @@ check('视频按钮文案 =「免费一次」（视频图标 + 文案）',
   ptx.some(s => s === '免费一次'), ptx.filter(s => /免费|看视频/.test(s)).join('|'));
 check('面板里不再有「花 N 巧币」/「看视频」汉字',
   !ptx.some(s => /花 \d+ 巧币|看视频/.test(s)), ptx.filter(s => /花 |看视频/.test(s)).join('|'));
-check('底部小字只留「本关还可看 N/N 次」，括号内容已删',
-  ptx.some(s => /^本关还可看 \d+\/\d+ 次$/.test(s)) && !ptx.some(s => /含复活/.test(s)),
-  ptx.filter(s => /本关还可看/.test(s)).join('|'));
+/* v0.100：底部小字从「本关还可看 N/N 次」改成写死口径的「每关只能看 1 次视频换提示」
+ * —— 提示的看视频额度从 adPerLevel 里摘出来，单独 1 次（用户 12/4 的要求）。 */
+check('底部小字写明「每关只能看 1 次视频换提示」',
+  ptx.some(s => s === '每关只能看 1 次视频换提示') && !ptx.some(s => /含复活/.test(s)),
+  ptx.filter(s => /只能看|本关还可看/.test(s)).join('|'));
 check('源码：两个按钮都走 iconInline', /id: 'hint_coin'[\s\S]{0,400}iconInline: true/.test(coreSrc) &&
   /id: 'hint_ad'[\s\S]{0,400}iconInline: true/.test(coreSrc));
 

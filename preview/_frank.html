@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>friend-rank harness</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;padding:0;background:#F6F3EE;}
+  #wrap{width:566px;}
+  canvas{display:block;width:566px;height:557px;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="out"></canvas></div>
+
+<script>
+/* 好友榜「开放数据域」本地回放器（不进包，纯调试用）
+ *
+ * 目的：把 miniprogram/openDataContext/index.js 原封不动跑起来，把它画到
+ * sharedCanvas 上的结果贴到这张页面上 —— 这就是真机排行榜卡片里看到的那一屏。
+ * 开放数据域在真机上是另一个 JS 环境，浏览器里没有，只能自己造一个最小的 wx：
+ *   wx.getSharedCanvas()          → 一块离屏 canvas
+ *   wx.createImage()              → Image，src 换成仓库里的真实路径
+ *   wx.getFriendCloudStorage()    → 返回假好友（含自己）
+ *   wx.onMessage / postMessage    → 收集消息（postMessage 在官方实现里不存在）
+ */
+(function () {
+  var q = new URLSearchParams(location.search);
+  var K = +(q.get('k') || 2);
+
+  var shared = document.createElement('canvas');
+  shared.width = (566 + 16) * K; shared.height = 557 * K;
+  var sctx = shared.getContext('2d');
+
+  var msgCbs = [];
+  window.wx = {
+    getSharedCanvas: function () { return shared; },
+    onMessage: function (cb) { msgCbs.push(cb); },
+    postMessage: function () { /* 子域不能向主域发消息：故意什么都不做 */ },
+    createImage: function () { return new Image(); },
+    getFriendCloudStorage: function (o) {
+      setTimeout(function () {
+        o.success && o.success({ data: window.__FAKE_FRIENDS || [] });
+      }, 60);
+    },
+    setUserCloudStorage: function () {}
+  };
+  /* 子域里写的是 'img/xxx.png'（相对 openDataContext 目录）—— 页面在 preview/ 下，
+   * 这里给每个 Image 实例装一个 src 代理，把它指到仓库里的真实文件。
+   * 用实例级 defineProperty（改 Image.prototype 在部分浏览器上是只读的）。 */
+  var RealImage = window.Image;
+  function mapSrc(v) {
+    return String(v)
+      .replace(/^img\//, '../miniprogram/openDataContext/img/')
+      .replace(/^openDataContext\/img\//, '../miniprogram/openDataContext/img/');
+  }
+  window.Image = function () {
+    var im = new RealImage();
+    Object.defineProperty(im, 'src', {
+      configurable: true,
+      set: function (v) { im.setAttribute('src', mapSrc(v)); },
+      get: function () { return im.getAttribute('src'); }
+    });
+    return im;
+  };
+  window.Image.prototype = RealImage.prototype;
+
+  /* 假好友：一份「高星 / 低星 / 0 星 / 自己」都有的样本，版式问题一眼看得出 */
+  window.__FAKE_FRIENDS = [
+    { nickname: '心平气和', avatarUrl: '', KVDataList: [
+      { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: 208, cleared: 103, streak: 12, weekStars: 34 }) }] },
+    { nickname: '有话直说别绕弯', avatarUrl: '', KVDataList: [
+      { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: 96, cleared: 55, streak: 4, weekStars: 9 }) }] },
+    { nickname: '小满', avatarUrl: '', KVDataList: [
+      { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: 41, cleared: 21, streak: 2, weekStars: 3 }) }] },
+    { nickname: '阿柴', avatarUrl: '', KVDataList: [
+      { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: 0, cleared: 0, streak: 0, weekStars: 0 }) }] }
+  ];
+
+  window.__send = function (m) { for (var i = 0; i < msgCbs.length; i++) msgCbs[i](m); };
+  window.__K = K;
+  window.__shared = shared;
+})();
+</script>
+
+<script src="../miniprogram/openDataContext/index.js"></script>
+
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var out = document.getElementById('out');
+  var K = window.__K;
+  out.width = (566 + 16) * K; out.height = 557 * K;
+  var ctx = out.getContext('2d');
+
+  window.__ready = false;
+  function paint() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, out.width, out.height);
+    try { ctx.drawImage(window.__shared, 0, 0, out.width, out.height); } catch (e) {}
+    window.__ready = true;
+  }
+
+  window.__show = function () {
+    window.__send({
+      type: 'show', w: 566, h: 557, k: K, scrollY: 0, pad: 16,
+      pal: {
+        text: '#2C3A4B', sub: '#7A8A9C', rowBg: 'rgba(246,243,238,0.95)',
+        rowText: '#2C3A4B', rowSub: '#4E5E72', me: '#FDE7DF', meText: '#E2624A',
+        gold: '#FFB93D', line: '#E3E9F2',
+        ink0: '#95580B', ink1: '#5E6A78', ink2: '#96522A', ink3: '#77654E'
+      },
+      me: { nick: 'Leonis', avatar: '', cleared: 88, stars: 0, weekStars: 0, streak: 3 }
+    });
+    var n = 0;
+    var iv = setInterval(function () {
+      paint();
+      if (++n > 24) clearInterval(iv);
+    }, 60);
+  };
+
+  window.__show();
+})();
+</script>
+</body>
+</html>

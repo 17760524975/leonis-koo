@@ -67,7 +67,7 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {}, setSfxStyle() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {},
   profile: {
@@ -233,7 +233,7 @@ section('H. 老存档迁移');
 const store2 = {};
 store2[CFG.SAVE_KEY] = JSON.stringify({ bgFx: 'geometric', pieceStyle: 'candy', boardBg: 'oak', updatedAt: 1 });
 const g2 = CORE(Object.assign({}, env, {
-  storage: { get: k => (k in store2 ? store2[k] : null), set: (k, v) => { store2[k] = v; } }
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store2) ? '1' : (k in store2 ? store2[k] : null)), set: (k, v) => { store2[k] = v; } }
 }));
 g2.init(); step();
 check('老档 geometric → classic（旧默认不当作已购）', g2.state.save.bgFx === 'classic', g2.state.save.bgFx);
@@ -246,7 +246,7 @@ check('没在用的底图仍是锁的', !g2._debug.ownsItem('boardbg', 'clay'));
 const store3 = {};
 store3[CFG.SAVE_KEY] = JSON.stringify({ authSkipAt: 1700000000000, updatedAt: 1 });
 const g3 = CORE(Object.assign({}, env, {
-  storage: { get: k => (k in store3 ? store3[k] : null), set: (k, v) => { store3[k] = v; } }
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store3) ? '1' : (k in store3 ? store3[k] : null)), set: (k, v) => { store3[k] = v; } }
 }));
 g3.init();
 check('authSkipAt 跨启动保留（不会每次启动都问）',

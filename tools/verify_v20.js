@@ -61,7 +61,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },
@@ -142,7 +142,13 @@ function fft(re, im) {
 function profile(file) {
   const w = readWav(file);
   if (!w) return null;
-  const N = 2048, x = w.x;
+  /* v0.115：窗长按**时间**定，不能按样本数定。
+   * 这批音效从 44.1kHz 降到 22.05kHz 之后，固定 2048 样本等于把窗从 46ms
+   * 拉长到 93ms —— 后段的毛毡摩擦噪声也进了统计，sfx_pick 的 1~3kHz 占比
+   * 凭空从 10.3% 抬到 17.8%，看上去像"音色变刺了"，其实素材没变
+   * （整段能量口径下两版都是 0.5%）。所以按 46ms 窗口反算样本数：
+   * 44.1k → 2048、22.05k → 1024，两版才可比。 */
+  const N = w.sr >= 44100 ? 2048 : 1024, x = w.x;
   const re = new Float64Array(N), im = new Float64Array(N);
   let peak = 0, peakAt = 0;
   for (let i = 0; i < N; i++) {

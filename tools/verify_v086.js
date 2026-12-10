@@ -62,7 +62,7 @@ function makeEnv() {
     size: () => ({ w: 375, h: 812 }), dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput(fn) { env._in = fn; },
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
   };
@@ -187,8 +187,8 @@ section('E. 三端逐字节一致');
   });
 });
 /* 不锁死小版本号：这一页的断言与后续版本无关，锁死只会每次升级都假红 */
-const verNum = parseFloat((cfgSrc.match(/version:\s*'v([\d.]+)'/) || [0, 0])[1]);
-check('版本号 ≥ v0.86', verNum >= 0.86, 'v' + verNum);
+const verNum = require('./vercmp')((cfgSrc.match(/version:\s*'v([\d.]+)'/) || [0, ''])[1]);
+check('版本号 ≥ v0.86', verNum >= require('./vercmp')('v0.86'), CFG.version);
 
 console.log('\n' + (fail === 0
   ? `v0.86 皮肤面板删除配色验收全部通过（${total} 项）`

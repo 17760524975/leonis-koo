@@ -187,14 +187,16 @@ var TOOL_Y = LAY.TOOLBAR.y + LAY.TOOLBAR.h / 2;
 var FONT = C.FONT.body;
 var FONT_DISPLAY = C.FONT.display;
 function font(size, weight, disp) {
-var fam = disp ? (C.FONT.display || FONT_DISPLAY) : FONT;
-return (weight ? weight + ' ' : '') + size + 'px ' + fam;
+var fam = disp ? (C.FONT.display || FONT_DISPLAY) : (C.FONT.body || FONT);
+var w = (C.FONT && C.FONT.singleWeight) ? '' : (weight ? weight + ' ' : '');
+return w + size + 'px ' + fam;
 }
 return function createGame(env) {
 var ctx = env.ctx;
 var state = {
 page: (env && env.boot) ? 'boot' : 'home',
 boot: { p: 0, view: 0, t: 0, real: 0, ended: false, label: '正在准备木盒…' },
+jump: null,
 setKey: DEFAULT_SET,
 free: false,
 qhint: null,
@@ -218,7 +220,8 @@ hintLv: 0,
 hintPaid: 0,
 hintTier: 2,
 covFrom: 0, covTo: 0, covT: 1, cov: 0,
-msg: '', msgT: 0,
+msg: '', msgTag: '', msgT: 0,
+homeRun: false,
 overlapT: 0,
 overlapPairs: [],
 win: null,
@@ -235,22 +238,29 @@ lastTap: null,
 save: null,
 settingsFx: true,
 settingsBgm: true,
+settingsHaptics: true,
+hapticAt: 0,
 lastSnap: null,
 lastEdge: null,
 result: null,
 starShown: 0,
 resT: 0,
 coinSfxDone: false,
+mulFx: null,
+winYesDone: false,
 streakGain: 0,
 rankTab: 0,
 skinTab: 0,
 inviteCd: 0,
-inviteFlash: null,
+inviteCode: '', inviteBy: '', inviteStat: null, inviteErr: '',
+inviteBusy: false, inviteReported: false, inviteBoundCode: '', inviteCodeToBind: '',
 inviteScroll: 0, inviteScrollMax: 0, inviteList: null, scrollDrag: null,
 buyItem: null,
 fxParts: null,
 rankBack: null,
 rankT: 0,
+rankScroll: 0,
+rankScrollMax: 0,
 net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
 me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
 authShown: false, authBtnRect: null,
@@ -273,6 +283,7 @@ timeLeft: 0,
 hearts: 3,
 reviveUsed: 0,
 adLv: 0,
+adHint: 0,
 tut: null,
 toast: null,
 adSim: null,
@@ -322,7 +333,8 @@ var st = src || (state && state.save && state.save.settings) || {};
 try {
 env.storage.set(AUDIO_KEY, JSON.stringify({
 sfx: st.sfx !== false,
-bgm: st.bgm !== false
+bgm: st.bgm !== false,
+haptics: st.haptics !== false
 }));
 } catch (e) { }
 }
@@ -332,6 +344,7 @@ if (!a) return false;
 s.settings = s.settings || {};
 if (typeof a.sfx === 'boolean') s.settings.sfx = a.sfx;
 if (typeof a.bgm === 'boolean') s.settings.bgm = a.bgm;
+if (typeof a.haptics === 'boolean') s.settings.haptics = a.haptics;
 return true;
 }
 var WALLET_KEY = 'tangram_wallet_v1';
@@ -448,6 +461,23 @@ for (k in g) if (g[k]) got[k] = true;
 s.onlineGot = got;
 return true;
 }
+var EPOCH_KEY = 'tangram_data_epoch';
+var WIPE_PENDING = 'tangram_wipe_pending';
+function rawGet(k) { try { return env.storage.get(k); } catch (e) { return null; } }
+function rawSet(k, v) { try { env.storage.set(k, v); } catch (e) { } }
+function wipeEpoch() {
+var D = C.DATA || {};
+if (!D.epoch) return false;
+var okLocal = String(rawGet(EPOCH_KEY)) === String(D.epoch);
+var pending = String(rawGet(WIPE_PENDING)) === '1';
+if (okLocal) return pending;
+var ks = saveKeys(), i, extra = [WALLET_KEY, ONLINE_KEY, SHOP_KEY];
+for (i = 0; i < ks.length; i++) rawSet(ks[i], '');
+for (i = 0; i < extra.length; i++) rawSet(extra[i], '');
+rawSet(EPOCH_KEY, String(D.epoch));
+rawSet(WIPE_PENDING, '1');
+return true;
+}
 function defaultSave() {
 var E = C.ECON;
 return {
@@ -459,7 +489,7 @@ energy: E.energyInit, energyMax: E.energyMax, energyTs: Date.now(),
 freeEnergyUsed: 0, freeEnergyDay: '',
 onlineDay: '', onlineSec: 0, onlineGot: {},
 hintItems: 0,
-inviteCount: 0, invitePend: [], inviteGot: [],
+inviteCount: 0, inviteSeen: 0, inviteGot: [], inviteV: 2,
 skin: 'warm',
 bgFx: 'classic',
 pieceStyle: 'classic',
@@ -502,9 +532,12 @@ s.onlineGot = (o.onlineGot && typeof o.onlineGot === 'object') ? o.onlineGot : {
 s.hintItems = (typeof o.hintItems === 'number') ? o.hintItems : 0;
 s.resume = (o.resume && typeof o.resume === 'object' && typeof o.resume.lv === 'number')
 ? o.resume : null;
-s.inviteCount = (typeof o.inviteCount === 'number') ? Math.max(0, o.inviteCount) : 0;
-s.invitePend = Array.isArray(o.invitePend)
-? o.invitePend.filter(function (t) { return typeof t === 'number'; }) : [];
+var ivV = (o.inviteV | 0);
+s.inviteV = 2;
+s.inviteCount = ivV >= 2 && (typeof o.inviteCount === 'number')
+? Math.max(0, o.inviteCount) : 0;
+s.inviteSeen = ivV >= 2 && (typeof o.inviteSeen === 'number')
+? Math.max(0, o.inviteSeen) : 0;
 s.inviteGot = Array.isArray(o.inviteGot)
 ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
 s.profile = (o.profile && typeof o.profile === 'object') ? o.profile : null;
@@ -693,13 +726,14 @@ syncProfileButton();
 }
 function drawAvatar(cx, cy, r, nick, url, color) {
 var img = (url && PROFILE && PROFILE.imageOf) ? PROFILE.imageOf(url) : null;
+var side = r * 2, cr = Math.round(side * 0.22);
 if (img) {
 ctx.save();
-ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
-try { ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); ctx.restore(); return; }
+rr(cx - r, cy - r, side, side, cr); ctx.clip();
+try { ctx.drawImage(img, cx - r, cy - r, side, side); ctx.restore(); return; }
 catch (e) { ctx.restore(); }
 }
-ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+rr(cx - r, cy - r, side, side, cr);
 ctx.fillStyle = color || COL.gold; ctx.fill();
 text((nick || '?').slice(0, 1), cx, cy + 1, Math.round(r * 1.02), '#FFFFFF', 'center', '700');
 }
@@ -781,10 +815,22 @@ if (v > 0) { cleared++; stars += v; }
 }
 if ((sets[sk].bestStreak || 0) > best) best = sets[sk].bestStreak || 0;
 }
+var qs = [], qSeen = {}, qs0, qi0, ev0, qk0;
+for (sk in sets) {
+qs0 = sets[sk].weekQ || [];
+for (qi0 = 0; qi0 < qs0.length; qi0++) {
+ev0 = qs0[qi0];
+if (!ev0 || !ev0.uid) continue;
+qk0 = ev0.uid + '|' + (ev0.rev | 0) + '|' + ev0.day;
+if (qSeen[qk0]) continue;
+qSeen[qk0] = 1;
+qs.push(ev0);
+}
+}
 return {
 sets: sets,
 stats: { stars: stars, cleared: cleared, streak: best,
-weekEvents: (state.save.weekQ || []).slice(0, 12) },
+weekEvents: qs.slice(0, 40) },
 profile: { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth }
 };
 }
@@ -809,11 +855,20 @@ if (!s.weekSeen) s.weekSeen = {};
 return s.weekSeen;
 }
 function weekStats() {
-var seen = weekLedger(), sum = 0, uids = {}, n = 0, dk, u;
+weekLedger();
+var ks = saveKeys(), wk = weekKeyCN(), i, dk, u, seen, o;
+var sum = 0, uids = {};
+for (i = 0; i < ks.length; i++) {
+o = (ks[i] === SAVE_KEY) ? state.save : readSaveByKey(ks[i]);
+if (!o || !o.weekSeen || o.weekWeek !== wk) continue;
+seen = o.weekSeen;
 for (dk in seen) for (u in seen[dk]) {
 sum += seen[dk][u] | 0;
-if (!uids[u]) { uids[u] = 1; n++; }
+uids[ks[i] + '#' + u] = 1;
 }
+}
+var n = 0;
+for (u in uids) n++;
 return { stars: sum, cleared: n };
 }
 function recordWeekWin(lv, stars) {
@@ -875,10 +930,28 @@ state.net.ts = Date.now();
 if (res && res.me) state.rankMe = res.me;
 if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
 if (sent.length) {
-var q = state.save.weekQ || [];
-var keep = [];
-for (var qi = 0; qi < q.length; qi++) if (sent.indexOf(q[qi]) < 0) keep.push(q[qi]);
-if (keep.length !== q.length) { state.save.weekQ = keep; persist(); }
+var done = null;
+if (res && res.weekApplied) {
+done = {};
+for (var ai = 0; ai < res.weekApplied.length; ai++) done[res.weekApplied[ai]] = 1;
+}
+var kq = saveKeys(), cleaned = false, ki, ksave, kq0, kkeep, kj, kev, kkey;
+for (ki = 0; ki < kq.length; ki++) {
+ksave = (kq[ki] === SAVE_KEY) ? state.save : readSaveByKey(kq[ki]);
+if (!ksave || !ksave.weekQ || !ksave.weekQ.length) continue;
+kq0 = ksave.weekQ; kkeep = [];
+for (kj = 0; kj < kq0.length; kj++) {
+kev = kq0[kj];
+kkey = kev.uid + '|' + (kev.rev | 0) + '|' + kev.day;
+if (done ? !done[kkey] : sent.indexOf(kev) < 0) kkeep.push(kev);
+}
+if (kkeep.length !== kq0.length) {
+ksave.weekQ = kkeep;
+cleaned = true;
+if (kq[ki] !== SAVE_KEY) writeSaveByKey(kq[ki], ksave);
+}
+}
+if (cleaned) persist();
 }
 });
 }
@@ -941,12 +1014,20 @@ state.dirty = true;
 if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
 });
 }
-function selectRankTab(tab) {
+function selectRankTab(tab, force) {
 state.rankTab = tab;
 state.rankErr = '';
 state.rankLoading = false;
 state.rankPaintSig = '';
-if (tab === 1) { state.rankListTab = 1; openFriendRank(); state.dirty = true; return; }
+state.rankScroll = 0;
+state.rankScrollMax = 0;
+if (tab === 1) {
+state.rankListTab = 1;
+state.rankScrollMax = 0;
+openFriendRankGated(force);
+state.dirty = true;
+return;
+}
 var ck = rankCacheKey(tab);
 state.rankList = state.rankCache[ck] || null;
 state.rankListTab = tab;
@@ -956,29 +1037,42 @@ cloudRank(tab);
 function friendOn() {
 return !!(env.friend && env.friend.available && env.friend.available());
 }
-function openFriendRank() {
+function openFriendRank(force) {
 if (!friendOn()) return;
-var L = C.RANK.list;
+var L = C.RANK.list, V = rankView();
 var k = (view.scale || 1) * (view.dpr || 1);
 if (!(k > 0)) k = 2;
 k = Math.max(1, Math.min(3, k));
 state.friendT = Date.now();
 state.friendRankInfo = null;
 var fs = friendStats();
+var PAD = (C.RANK.friend && C.RANK.friend.pad) || 0;
 try {
 env.friend.show({
-w: L.w, h: L.h, k: k,
+w: L.w, h: V.h, k: k, scrollY: 0, pad: PAD,
+reload: !!force,
 pal: {
 text: COL.text, sub: COL.textSub, rowBg: COL.surface,
 rowText: COL.textOnSurface || COL.text,
 rowSub: COL.textOnChip || COL.textSub,
 me: COL.surfaceHi, meText: COL.accentText,
-gold: COL.gold, line: COL.line
+gold: COL.gold, line: COL.line,
+ink0: (C.RANK.starInk && C.RANK.starInk[0]) || '#B2731A',
+ink1: (C.RANK.starInk && C.RANK.starInk[1]) || '#6C7B8A',
+ink2: (C.RANK.starInk && C.RANK.starInk[2]) || '#96522A',
+ink3: (C.RANK.starInk && C.RANK.starInk[3]) || '#8C7A63'
 },
 me: { nick: meNick(), avatar: meAvatarUrl(), cleared: fs.cleared,
 stars: fs.stars, weekStars: fs.weekStars, streak: fs.streak }
 });
 } catch (e) { }
+}
+function openFriendRankGated(force) {
+var P = env.privacy;
+if (!P || !P.ensure) { openFriendRank(force); return; }
+try {
+P.ensure(function () { openFriendRank(force); });
+} catch (e) { openFriendRank(force); }
 }
 function applyFriendRankInfo(info) {
 if (!info || state.rankTab !== 1) return;
@@ -1138,13 +1232,11 @@ if (!t.ready) { toast('还差 ' + onlineClock(t.left) + ' 才能领'); return fa
 var s = state.save;
 var got = s.onlineGot || (s.onlineGot = {});
 got[id] = true;
-var parts = [];
-if (t.coin) { s.coin = (s.coin || 0) + t.coin; parts.push('+' + t.coin + ' 巧币'); }
-if (t.energy) { s.energy = (s.energy || 0) + t.energy; parts.push('+' + t.energy + ' 体力'); }
-if (t.hint) { s.hintItems = (s.hintItems || 0) + t.hint; parts.push('+' + t.hint + ' ' + C.HINT.itemName); }
+if (t.coin) s.coin = (s.coin || 0) + t.coin;
+if (t.energy) s.energy = (s.energy || 0) + t.energy;
+if (t.hint) s.hintItems = (s.hintItems || 0) + t.hint;
 persist();
-env.audio.play('sfx_snap');
-toast('在线奖励 ' + parts.join(' · '));
+env.audio.play('sfx_mul');
 return true;
 }
 function canTakeHint() {
@@ -1327,11 +1419,23 @@ state.overlay = 'skin';
 env.audio.play('sfx_win');
 toast('已解锁：' + it.name);
 }
-var AD_LV_KINDS = { hint: 1, revive: 1, coin5: 1 };
+var AD_LV_KINDS = { coin5: 1 };
 function adLvLimit() { return C.ECON.adPerLevel || 3; }
 function adLvLeft() { return Math.max(0, adLvLimit() - (state.adLv || 0)); }
+function hintAdMax() { return C.ECON.hintAdMax || 1; }
+function hintAdLeft() { return Math.max(0, hintAdMax() - (state.adHint || 0)); }
+function reviveMax() { return C.ECON.reviveMax || 1; }
+function reviveLeft() { return Math.max(0, reviveMax() - (state.reviveUsed || 0)); }
 function adStart(kind) {
 if (state.adSim || state.adWait) return;
+if (kind === 'revive' && reviveLeft() <= 0) {
+toast('本关复活次数已用完（每关最多 ' + reviveMax() + ' 次）');
+return;
+}
+if (kind === 'hint' && hintAdLeft() <= 0) {
+toast('本关看视频换提示的机会已用完');
+return;
+}
 if (AD_LV_KINDS[kind] && adLvLeft() <= 0) {
 toast('本关看视频次数已用完（最多 ' + adLvLimit() + ' 次）');
 return;
@@ -1355,6 +1459,7 @@ adFinishKind(kind);
 }
 function adFinishKind(kind) {
 if (AD_LV_KINDS[kind]) state.adLv = (state.adLv || 0) + 1;
+if (kind === 'hint') state.adHint = (state.adHint || 0) + 1;
 if (kind === 'energy') grantFreeEnergy(true);
 else if (kind === 'revive') doRevive(true);
 else if (kind === 'invite') doInviteShare();
@@ -1383,10 +1488,14 @@ publishFriend();
 }
 if (env.audio.halt) env.audio.halt();
 env.audio.play('sfx_timeup');
-if (env.vibrate) { try { env.vibrate(24); } catch (e) {} }
+haptic(24, true);
 }
 function doRevive(byAd) {
 var E = C.ECON, s = state.save;
+if (reviveLeft() <= 0) {
+toast('本关复活次数已用完，重新挑战吧');
+return;
+}
 if (byAd) {
 } else {
 if ((s.coin || 0) < E.coinRevive) { toast('巧币不足'); return; }
@@ -1420,7 +1529,8 @@ state.save.coin = Math.max(0, (state.save.coin || 0) + extra);
 r.adUsed = true;
 r.extra = extra;
 persist();
-env.audio.play('sfx_snap');
+state.mulFx = { t: 0, from: r.gain, to: r.gain * mul };
+env.audio.play('sfx_mul');
 toast('+' + r.gain + ' → +' + (r.gain * mul) + ' 巧币');
 }
 function giveUp() {
@@ -1436,11 +1546,16 @@ cloudPush(true);
 publishFriend();
 go('levels');
 }
-function inviteConfirmed(ts) {
-if (env.invite && typeof env.invite.confirmed === 'function') {
-try { if (env.invite.confirmed(ts)) return true; } catch (e) { }
+var INVITE = env.invite || null;
+function inviteOn() { return !!(INVITE && INVITE.stat); }
+function inviteApplyCount(n, pending) {
+var s = state.save;
+if (!s) return [];
+if (typeof n === 'number' && n > (s.inviteCount || 0)) {
+s.inviteCount = n;
+state.dirty = true;
 }
-return (Date.now() - ts) >= (C.INVITE.verifySec || 60) * 1000;
+return inviteGrant();
 }
 function grantInviteTier(t) {
 var s = state.save;
@@ -1465,24 +1580,56 @@ out.push(t);
 }
 return out;
 }
-function inviteVerify() {
-var s = state.save;
-if (!s) return { added: 0, tiers: [] };
-var keep = [], added = 0, pend = s.invitePend || [];
-for (var i = 0; i < pend.length; i++) {
-if (inviteConfirmed(pend[i])) added++;
-else keep.push(pend[i]);
+function inviteSync(cb) {
+cb = cb || function () {};
+if (!inviteOn()) { cb(null, null); return; }
+if (state.inviteBusy) { cb(null, state.inviteStat); return; }
+state.inviteBusy = true;
+INVITE.stat(function (err, r) {
+state.inviteBusy = false;
+if (err) { state.inviteErr = (err && err.msg) || '云端不可用'; cb(err, null); return; }
+state.inviteErr = '';
+var cnt = (r && r.count) | 0, pend = (r && r.pending) | 0;
+state.inviteStat = { count: cnt, pending: pend, at: Date.now() };
+var tiers = inviteApplyCount(cnt, pend);
+if (tiers.length) toast('邀请奖励到账 ' + tiers.length + ' 档');
+persist();
+state.dirty = true;
+cb(null, state.inviteStat);
+});
 }
-s.invitePend = keep;
-if (added) s.inviteCount = (s.inviteCount || 0) + added;
-var tiers = inviteGrant();
-if (added || tiers.length) persist();
-return { added: added, tiers: tiers };
+function bindInvite(code) {
+code = String(code || '').replace(/[^0-9a-zA-Z]/g, '').toUpperCase().slice(0, 12);
+if (!code) return;
+state.inviteCodeToBind = code;
+if (!INVITE || !INVITE.bind) return;
+if (cloudOn() && !state.net.ready) return;
+if (state.inviteBoundCode === code) return;
+state.inviteBoundCode = code;
+INVITE.bind(code, function (err, r) {
+if (err) { toast('邀请链接无效：' + ((err && err.msg) || '未知原因')); return; }
+state.inviteBy = (r && r.inviter) || '';
+state.dirty = true;
+toast(state.inviteBy
+? ('已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + (C.INVITE.needCleared || 4) + ' 关后计入')
+: '邀请已生效');
+maybeReportInvite();
+});
+}
+function maybeReportInvite() {
+var s = state.save;
+if (!s || !INVITE || !INVITE.report) return;
+if (state.inviteReported) return;
+if (myStats().cleared < (C.INVITE.needCleared || 4)) return;
+state.inviteReported = true;
+INVITE.report(function (err, r) {
+if (err || !r || !r.counted) { state.inviteReported = false; return; }
+});
 }
 function inviteHasNews() {
-var s = state.save, pend = (s && s.invitePend) || [];
-for (var i = 0; i < pend.length; i++) if (inviteConfirmed(pend[i])) return true;
-return false;
+var s = state.save;
+if (!s) return false;
+return (s.inviteCount || 0) > (s.inviteSeen || 0);
 }
 function inviteNextTier() {
 var s = state.save, T = (C.INVITE && C.INVITE.tiers) || [];
@@ -1503,19 +1650,32 @@ var s = state.save, V = C.INVITE, now = Date.now();
 if (!s) return;
 if (state.inviteCd && now < state.inviteCd) return;
 state.inviteCd = now + (V.shareCdMs || 1200);
-if (!Array.isArray(s.invitePend)) s.invitePend = [];
-if (s.invitePend.length >= (V.maxPend || 12)) {
-var r0 = inviteVerify();
-state.inviteFlash = r0;
+var send = function (code) {
+if (env.share) {
+try {
+env.share({
+title: '缺的那块，留给你',
+invite: code || '',
+imageUrlId: (C.SHARE && C.SHARE.invite) || ''
+});
+} catch (e) {}
 }
-if (s.invitePend.length >= (V.maxPend || 12)) {
-toast('待确认的邀请已满，等好友通关后再来');
+toast(code
+? ('邀请已发出 · 好友通关 ' + (V.needCleared || 4) + ' 关后计入')
+: '邀请已发出');
+};
+if (INVITE && INVITE.code) {
+INVITE.code(function (err, r) {
+if (err || !r || !r.code) {
+toast('云服务未连接，邀请码暂时取不到');
 return;
 }
-s.invitePend.push(now);
-persist();
-if (env.share) { try { env.share(); } catch (e) {} }
-toast('邀请已发出 · 好友完成 ' + (V.needCleared || 4) + ' 关后计入');
+state.inviteCode = r.code;
+send(r.code);
+});
+return;
+}
+send('');
 }
 function useSet(key) {
 if (!SETS || !SETS[key] || key === state.setKey) return;
@@ -1531,6 +1691,7 @@ state.save = loadSave();
 writeLocal(true);
 state.settingsFx = state.save.settings.sfx !== false;
 state.settingsBgm = state.save.settings.bgm !== false;
+state.settingsHaptics = state.save.settings.haptics !== false;
 applyAudio();
 state.levelIdx = 0; state.pieces = []; state.selId = null;
 state.drag = null; state.win = null; state.result = null; state.overlay = null;
@@ -1584,7 +1745,9 @@ state.dirty = true;
 function bootTap() {
 var bt = state.boot;
 if (!bt || !bt.ended) return false;
-bt.real = 1e9;
+var BA = C.BOOT_ART || {};
+bt.t = Math.max(bt.t, (BA.minMs || 2200) + 1);
+bt.doneT = 1e9;
 state.dirty = true;
 return true;
 }
@@ -1705,6 +1868,32 @@ go('play');
 if (r) toast('继续上次进度');
 return true;
 }
+function openSharedLevel(setKey, lv) {
+var n = parseInt(lv, 10);
+if (!(n > 0)) return false;
+if (state.page === 'boot') { state.jump = { set: setKey || null, lv: n }; return true; }
+return jumpTo(setKey, n);
+}
+function jumpTo(setKey, n) {
+if (setKey && SETS && SETS[setKey] && setKey !== state.setKey) useSet(setKey);
+var idx = Math.min(LEVELS.length, n) - 1;
+if (idx < 0) return false;
+if (state.page === 'play' && state.levelIdx === idx && !state.win && !state.overlay) return true;
+state.overlay = null;
+state.drag = null;
+state.selId = null;
+setupLevel(idx, null);
+go('play');
+toast('好友分享的第 ' + (idx + 1) + ' 关 · ' + (LEVELS[idx].name || ''));
+return true;
+}
+function bootLanding() {
+var jp = state.jump;
+state.jump = null;
+if (jp && jumpTo(jp.set, jp.lv)) return true;
+go('home');
+return false;
+}
 function setupLevel(idx, opts) {
 opts = opts || {};
 gcHint();
@@ -1747,7 +1936,7 @@ state.hintPaid = 0;
 state.hintTier = LEVELS[idx].hintTier ||
 ((LEVELS[idx].splitLines && LEVELS[idx].splitLines.length) ? 2 : 1);
 state.cov = 0; state.covFrom = 0; state.covTo = 0; state.covT = 1;
-state.msg = ''; state.msgT = 0;
+state.msg = ''; state.msgTag = ''; state.msgT = 0;
 state.overlapT = 0; state.overlapPairs = [];
 state.win = null; state.result = null; state.resT = 0; state.starShown = 0;
 state.coinSfxDone = false;
@@ -1780,21 +1969,30 @@ FJ.bandCells = Math.max(1, cells);
 FJ.bandCells = pick('bandCells', 2);
 }
 FJ.rawCapDiff = pick('rawCapDiff', 0.25);
+FJ.rawAltCap = pick('rawAltCap', 0.13);
 FJ.homeTol = pick('homeTol', 0.25);
 FJ.inTol = pick('inTol', 0.06);
 FJ.holeTol = pick('holeTol', 0.20);
 FJ.holeAbsTol = pick('holeAbsTol', 0.018);
-FJ.shapeTol = pick('shapeTol', 0.22);
+FJ.shapeTol = pick('shapeTol', 0.12);
 FJ.chunkR = pick('chunkR', 5);
 FJ.chunkTol = pick('chunkTol', 0.012);
 FJ.tileTolU = pick('tileTolU', 0.18);
 FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+FJ.driftTol = pick('slotTolU', 0.22);
 FJ.inTolAlt = pick('inTolAlt', 0.18);
+FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);
+FJ.gridTolDeg = pick('gridTolDeg', 1.5);
 FJ.inPlaceTol = pick('inPlaceTol', 0.12);
+FJ.spinBadMax = pick('spinBadMax', 1);
+FJ.spin45 = pick('wholeRot', 1) !== 0;
+FJ.altMinPieces = C.FREE.altMinPieces == null ? 5 : C.FREE.altMinPieces;
+FJ.altTiling = DS.pieceOrder.length >= FJ.altMinPieces;
 FJ.unitPx = unit;
 FJ.setPieces(lv.solution.map(function (st) {
 return G.toWorld(LOCAL[st.id], st);
 }));
+FJ.setPileSlots(state.pieces.map(function (p) { return { x: p.x, y: p.y }; }));
 state.fjudge = FJ;
 state.fres = null;
 state.diffRects = null;
@@ -1803,6 +2001,7 @@ state.autoT = 0;
 state.lastJudgeAt = 0;
 state.failN = 0;
 state.lastReport = null;
+state.homeRun = false;
 }
 state.running = true;
 state.lastSnap = null;
@@ -1841,6 +2040,7 @@ state.timeLeft = tl;
 state.hearts = C.TIMER.hearts;
 state.reviveUsed = 0;
 state.adLv = 0;
+state.adHint = 0;
 }
 state.tut = makeTutorial(idx, opts);
 }
@@ -1858,36 +2058,56 @@ for (i = 0; i < lv.solution.length; i++) {
 var st = lv.solution[i], p = pieceOf(st.id);
 if (!p) continue;
 if (!p.onBoard) {
-return { kind: 'drag', id: st.id,
-text: '把亮起来的这块拖进来，放到同色的虚影上' };
+return { kind: 'drag', id: st.id, demo: 'drag', stage: 2, total: 3,
+text: '按住亮起来的这块，拖到同色虚影上' };
 }
 if (pieceSolved(p, st)) continue;
 if (!!p.flipped !== !!st.flipped) {
-return { kind: 'flip', id: st.id,
-text: '这块要翻个面：双击它一下' };
+return { kind: 'flip', id: st.id, demo: 'flip', stage: 3, total: 3,
+text: '要翻面：双击板子，或点下方翻面按钮' };
 }
 if (Math.abs(p.x - st.x) > 1 || Math.abs(p.y - st.y) > 1) {
-return { kind: 'drag', id: st.id,
-text: '把它挪到虚影的位置上，靠近会自动吸住' };
+return { kind: 'drag', id: st.id, demo: 'drag', stage: 2, total: 3,
+text: '按住板子，拖到同色虚影上' };
 }
-return { kind: 'rot', id: st.id,
-text: '拖住板上的小圆点转一转，让它和虚影对齐' };
+return { kind: 'rot', id: st.id, demo: 'rot', stage: 3, total: 3,
+text: '拖住小圆点，把板子转正' };
 }
 return null;
 }
+var TUT_STEPS = [
+{ demo: 'look', text: '① 看中间的拼法，题目在左上角' },
+{ demo: 'hand', text: '② 按住板子，拖到纸上' },
+{ demo: 'tap', text: '③ 停手两秒自动判' }
+];
 function freeTutStep() {
-var r = state.fres;
-if (r && r.code !== 'NOT_STARTED' && r.code !== 'SPREAD') return null;
+var r = state.fres, T = state.tut;
+if (T && T.sel) {
+var sel = TUT_STEPS[T.sel - 1];
+if (sel) {
+return { kind: sel.demo === 'hand' ? 'drag' : 'tap', demo: sel.demo,
+text: sel.text, stage: T.sel, total: 3, picked: true };
+}
+}
 if (r && (r.code === 'NOT_STARTED' || r.code === 'SPREAD')) {
-return { kind: 'drag', text: '把下面的板拖上来拼' };
+return { kind: 'drag', text: TUT_STEPS[0].text, demo: 'look', stage: 1, total: 3 };
 }
 if (state.failN > 0) {
-return { kind: 'drag', text: '红=多出来 蓝=缺的' };
+return { kind: 'tap', text: '③ 红=多出来 蓝=缺的', demo: 'tap', stage: 3, total: 3 };
+}
+if (state.steps >= 3) {
+return { kind: 'tap', text: TUT_STEPS[2].text, demo: 'tap', stage: 3, total: 3 };
 }
 if (state.steps >= 1) {
-return { kind: 'drag', text: '两块板靠近会自动粘住' };
+return { kind: 'drag', text: TUT_STEPS[1].text, demo: 'hand', stage: 2, total: 3 };
 }
-return { kind: 'drag', text: '题目在左上角，照着拼' };
+return { kind: 'drag', text: TUT_STEPS[0].text, demo: 'look', stage: 1, total: 3 };
+}
+function tutDotPick(n) {
+if (!state.tut) return;
+state.tut.sel = state.tut.sel === n ? 0 : n;
+env.audio.play('sfx_tap');
+state.dirty = true;
 }
 function tutSkip() {
 state.tut = null;
@@ -2016,7 +2236,7 @@ var sn = snapPiece(p, false);
 if (sn) {
 p.pulse = 1; p.ring = 1;
 env.audio.play('sfx_snap');
-env.vibrate(C.SNAP.vibrateMs);
+haptic(C.SNAP.vibrateMs);
 }
 scheduleAutoJudge();
 }
@@ -2042,7 +2262,7 @@ return nm + ' 放错位置了';
 case 'PIECE_FAR':
 var fid = order[r.homeWorst] || '';
 var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
-return fnm + ' 不在这里，搬到它该在的位置';
+return fnm + ' 不在这里';
 case 'PIECE_SPIN':
 var sid = order[r.shapeWorst] || '';
 var snm = (DS.pieces[sid] && DS.pieces[sid].name) || '有一块';
@@ -2083,6 +2303,10 @@ return out;
 function autoJudge(force) {
 if (!state.free || state.win || !state.running || state.overlay) return;
 if (state.drag) { state.autoT = 0; return; }
+for (var ai = 0; ai < state.pieces.length; ai++) {
+var ap = state.pieces[ai];
+if (ap.rot || ap.flip) { state.autoT = (C.ANIM.rotate || 180); return; }
+}
 var now = nowMs();
 var gap = C.FREE.cooldown || 0;
 if (!force && state.lastJudgeAt && now - state.lastJudgeAt < gap) {
@@ -2092,12 +2316,15 @@ return;
 var fj = state.fjudge;
 if (!fj) return;
 var polys = state.pieces.map(function (p) { return piecePoly(p); });
-var r = fj.judge(polys);
+var r = fj.judgeFlex
+? fj.judgeFlex(polys, { relaxR: (C.FREE.slotTolU == null ? 0.55 : C.FREE.slotTolU) * unitPx() })
+: fj.judge(polys);
 state.fres = r;
 if (r.ok) { state.lastJudgeAt = now; win(); return; }
 if (r.stillPile && r.stillPile.length) {
 state.diffT = 0;
 state.diffRects = null;
+if (isLastStep(r)) state.homeRun = true;
 return;
 }
 state.lastJudgeAt = now;
@@ -2110,13 +2337,19 @@ state.diffRects = null;
 return;
 }
 state.failN = (state.failN || 0) + 1;
+if (C.FREE.diffOverlay === false) {
+state.diffRects = null;
+state.diffT = 0;
+} else {
 state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
 state.diffT = C.FREE.diffHold;
+}
 var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
 r.code === 'PIECE_SPIN' ||
 r.code === 'OVERLAP' ||
 r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
 r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
+if (isLastStep(r)) state.homeRun = true;
 var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;
 if (pen > 0) {
 state.timeLeft = Math.max(0, state.timeLeft - pen);
@@ -2126,12 +2359,20 @@ flashMsg(failText(r) + (pen > 0 ? '  -' + pen + 's' : ''));
 env.audio.play('sfx_fail');
 if (state.timeLeft <= 0) failLevel();
 }
-function flashMsg(t) { state.msg = t; state.msgT = 1500; }
+function isLastStep(r) {
+if (!r || r.ok) return false;
+if (r.stillPile && r.stillPile.length === 1) return true;
+if (r.stillPile && r.stillPile.length) return false;
+return r.diff <= (C.FREE.lastStepDiff || 0.10);
+}
+function flashMsg(t, tag) { state.msg = t; state.msgTag = tag || ''; state.msgT = 1500; }
 function win() {
 var lv = LEVELS[state.levelIdx];
 state.running = false;
 clearResume();
 state.win = { t: 0 };
+state.winYesDone = false;
+state.mulFx = null;
 if (state.tut) state.tut = null;
 state.flower = { t: 0 };
 state.winFx = makeWinFx(lv);
@@ -2152,7 +2393,11 @@ var paidTotal = prevStars > 0
 ? (typeof s.starPaid[k] === 'number' ? s.starPaid[k] : (SR[prevStars - 1] || 0))
 : 0;
 var gain = Math.max(0, targetTotal - paidTotal);
+var poseSnap = state.pieces.map(function (pp) {
+return { id: pp.id, x: pp.x, y: pp.y, angle: pp.dAngle, flipped: !!pp.dFlipped };
+});
 state.result = { stars: stars, time: state.elapsed, steps: state.steps,
+pose: poseSnap,
 prevStars: prevStars, bestStars: bestStars,
 first: firstClear, up: bestStars > prevStars,
 gain: gain, target: targetTotal, adUsed: false };
@@ -2170,7 +2415,7 @@ state.streakGain = 0;
 state.streakBeforeFail = 0;
 state.seenBeforeFail = [];
 if (!s.streakSeen) s.streakSeen = [];
-if (s.streakSeen.indexOf(k) < 0) {
+if (firstClear && s.streakSeen.indexOf(k) < 0) {
 s.streak = (s.streak || 0) + 1;
 s.streakSeen.push(k);
 s.bestStreak = Math.max(s.bestStreak || 0, s.streak);
@@ -2182,6 +2427,7 @@ state.streakGain = C.STREAK.coin;
 persist();
 cloudPush(true);
 publishFriend();
+maybeReportInvite();
 var iv = (C.ADS && C.ADS.interstitial) || null;
 if (iv && iv.unitId && env.ad && env.ad.interstitial) {
 var clearedAll = 0, sk;
@@ -2217,29 +2463,170 @@ used[hit] = 1;
 }
 return true;
 }
+function sameShape(a, b) {
+if (a === b) return true;
+var pa = LOCAL[a], pb = LOCAL[b], i;
+if (!pa || !pb || pa.length !== pb.length) return false;
+var ea = [], eb = [];
+for (i = 0; i < pa.length; i++) {
+ea.push(Math.round(Math.hypot(pa[(i + 1) % pa.length][0] - pa[i][0],
+pa[(i + 1) % pa.length][1] - pa[i][1]) * 10));
+eb.push(Math.round(Math.hypot(pb[(i + 1) % pb.length][0] - pb[i][0],
+pb[(i + 1) % pb.length][1] - pb[i][1]) * 10));
+}
+ea.sort(function (x, y) { return x - y; });
+eb.sort(function (x, y) { return x - y; });
+for (i = 0; i < ea.length; i++) if (Math.abs(ea[i] - eb[i]) > 2) return false;
+return true;
+}
+function unitPx() { return (DS && DS.unitScale) ? DS.unitScale : 96; }
+function slotBusy(s, self) {
+var uu = unitPx(), lim = 0.3 * uu;
+var list = boardPieces();
+for (var i = 0; i < list.length; i++) {
+var q = list[i];
+if (q === self || !q.onBoard) continue;
+var dx = q.x - s.x, dy = q.y - s.y;
+if (dx * dx + dy * dy > lim * lim) continue;
+var da = ((q.dAngle - s.angle) % 360 + 540) % 360 - 180;
+if (Math.abs(da) <= 8) return true;
+}
+return false;
+}
 function snapToSolution(p) {
 var lv = LEVELS[state.levelIdx];
 if (!lv || !lv.solution) return false;
 var sd = C.SNAP.solDist || 120, sa = C.SNAP.solAngle || 14;
-for (var i = 0; i < lv.solution.length; i++) {
+var best = null, bestD = Infinity, i;
+for (i = 0; i < lv.solution.length; i++) {
 var s = lv.solution[i];
-if (s.id !== p.id) continue;
-var dx = s.x - p.x, dy = s.y - p.y;
-if (dx * dx + dy * dy > sd * sd) return false;
+if (!sameShape(s.id, p.id)) continue;
+var dx = s.x - p.x, dy = s.y - p.y, d2 = dx * dx + dy * dy;
+if (d2 > sd * sd) continue;
 var da = ((p.dAngle - s.angle) % 360 + 540) % 360 - 180;
-if (Math.abs(da) > sa) return false;
-if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) return false;
-p.x = s.x; p.y = s.y;
-p.dAngle = s.angle;
-if (flipSymmetric(p.id)) p.dFlipped = !!s.flipped;
+if (Math.abs(da) > sa) continue;
+if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) continue;
+if (slotBusy(s, p)) continue;
+if (d2 < bestD) { bestD = d2; best = s; }
+}
+if (!best) return false;
+p.x = best.x; p.y = best.y;
+p.dAngle = best.angle;
+if (flipSymmetric(p.id)) p.dFlipped = !!best.flipped;
 state.lastSnap = null;
 state.lastEdge = null;
 return true;
 }
+function snapOnOverlap(p) {
+var lv = LEVELS[state.levelIdx];
+if (!lv || !lv.solution) return false;
+var need = C.SNAP.overlapFrac == null ? 0.65 : C.SNAP.overlapFrac;
+var sa = C.SNAP.solAngle || 14;
+var mine = piecePoly(p), myArea = Math.abs(G.area(mine));
+if (!myArea) return false;
+var best = null, bestF = 0, i;
+for (i = 0; i < lv.solution.length; i++) {
+var s = lv.solution[i];
+if (!sameShape(s.id, p.id)) continue;
+var da = ((p.dAngle - s.angle) % 360 + 540) % 360 - 180;
+if (Math.abs(da) > sa) continue;
+if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) continue;
+if (slotBusy(s, p)) continue;
+var f = G.overlapArea(mine, G.toWorld(LOCAL[s.id], s)) / myArea;
+if (f > bestF) { bestF = f; best = s; }
+}
+if (!best || bestF < need) return false;
+p.x = best.x; p.y = best.y;
+p.dAngle = best.angle;
+if (flipSymmetric(p.id)) p.dFlipped = !!best.flipped;
+state.lastSnap = null;
+state.lastEdge = null;
+return true;
+}
+function scanEdgeNear(mine, op) {
+var near = C.SNAP.freeNear == null ? 22 : C.SNAP.freeNear;
+var angTol = C.SNAP.freeNearAngle == null ? 12 : C.SNAP.freeNearAngle;
+var ovMin = C.SNAP.freeNearOverlap == null ? 0.28 : C.SNAP.freeNearOverlap;
+var best = null, i, j;
+for (i = 0; i < mine.length; i++) {
+var a = mine[i], b = mine[(i + 1) % mine.length];
+var ex = b[0] - a[0], ey = b[1] - a[1];
+var el = Math.sqrt(ex * ex + ey * ey);
+if (el < 1e-6) continue;
+var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+for (j = 0; j < op.length; j++) {
+var e0 = op[j], e1 = op[(j + 1) % op.length];
+var dx = e1[0] - e0[0], dy = e1[1] - e0[1];
+var L = Math.sqrt(dx * dx + dy * dy);
+if (L < 1e-6) continue;
+var ang = Math.abs(Math.atan2(ex * dy - ey * dx, ex * dx + ey * dy)) * 180 / Math.PI;
+if (ang > 90) ang = 180 - ang;
+if (ang > angTol) continue;
+var nx = -dy / L, ny = dx / L;
+var s = (mx - e0[0]) * nx + (my - e0[1]) * ny;
+var dist = Math.abs(s);
+if (dist > near || dist < 0.8) continue;
+var proj = (mx - e0[0]) * (dx / L) + (my - e0[1]) * (dy / L);
+var ov = Math.min(proj + el / 2, L) - Math.max(proj - el / 2, 0);
+if (ov < ovMin * Math.min(el, L)) continue;
+if (!best || dist < best.dist) best = { dist: dist, s: s, nx: nx, ny: ny };
+}
+}
+return best;
+}
+function snapNearFree(p) {
+if (!(C.SNAP.freeNear > 0)) return false;
+var mine = piecePoly(p), myArea = Math.abs(G.area(mine));
+var nearV = C.SNAP.freeNearV == null ? 14 : C.SNAP.freeNearV;
+var touch = C.SNAP.freeNearTouch == null ? 4 : C.SNAP.freeNearTouch;
+var skipOv = C.SNAP.overlapSkip == null ? 0.18 : C.SNAP.overlapSkip;
+var others = boardPieces();
+var bestE = null, bestV = null, i, j, k;
+var ma = G.bbox([mine]);
+for (i = 0; i < others.length; i++) {
+var q = others[i];
+if (q === p || !q.onBoard) continue;
+var op = piecePoly(q), oArea = Math.abs(G.area(op));
+var mb = G.bbox([op]);
+var pad = Math.max(C.SNAP.freeNear == null ? 22 : C.SNAP.freeNear, nearV);
+if (mb[0] > ma[2] + pad || mb[2] < ma[0] - pad ||
+mb[1] > ma[3] + pad || mb[3] < ma[1] - pad) continue;
+if (myArea > 1e-6 && oArea > 1e-6) {
+if (G.overlapArea(mine, op) / Math.min(myArea, oArea) > skipOv) continue;
+}
+var c = scanEdgeNear(mine, op);
+if (c && (!bestE || c.dist < bestE.dist)) bestE = c;
+var gap = Infinity;
+for (k = 0; k < mine.length; k++) gap = Math.min(gap, G.distPtPolyEdge(mine[k], op));
+if (gap > touch) for (k = 0; k < op.length; k++) gap = Math.min(gap, G.distPtPolyEdge(op[k], mine));
+if (gap > touch) continue;
+for (j = 0; j < mine.length; j++) {
+for (k = 0; k < op.length; k++) {
+var dvx = op[k][0] - mine[j][0], dvy = op[k][1] - mine[j][1];
+var d = Math.sqrt(dvx * dvx + dvy * dvy);
+if (d < 0.8 || d > nearV) continue;
+if (!bestV || d < bestV.d) bestV = { d: d, dx: dvx, dy: dvy };
+}
+}
+}
+if (bestE) {
+p.x += -bestE.s * bestE.nx;
+p.y += -bestE.s * bestE.ny;
+return true;
+}
+if (bestV) { p.x += bestV.dx; p.y += bestV.dy; return true; }
 return false;
 }
 function snapPiece(p, live) {
 var lv = LEVELS[state.levelIdx];
+if (state.free && C.SNAP.freeOff) {
+if (!live) {
+if (snapOnOverlap(p)) return true;
+return snapNearFree(p);
+}
+if (snapNearFree(p)) { state.lastSnap = null; state.lastEdge = null; return true; }
+return snapOnOverlap(p);
+}
 if (!state.free && snapToSolution(p)) return true;
 var targets = [];
 var i;
@@ -2409,6 +2796,16 @@ state.press = null;
 }
 if (state.scrollDrag.moved) {
 if (state.scrollDrag.kind === 'levels') setLvScroll(state.scrollDrag.s0 - sdy);
+else if (state.scrollDrag.kind === 'rank') setRankScroll(state.scrollDrag.s0 - sdy);
+else if (state.scrollDrag.kind === 'frank') {
+var fdy = state.scrollDrag.lastY - y;
+if (Math.abs(fdy) >= 1) {
+state.scrollDrag.lastY = y;
+if (env.friend && env.friend.drag) {
+try { env.friend.drag(fdy); } catch (e) {}
+}
+}
+}
 else setInviteScroll(state.scrollDrag.s0 - sdy);
 }
 return;
@@ -2429,14 +2826,22 @@ p.dAngle = state.drag.baseAngle + q;
 p.ring = 0; p.breathe = 0;
 return;
 }
+var slop = C.GESTURE.tapSlop == null ? 8 : C.GESTURE.tapSlop;
+if (!state.drag.moved) {
+var ddx = x - (state.drag.downX == null ? x : state.drag.downX);
+var ddy = y - (state.drag.downY == null ? y : state.drag.downY);
+if (ddx * ddx + ddy * ddy > slop * slop) state.drag.moved = true;
+}
+if (!state.drag.moved) return;
 var wx = d2w(x) - state.drag.offX;
 var wy = d2wy(y) - state.drag.offY;
 p.x = wx; p.y = wy;
 if (!p.onBoard) { p.onBoard = true; raisePiece(p); }
-state.drag.moved = true;
 clampToBoard(p);
 var bx0 = p.x, by0 = p.y;
 var hit = snapPiece(p, true);
+if (hit && !state.drag.hitPrev) haptic(C.SNAP.hapticMs);
+state.drag.hitPrev = !!hit;
 var sdx = p.x - bx0, sdy = p.y - by0;
 var sd = Math.sqrt(sdx * sdx + sdy * sdy);
 if (sd > 0.01) {
@@ -2504,7 +2909,7 @@ var rsnap = snapPiece(rp, false);
 if (rsnap) {
 rp.pulse = 1; rp.ring = 1;
 env.audio.play('sfx_snap');
-env.vibrate(C.SNAP.vibrateMs);
+haptic(C.SNAP.vibrateMs);
 }
 if (state.free) scheduleAutoJudge(); else runJudge(true);
 }
@@ -2548,7 +2953,7 @@ p.drawOff = { x: (preX - p.x) * WS, y: (preY - p.y) * WS, t: 0, dur: 90 };
 if (snapped) {
 p.pulse = 1; p.ring = 1;
 env.audio.play('sfx_snap');
-env.vibrate(C.SNAP.vibrateMs);
+haptic(C.SNAP.vibrateMs);
 }
 if (state.free) scheduleAutoJudge(); else runJudge(true);
 }
@@ -2605,6 +3010,13 @@ state.settingsBgm = !state.settingsBgm;
 state.save.settings.bgm = state.settingsBgm;
 saveAudioPrefs(state.save.settings);
 persist(); applyAudio(); break;
+case 'toggle_haptics':
+state.settingsHaptics = !state.settingsHaptics;
+state.save.settings.haptics = state.settingsHaptics;
+saveAudioPrefs(state.save.settings);
+persist();
+if (state.settingsHaptics) haptic(C.SNAP.vibrateMs, true);
+break;
 case 'close_settings': state.overlay = null; hideProfileButton(); break;
 case 'rot_ccw':
 case 'rot_cw': {
@@ -2657,6 +3069,9 @@ state.qhint = null;
 env.audio.play('sfx_tap');
 break;
 case 'tut_skip': tutSkip(); break;
+case 'tut_dot_1': tutDotPick(1); break;
+case 'tut_dot_2': tutDotPick(2); break;
+case 'tut_dot_3': tutDotPick(3); break;
 case 'next': nextLevel(); break;
 case 'win_ad5': adStart('coin5'); break;
 case 'replay': setupLevel(state.levelIdx); state.overlay = null;
@@ -2668,20 +3083,20 @@ case 'hud_energy': state.overlay = 'energy'; break;
 case 'entry_skin': state.overlay = 'skin'; break;
 case 'entry_invite':
 state.inviteScroll = 0;
-state.inviteFlash = inviteVerify();
-if (state.inviteFlash.added) {
-toast('新增 ' + state.inviteFlash.added + ' 位好友完成 ' + C.INVITE.needCleared + ' 关');
-} else if (state.inviteFlash.tiers.length) {
-toast('邀请奖励到账 ' + state.inviteFlash.tiers.length + ' 档');
-}
 state.overlay = 'invite';
+inviteSync(function () {
+if (!state.save) return;
+state.save.inviteSeen = state.save.inviteCount || 0;
+persist();
+state.dirty = true;
+});
 break;
 case 'entry_rank': openRank(null); break;
 case 'share_pattern': sharePattern(); break;
 case 'open_rank': openRank('result'); break;
 case 'rank_t0': selectRankTab(0); break;
-case 'rank_t1': selectRankTab(1); break;
-case 'rank_t2': selectRankTab(2); break;
+case 'rank_t1': selectRankTab(1, state.rankTab === 1); break;
+case 'rank_t2': selectRankTab(2, state.rankTab === 2); break;
 case 'rank_retry': cloudRank(state.rankTab); break;
 case 'close_rank':
 state.overlay = state.rankBack || null;
@@ -2704,8 +3119,9 @@ break;
 case 'lvl': break;
 default:
 if (id.indexOf('invite_claim') === 0) {
-var rCl = inviteVerify();
-if (rCl.tiers.length) toast('邀请奖励到账 ' + rCl.tiers.length + ' 档');
+inviteSync(function (err, st) {
+if (st && (st.count || 0) === 0 && state.inviteErr) toast(state.inviteErr);
+});
 break;
 }
 if (id.indexOf('skin_tab_') === 0) { state.skinTab = +id.slice(9) || 0; break; }
@@ -2831,6 +3247,15 @@ if (L0 && x >= L0.x && x <= L0.x + L0.w && y >= L0.y && y <= L0.y + L0.h) {
 state.scrollDrag = { y0: y, s0: state.inviteScroll || 0, moved: false };
 }
 }
+if (state.overlay === 'rank') {
+var V = rankView();
+var inView = x >= V.x && x <= V.x + V.w && y >= V.y && y <= V.y + V.h;
+if (state.rankTab === 1 && inView) {
+state.scrollDrag = { kind: 'frank', y0: y, lastY: y, moved: false };
+} else if (state.rankScrollMax > 0 && inView) {
+state.scrollDrag = { kind: 'rank', y0: y, s0: state.rankScroll || 0, moved: false };
+}
+}
 }
 function handlePageDown(x, y) {
 var h = hitTest(x, y);
@@ -2882,7 +3307,8 @@ if (state.selId) {
 var hp = pieceOf(state.selId);
 if (hp && hp.onBoard) {
 var hd = handleDesign(hp);
-if (Math.hypot(x - hd[0], y - hd[1]) <= C.GESTURE.handleRadius) {
+var inBody = G.pointInPoly([x, y], piecePolyDesign(hp));
+if (!inBody && Math.hypot(x - hd[0], y - hd[1]) <= C.GESTURE.handleRadius) {
 hp.grabT = 1; hp.rot = null; state.selId = hp.id;
 state.drag = { id: hp.id, mode: 'rotate', fromHandle: true,
 baseAngle: hp.angle, acc: 0,
@@ -2946,6 +3372,14 @@ state.drag = { id: pc.id, offX: wx - pc.x, offY: wy - pc.y, moved: false, fromTr
 }
 env.audio.play('sfx_pick');
 }
+function haptic(ms, force) {
+if (!state.settingsHaptics) return false;
+var t = nowMs();
+if (!force && t - (state.hapticAt || 0) < 90) return false;
+state.hapticAt = t;
+if (env.vibrate) { try { env.vibrate(ms); } catch (e) {} }
+return true;
+}
 function applyAudio() {
 env.audio.setEnabled(state.settingsFx, state.settingsBgm);
 }
@@ -2955,13 +3389,17 @@ state.time += dt;
 state.dt = dt;
 if (state.page === 'boot') {
 var bt = state.boot;
-var hold = (C.BOOT_ART && C.BOOT_ART.holdMs) || 900;
+var BA = C.BOOT_ART || {};
+var minMs = BA.minMs || 2200, tailMs = BA.tailMs || 320;
 bt.t += dt;
 bt.real += dt;
-bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
-if (bt.ended && bt.real >= hold && bt.view >= 0.985) {
-bt.view = 1;
-go('home');
+var gate = Math.min(1, bt.t / minMs);
+var want = Math.min(1, bt.p, gate);
+bt.view += (want - bt.view) * Math.min(1, dt / 90);
+if (bt.view < 0.0004) bt.view = 0;
+if (bt.ended && bt.t >= minMs) {
+bt.doneT = (bt.doneT || 0) + dt;
+if (bt.doneT >= tailMs) { bt.view = 1; bootLanding(); }
 }
 }
 if (state.overlay === 'fail') state.failT = (state.failT || 0) + dt;
@@ -2981,7 +3419,7 @@ if (tstep && tstep.kind === 'rot' && state.selId !== tstep.id && !state.drag) {
 state.selId = tstep.id;
 }
 var tutReady = state.pieces && state.pieces.length === DS.pieceOrder.length;
-if (!tstep && tutReady) {
+if (!tstep && tutReady && !state.free) {
 state.tut = null;
 toast('教学完成，剩下的自己来');
 }
@@ -3049,6 +3487,14 @@ if (state.winFx.t > C.WIN_FX.life) state.winFx = null;
 }
 if (state.win) {
 state.win.t += dt;
+var vStars = state.result ? (state.result.stars | 0) : 0;
+var vPerfect = vStars >= 3 && (C.WIN_CHECK && C.WIN_CHECK.perfectAt != null);
+var vAt = vPerfect ? C.WIN_CHECK.perfectAt
+: ((C.WIN_CHECK && C.WIN_CHECK.yesAt) || 0);
+if (!state.winYesDone && state.win.t >= vAt) {
+state.winYesDone = true;
+env.audio.play(vPerfect ? 'sfx_perfect' : 'sfx_yes');
+}
 if (state.win.t > C.ANIM.winShrink + C.ANIM.winDelay && !state.overlay) {
 state.overlay = 'result';
 state.resT = 0;
@@ -3058,6 +3504,7 @@ state.coinSfxDone = false;
 }
 if (state.overlay === 'result') {
 state.resT += dt;
+if (state.mulFx) state.mulFx.t += dt;
 var n = Math.min(3, Math.floor(state.resT / C.ANIM.starStep));
 state.starShown = state.result ? Math.min(state.result.stars, n) : 0;
 var cAt0 = C.WIN.rewardAnimAt == null ? 260 : C.WIN.rewardAnimAt;
@@ -3088,6 +3535,19 @@ if (state.press) state.pressT += dt;
 function rr(x, y, w, h, r) {
 r = Math.min(r, w / 2, h / 2);
 ctx.beginPath();
+ctx.moveTo(x + r, y);
+ctx.lineTo(x + w - r, y);
+ctx.arcTo(x + w, y, x + w, y + r, r);
+ctx.lineTo(x + w, y + h - r);
+ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+ctx.lineTo(x + r, y + h);
+ctx.arcTo(x, y + h, x, y + h - r, r);
+ctx.lineTo(x, y + r);
+ctx.arcTo(x, y, x + r, y, r);
+ctx.closePath();
+}
+function carr(x, y, w, h, r) {
+r = Math.min(r, w / 2, h / 2);
 ctx.moveTo(x + r, y);
 ctx.lineTo(x + w - r, y);
 ctx.arcTo(x + w, y, x + w, y + r, r);
@@ -3890,9 +4350,29 @@ ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(9, 0); ctx.stroke();
 iconPhase = 0;
 ctx.restore();
 }
-function drawStar(cx, cy, r, filled, scale, vectorOnly) {
+function starTierIdx(v, tab) {
+var T = (C.RANK && C.RANK.starTier && (C.RANK.starTier[tab] || C.RANK.starTier[0]));
+var n = v | 0;
+if (!T) return 0;
+if (n >= T[0]) return 0;
+if (n >= T[1]) return 1;
+if (n >= T[2]) return 2;
+return 3;
+}
+function starTierKey(v, tab) {
+var SA = C.ICON_ART && C.ICON_ART.enabled ? C.ICON_ART.star : null;
+if (!SA) return null;
+return SA.on;
+}
+function starTierInk(v, tab) {
+var A = (C.RANK && C.RANK.starInk) || [];
+var i = starTierIdx(v, tab);
+return A[i] || (i === 0 ? COL.starOn : COL.starOff);
+}
+function drawStar(cx, cy, r, filled, scale, vectorOnly, imgKey, tint) {
 var SA = C.ICON_ART && C.ICON_ART.enabled && !vectorOnly ? C.ICON_ART.star : null;
-var simg = SA && env.images && env.images[filled ? SA.on : SA.off];
+var key = imgKey || (SA ? (filled ? SA.on : SA.off) : '');
+var simg = key && env.images && env.images[key];
 if (simg) {
 var side = r * (SA.box || 2.02) * (scale || 1);
 ctx.drawImage(simg, cx - side / 2, cy - side / 2, side, side);
@@ -3909,7 +4389,7 @@ var x = Math.cos(a) * rr2, y = Math.sin(a) * rr2;
 if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
 }
 ctx.closePath();
-ctx.fillStyle = filled ? COL.starOn : COL.starOff;
+ctx.fillStyle = tint || (filled ? COL.starOn : COL.starOff);
 ctx.fill();
 ctx.restore();
 }
@@ -4902,7 +5382,49 @@ ctx.lineJoin = 'round';
 ctx.strokeStyle = COL.goldDeep;
 ctx.fillStyle = COL.goldDeep;
 ctx.lineWidth = Math.max(2.4, r * 0.16);
-if (kind === 'rot') {
+if (kind === 'look') {
+ctx.beginPath();
+ctx.moveTo(-r * 0.82, 0);
+ctx.quadraticCurveTo(0, -r * 0.90, r * 0.82, 0);
+ctx.quadraticCurveTo(0, r * 0.66, -r * 0.82, 0);
+ctx.closePath();
+ctx.fillStyle = 'rgba(255,252,244,0.95)';
+ctx.fill();
+ctx.lineWidth = Math.max(2.2, r * 0.14);
+ctx.strokeStyle = COL.goldDeep;
+ctx.stroke();
+ctx.beginPath();
+ctx.arc(0, -r * 0.02, r * 0.27, 0, Math.PI * 2);
+ctx.fillStyle = COL.goldDeep;
+ctx.fill();
+ctx.beginPath();
+ctx.arc(-r * 0.10, -r * 0.12, r * 0.08, 0, Math.PI * 2);
+ctx.fillStyle = 'rgba(255,255,255,0.95)';
+ctx.fill();
+} else if (kind === 'hand' || kind === 'drag' || kind === 'snap') {
+ctx.restore();
+var hk = r / 30;
+drawHandPointer(cx - 10 * hk, cy - 21 * hk, r * 0.95, 1);
+return;
+} else if (kind === 'tap' || kind === 'wait') {
+ctx.beginPath();
+ctx.arc(0, r * 0.06, r * 0.74, 0, Math.PI * 2);
+ctx.fillStyle = 'rgba(255,252,244,0.95)';
+ctx.fill();
+ctx.lineWidth = Math.max(2.2, r * 0.14);
+ctx.strokeStyle = COL.goldDeep;
+ctx.stroke();
+ctx.beginPath();
+ctx.moveTo(0, r * 0.06); ctx.lineTo(0, -r * 0.42);
+ctx.moveTo(0, r * 0.06); ctx.lineTo(r * 0.36, r * 0.24);
+ctx.lineWidth = Math.max(2.4, r * 0.15);
+ctx.lineCap = 'round';
+ctx.stroke();
+ctx.beginPath();
+ctx.moveTo(-r * 0.16, -r * 0.82);
+ctx.lineTo(r * 0.16, -r * 0.82);
+ctx.stroke();
+} else if (kind === 'rot') {
 ctx.beginPath();
 ctx.arc(0, 0, r * 0.78, -0.5, 4.3);
 ctx.stroke();
@@ -4929,38 +5451,43 @@ ctx.moveTo(-r * 0.62, r * 0.26); ctx.lineTo(-r * 0.24, r * 0.56);
 ctx.lineTo(-r * 0.24, -r * 0.04);
 ctx.closePath(); ctx.fill();
 } else {
-var q = r * 0.72, gap = r * 0.30;
-ctx.fillStyle = COL.gold;
-ctx.strokeStyle = COL.goldDeep;
-ctx.lineWidth = Math.max(2, r * 0.11);
-rr(-gap - q, -q / 2, q, q, q * 0.2);
-ctx.fill();
-ctx.stroke();
-var ax0 = -gap + r * 0.04, ax1 = gap - r * 0.04;
-ctx.beginPath();
-ctx.moveTo(ax0, 0); ctx.lineTo(ax1, 0);
-ctx.stroke();
-ctx.beginPath();
-ctx.moveTo(ax1 + r * 0.02, 0);
-ctx.lineTo(ax1 - r * 0.26, -r * 0.22);
-ctx.lineTo(ax1 - r * 0.26, r * 0.22);
-ctx.closePath();
-ctx.fillStyle = COL.goldDeep;
-ctx.fill();
-ctx.save();
-ctx.setLineDash([q * 0.30, q * 0.24]);
-ctx.lineWidth = Math.max(1.8, r * 0.10);
-ctx.strokeStyle = COL.goldDeep;
-rr(gap, -q / 2, q, q, q * 0.2);
-ctx.stroke();
 ctx.restore();
+drawHandPointer(cx - 10 * (r / 30), cy - 21 * (r / 30), r * 0.95, 1);
+return;
 }
 ctx.restore();
+}
+function handAnchorOnPoly(pts) {
+if (!pts || pts.length < 3) return [0, 0];
+var i, vi = 0, best = -1e9;
+for (i = 0; i < pts.length; i++) {
+var sc = pts[i][0] + pts[i][1];
+if (sc > best) { best = sc; vi = i; }
+}
+var c = G.centroid(pts), k = 0.38;
+return [pts[vi][0] + (c[0] - pts[vi][0]) * k, pts[vi][1] + (c[1] - pts[vi][1]) * k];
 }
 function drawTutFocus() {
 var step = tutStep();
 if (!step) return;
 var p = pieceOf(step.id);
+if (!p && state.free && state.tut) {
+var lvF = LEVELS[state.levelIdx];
+if (lvF && lvF.solution) {
+var diF = state.tut.demoIdx;
+if (diF == null) { diF = tutDemoIdx(lvF); state.tut.demoIdx = diF; }
+var stF = lvF.solution[diF], candF = null;
+if (stF) candF = pieceOf(stF.id);
+if (candF && pieceSolved(candF, stF)) {
+candF = null;
+for (var fi = 0; fi < lvF.solution.length; fi++) {
+var pf = pieceOf(lvF.solution[fi].id);
+if (pf && !pieceSolved(pf, lvF.solution[fi])) { candF = pf; break; }
+}
+}
+p = candF;
+}
+}
 if (!p) return;
 var pts = p.onBoard ? piecePolyDesign(p) : trayPoly(p);
 if (!pts || !pts.length) return;
@@ -4986,6 +5513,30 @@ ctx.stroke();
 ctx.lineWidth = 4.5;
 ctx.strokeStyle = 'rgba(255,159,28,' + a.toFixed(2) + ')';
 ctx.stroke();
+if (state.free) {
+var hp = p, hpts = pts;
+var sp = state.selId ? pieceOf(state.selId) : null;
+if (sp && sp.id !== p.id) {
+var lvS = LEVELS[state.levelIdx], stS = null, si;
+if (lvS && lvS.solution) {
+for (si = 0; si < lvS.solution.length; si++) {
+if (lvS.solution[si].id === sp.id) { stS = lvS.solution[si]; break; }
+}
+}
+if (!stS || !pieceSolved(sp, stS)) {
+var spts = sp.onBoard ? piecePolyDesign(sp) : trayPoly(sp);
+if (spts && spts.length >= 3) { hp = sp; hpts = spts; }
+}
+}
+var an = handAnchorOnPoly(hpts);
+var hx = an[0], hy = an[1];
+var canvasB = LAY.BOARD;
+if (hy > canvasB.y + (canvasB.h || canvasB.size) - 30) hy = canvasB.y + (canvasB.h || canvasB.size) - 30;
+drawHandPointer(hx, hy - Math.abs(Math.sin(state.time / 320)) * 6,
+C.TUTORIAL.handSize || 40, 0.95);
+ctx.restore();
+return;
+}
 if (p.onBoard) { ctx.restore(); return; }
 var T = C.TUTORIAL, B = LAY.BOARD;
 var cx = (minX + maxX) / 2;
@@ -5007,11 +5558,303 @@ ctx.fillStyle = COL.goldDeep;
 ctx.fill();
 ctx.restore();
 }
+function tutStageGeo(lv) {
+var T = C.TUTORIAL, B = LAY.BOARD, i, j;
+if (!lv || !lv.solution || !lv.solution.length) return null;
+var w = T.stageW || 404, h = T.stageH || 336;
+var R = {
+x: B.x + B.size * 0.62 - w / 2,
+y: B.y + B.size * 0.5 - h / 2,
+w: w, h: h
+};
+var padX = 32, padT = 56, padB = 50;
+var bx = 1e9, by = 1e9, bx2 = -1e9, by2 = -1e9;
+for (i = 0; i < lv.solution.length; i++) {
+var poly = G.toWorld(LOCAL[lv.solution[i].id], lv.solution[i]);
+for (j = 0; j < poly.length; j++) {
+if (poly[j][0] < bx) bx = poly[j][0];
+if (poly[j][0] > bx2) bx2 = poly[j][0];
+if (poly[j][1] < by) by = poly[j][1];
+if (poly[j][1] > by2) by2 = poly[j][1];
+}
+}
+if (!(bx2 > bx) || !(by2 > by)) return null;
+var iw = w - padX * 2, ih = h - padT - padB;
+var k = Math.min(iw / (bx2 - bx), ih / (by2 - by));
+R.k = k;
+R.ox = R.x + padX + (iw - (bx2 - bx) * k) / 2 - bx * k;
+R.oy = R.y + padT + (ih - (by2 - by) * k) / 2 - by * k;
+return R;
+}
+function tutDemoIdx(lv) {
+var sol = (lv && lv.solution) || [], i;
+for (i = 0; i < sol.length; i++) if (sol[i].flipped) return i;
+for (i = 0; i < sol.length; i++) if (Math.abs(((sol[i].angle || 0) % 360)) > 5) return i;
+return 0;
+}
+function drawHandPointer(x, y, u, alpha, col) {
+var a = alpha == null ? 1 : alpha;
+if (a <= 0.01) return;
+var k = (u || 40) / 40;
+var solid = !!col;
+var handImg = env.images && env.images.ic_hand;
+if (handImg) {
+var hh = 66 * k, sc = hh / (handImg.height || 242), hw = handImg.width * sc;
+ctx.save();
+ctx.globalAlpha *= a;
+try { ctx.drawImage(handImg, x - 100 * sc, y - 10 * sc, hw, hh); } catch (e) {}
+ctx.restore();
+return;
+}
+ctx.save();
+ctx.globalAlpha *= a;
+ctx.translate(x, y);
+ctx.rotate(-0.07);
+ctx.lineJoin = 'round';
+ctx.lineCap = 'round';
+function path() {
+ctx.beginPath();
+ctx.moveTo(0, 0);
+ctx.bezierCurveTo(4.2 * k, 0.5 * k, 6.4 * k, 4 * k, 7 * k, 10 * k);
+ctx.lineTo(11 * k, 29 * k);
+ctx.quadraticCurveTo(12 * k, 33 * k, 14.5 * k, 27.5 * k);
+ctx.quadraticCurveTo(16 * k, 17 * k, 20.5 * k, 17 * k);
+ctx.quadraticCurveTo(25 * k, 17 * k, 25 * k, 25 * k);
+ctx.quadraticCurveTo(25 * k, 29 * k, 27.5 * k, 26 * k);
+ctx.quadraticCurveTo(29 * k, 16 * k, 33 * k, 16 * k);
+ctx.quadraticCurveTo(37.5 * k, 16 * k, 37.5 * k, 24 * k);
+ctx.quadraticCurveTo(37.5 * k, 28 * k, 40 * k, 25 * k);
+ctx.quadraticCurveTo(41.5 * k, 19 * k, 44.5 * k, 19.5 * k);
+ctx.quadraticCurveTo(48 * k, 20.5 * k, 47.5 * k, 30 * k);
+ctx.quadraticCurveTo(49.5 * k, 44 * k, 45 * k, 54 * k);
+ctx.quadraticCurveTo(41 * k, 61 * k, 32 * k, 62 * k);
+ctx.quadraticCurveTo(20 * k, 64 * k, 12 * k, 58.5 * k);
+ctx.lineTo(8 * k, 47 * k);
+ctx.quadraticCurveTo(-1 * k, 46 * k, -5 * k, 41 * k);
+ctx.quadraticCurveTo(-13 * k, 37 * k, -13.5 * k, 32 * k);
+ctx.quadraticCurveTo(-14 * k, 27 * k, -6 * k, 26 * k);
+ctx.quadraticCurveTo(1 * k, 25.5 * k, 0 * k, 29.5 * k);
+ctx.quadraticCurveTo(-1 * k, 26 * k, -3.5 * k, 24 * k);
+ctx.lineTo(-4.5 * k, 11 * k);
+ctx.bezierCurveTo(-5.2 * k, 4 * k, -4 * k, 0, 0, 0);
+ctx.closePath();
+}
+if (solid) {
+path();
+ctx.fillStyle = col;
+ctx.fill();
+} else {
+ctx.save();
+ctx.shadowColor = 'rgba(40,32,20,0.26)';
+ctx.shadowBlur = 7 * k;
+ctx.shadowOffsetY = 3 * k;
+path();
+var grd = ctx.createLinearGradient(-12 * k, 0, 40 * k, 62 * k);
+grd.addColorStop(0, '#ECEEF0');
+grd.addColorStop(0.45, '#F7F8F9');
+grd.addColorStop(1, '#FFFFFF');
+ctx.fillStyle = grd;
+ctx.fill();
+ctx.restore();
+path();
+ctx.lineWidth = Math.max(2, 2.8 * k);
+ctx.strokeStyle = 'rgba(38,38,40,0.94)';
+ctx.stroke();
+}
+ctx.restore();
+}
+function drawTutStage(lv) {
+if (!state.tut || !lv) return;
+var T = C.TUTORIAL;
+var R = state.tut.geo;
+if (R === undefined) { R = tutStageGeo(lv); state.tut.geo = R; }
+if (!R || !lv.solution || !lv.solution.length) return;
+var sol = lv.solution, i, j;
+var di = state.tut.demoIdx;
+if (di == null) { di = tutDemoIdx(lv); state.tut.demoIdx = di; }
+var demo = sol[di];
+if (!demo) return;
+var cardA = state.steps >= 3 ? 0.5 : (state.steps >= 1 ? 0.66 : 1);
+if (state.drag) cardA *= 0.55;
+if (cardA <= 0.03) return;
+var per = T.demoMs || 4200;
+var ph = (state.time % per) / per;
+var ease = G.easeOutCubic;
+var pDrag = ease(Math.min(1, ph / 0.30));
+var pRot = Math.min(1, Math.max(0, (ph - 0.30) / 0.22));
+var pFlip = Math.min(1, Math.max(0, (ph - 0.52) / 0.18));
+var done = ph >= 0.70;
+ctx.save();
+ctx.globalAlpha *= cardA;
+if (state.steps >= 2) {
+var scCard = state.steps >= 3 ? 0.66 : 0.82;
+var BC = LAY.BOARD;
+var ccx0 = R.x + R.w * 0.5, ccy0 = R.y + R.h * 0.5;
+var ttx = BC.x + BC.size - R.w * scCard * 0.5 - 14;
+var tty = R.y + R.h * scCard * 0.5 + (state.steps >= 3 ? 8 : 0);
+ctx.translate(ttx, tty);
+ctx.scale(scCard, scCard);
+ctx.translate(-ccx0, -ccy0);
+}
+ctx.save();
+ctx.shadowColor = 'rgba(74,50,20,0.18)';
+ctx.shadowBlur = 18;
+ctx.shadowOffsetY = 6;
+rr(R.x, R.y, R.w, R.h, 26);
+ctx.fillStyle = state.darkUi ? 'rgba(24,30,40,0.94)' : 'rgba(255,252,244,0.96)';
+ctx.fill();
+ctx.restore();
+rr(R.x, R.y, R.w, R.h, 26);
+ctx.setLineDash([9, 7]);
+ctx.lineWidth = 2.6;
+ctx.strokeStyle = 'rgba(214,164,68,0.60)';
+ctx.stroke();
+ctx.setLineDash([]);
+text('拼法示意', R.x + 26, R.y + 32, 22, COL.textSub, 'left', '600');
+text('照着摆', R.x + R.w - 26, R.y + 32, 20, 'rgba(150,124,78,0.9)', 'right', '500');
+var slotPoly = G.toWorld(LOCAL[demo.id], demo);
+ctx.beginPath();
+for (j = 0; j < slotPoly.length; j++) {
+var sx = R.ox + slotPoly[j][0] * R.k, sy = R.oy + slotPoly[j][1] * R.k;
+if (j === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+}
+ctx.closePath();
+ctx.setLineDash([8, 7]);
+ctx.lineWidth = 2.4;
+ctx.strokeStyle = 'rgba(255,159,28,0.55)';
+ctx.stroke();
+ctx.setLineDash([]);
+ctx.fillStyle = 'rgba(255,196,92,0.10)';
+ctx.fill();
+for (i = 0; i < sol.length; i++) {
+if (i === di) continue;
+var poly = G.toWorld(LOCAL[sol[i].id], sol[i]);
+ctx.beginPath();
+for (j = 0; j < poly.length; j++) {
+var px = R.ox + poly[j][0] * R.k, py = R.oy + poly[j][1] * R.k;
+if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+}
+ctx.closePath();
+ctx.fillStyle = DS.pieces[sol[i].id].color;
+ctx.globalAlpha = cardA * 0.92;
+ctx.fill();
+ctx.globalAlpha = cardA;
+ctx.lineWidth = 2.6;
+ctx.strokeStyle = DS.pieces[sol[i].id].color;
+ctx.stroke();
+}
+var ang = (demo.angle || 0) - 46 * (1 - pRot);
+var flipOn = !!demo.flipped && pFlip >= 0.5;
+var fx = 1;
+if (demo.flipped && ph > 0.52) fx = Math.abs(pFlip * 2 - 1);
+var dpts = G.toWorld(LOCAL[demo.id], {
+x: demo.x, y: demo.y, angle: ang, flipped: flipOn
+});
+var cx = 0, cy = 0;
+for (j = 0; j < dpts.length; j++) {
+dpts[j][0] = R.ox + dpts[j][0] * R.k;
+dpts[j][1] = R.oy + dpts[j][1] * R.k;
+cx += dpts[j][0]; cy += dpts[j][1];
+}
+cx /= dpts.length; cy /= dpts.length;
+var offX = -128 * (1 - pDrag), offY = 104 * (1 - pDrag);
+var bMinX = 1e9, bMaxX = -1e9, bMaxY = -1e9;
+ctx.beginPath();
+for (j = 0; j < dpts.length; j++) {
+var qx = cx + (dpts[j][0] - cx) * fx + offX;
+var qy = dpts[j][1] + offY;
+if (qx < bMinX) bMinX = qx;
+if (qx > bMaxX) bMaxX = qx;
+if (qy > bMaxY) bMaxY = qy;
+if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+}
+ctx.closePath();
+ctx.fillStyle = DS.pieces[demo.id].color;
+ctx.fill();
+ctx.lineWidth = 2.6;
+ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+ctx.stroke();
+if (ph >= 0.30 && ph < 0.54) {
+var rr2 = Math.max(46, R.k * 60);
+ctx.beginPath();
+ctx.arc(cx + offX, cy + offY, rr2, -0.6, 4.3);
+ctx.lineWidth = 3;
+ctx.strokeStyle = 'rgba(214,150,44,0.9)';
+ctx.stroke();
+var ax = cx + offX + Math.cos(-0.6) * rr2, ay = cy + offY + Math.sin(-0.6) * rr2;
+ctx.beginPath();
+ctx.moveTo(ax - 11, ay - 2);
+ctx.lineTo(ax + 5, ay + 7);
+ctx.lineTo(ax + 1, ay - 11);
+ctx.closePath();
+ctx.fillStyle = 'rgba(214,150,44,0.95)';
+ctx.fill();
+}
+if (demo.flipped && ph >= 0.52 && ph < 0.72) {
+for (var kk = 0; kk < 2; kk++) {
+var q2 = (pFlip * 2 + kk * 0.5) % 1;
+ctx.save();
+ctx.globalAlpha = cardA * (1 - q2) * 0.7;
+ctx.beginPath();
+ctx.arc(cx + offX, cy + offY, 22 + q2 * 44, 0, Math.PI * 2);
+ctx.lineWidth = 3;
+ctx.strokeStyle = 'rgba(255,159,28,0.95)';
+ctx.stroke();
+ctx.restore();
+}
+ctx.save();
+ctx.strokeStyle = 'rgba(120,96,56,0.75)';
+ctx.lineWidth = 2.4;
+ctx.beginPath();
+ctx.moveTo(cx + offX - 34, cy + offY - 30); ctx.lineTo(cx + offX + 34, cy + offY - 30);
+ctx.moveTo(cx + offX + 34, cy + offY + 30); ctx.lineTo(cx + offX - 34, cy + offY + 30);
+ctx.stroke();
+ctx.restore();
+}
+if (done) {
+var pulse = 0.55 + 0.45 * Math.sin((ph - 0.70) / 0.30 * Math.PI * 2);
+ctx.save();
+ctx.globalAlpha = cardA * (0.35 + 0.45 * pulse);
+ctx.beginPath();
+ctx.arc(cx, cy, Math.max(30, R.k * 52), 0, Math.PI * 2);
+ctx.lineWidth = 3.4;
+ctx.strokeStyle = 'rgba(214,164,68,0.95)';
+ctx.stroke();
+ctx.restore();
+}
+var hx = Math.max(R.x + 30, Math.min(bMaxX - 6, R.x + R.w - 30));
+var hy = Math.min(bMaxY + 4, R.y + R.h - 116);
+var handA = 1;
+if (ph < 0.04) handA = ph / 0.04;
+if (ph > 0.96) handA = Math.max(0, (1 - ph) / 0.04);
+if (ph < 0.72) drawHandPointer(hx, hy, T.handSize || 27, handA);
+var capL1 = '按住板子，拖到虚线处';
+var capL2 = '拖住小圆点，把板子转正';
+var capL3 = demo.flipped ? '要翻面：双击板子，或点下方翻面按钮' : '位置和角度对上就吸住';
+var capL4 = '这一关就是这样拼';
+var cap = ph < 0.30 ? capL1 : ph < 0.52 ? capL2 : ph < 0.70 ? capL3 : capL4;
+var capW = R.w - 40;
+var fs = 22;
+ctx.font = font(fs, '600');
+var cw = meas(cap);
+while (cw > capW && fs > 16) {
+fs -= 1;
+ctx.font = font(fs, '600');
+cw = meas(cap);
+}
+ctx.save();
+rr(R.x + 18, R.y + R.h - 46, R.w - 36, 34, 17);
+ctx.fillStyle = state.darkUi ? 'rgba(46,54,66,0.85)' : 'rgba(255,246,228,0.95)';
+ctx.fill();
+ctx.restore();
+text(cap, R.x + R.w / 2, R.y + R.h - 29, fs, state.darkUi ? '#F6E7C8' : '#7A5A22', 'center', '600');
+ctx.restore();
+}
 function drawTutTip(lv) {
 var T = C.TUTORIAL, B = LAY.BOARD;
 var step = tutStep();
 var txt = step ? step.text : '拼好了，点「下一关」继续';
-var kind = step ? step.kind : 'drag';
+var kind = step ? (step.demo || step.kind) : 'hand';
 var size = T.textSize, iconW = T.iconR * 2 + 14;
 ctx.font = font(size, '600');
 var tw = ctx.measureText ? meas(txt) : 300;
@@ -5046,15 +5889,13 @@ ctx.restore();
 var bob = Math.sin(state.time / 260) * 3;
 drawTutIcon(kind, gx + T.iconR, gy + bob, T.iconR);
 text(txt, gx + iconW, gy, size, inkOnCard(false), 'left', '600');
-var sx, sy;
-if (state.free) {
-var Q3 = C.FREE.qcard || { dx: 16, w: 200 };
-sy = gy + 46;
-sx = B.x + B.size - 90 - T.skipW / 2;
-} else {
-sx = B.x + B.size - T.skipW / 2 - 12;
-sy = B.y + B.size - 34;
-}
+var sx = B.x + B.size - T.skipW / 2 - 26;
+var sy = B.bottom - 40;
+ctx.save();
+rr(sx - T.skipW / 2 - 8, sy - 24, T.skipW + 16, 48, 24);
+ctx.fillStyle = state.darkUi ? 'rgba(12,18,28,0.42)' : 'rgba(255,255,255,0.55)';
+ctx.fill();
+ctx.restore();
 text(T.skipText, sx, sy, 22, inkOnCard(true), 'center', '500');
 ctx.save();
 ctx.strokeStyle = 'rgba(122,138,156,0.55)';
@@ -5064,6 +5905,22 @@ ctx.moveTo(sx - 44, sy + 15); ctx.lineTo(sx + 44, sy + 15);
 ctx.stroke();
 ctx.restore();
 addHit(sx, sy, T.skipW, 72, 'tut_skip');
+if (step && step.total && step.stage) {
+var n = step.total, gap = T.dotGap || 30, rdot = T.dotR || 7;
+var dx0 = gx + groupW / 2 - (n - 1) * gap / 2;
+var dy0 = gy + 33;
+for (var di = 0; di < n; di++) {
+var cur = (di + 1) === step.stage;
+ctx.save();
+ctx.beginPath();
+ctx.arc(dx0 + di * gap, dy0, cur ? rdot + 1 : rdot, 0, Math.PI * 2);
+ctx.fillStyle = cur ? COL.goldDeep : 'rgba(122,138,156,0.30)';
+ctx.fill();
+ctx.restore();
+hits.push({ x: dx0 + di * gap - gap / 2 + 1, y: dy0 - 21, w: gap - 2, h: 42,
+id: 'tut_dot_' + (di + 1), kind: 'btn' });
+}
+}
 }
 function drawDotGrid() {
 var B = LAY.BOARD, F = C.FREE;
@@ -5080,6 +5937,37 @@ ctx.rect(x - r, y - r, r * 2, r * 2);
 }
 ctx.fill();
 ctx.restore();
+}
+function ptSegDist(px, py, ax, ay, bx, by) {
+var vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+var L = vx * vx + vy * vy;
+var t = L ? (wx * vx + wy * vy) / L : 0;
+t = t < 0 ? 0 : (t > 1 ? 1 : t);
+var dx = px - (ax + vx * t), dy = py - (ay + vy * t);
+return Math.sqrt(dx * dx + dy * dy);
+}
+function seamGapWorld(ps) {
+var n = ps.length, i, j, k, m, best = 0;
+var near = 0.15 * unitPx();
+for (i = 0; i < n; i++) {
+if (!ps[i] || ps[i].length < 3) continue;
+for (j = i + 1; j < n; j++) {
+if (!ps[j] || ps[j].length < 3) continue;
+var A = ps[i], B = ps[j], dmin = 1e9;
+for (k = 0; k < A.length; k++) {
+var a0 = A[k], a1 = A[(k + 1) % A.length];
+for (m = 0; m < B.length; m++) {
+var b0 = B[m], b1 = B[(m + 1) % B.length];
+var d1 = ptSegDist(a0[0], a0[1], b0[0], b0[1], b1[0], b1[1]);
+var d2 = ptSegDist(b0[0], b0[1], a0[0], a0[1], a1[0], a1[1]);
+if (d1 < dmin) dmin = d1;
+if (d2 < dmin) dmin = d2;
+}
+}
+if (dmin < near && dmin > best) best = dmin;
+}
+}
+return best;
 }
 function paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, opt) {
 opt = opt || {};
@@ -5101,6 +5989,11 @@ ctx.closePath();
 }
 ctx.fillStyle = opt.base || '#D9E3F0';
 ctx.fill();
+var gapPx = seamGapWorld(ps) * sc;
+ctx.strokeStyle = opt.base || '#D9E3F0';
+ctx.lineJoin = 'round';
+ctx.lineWidth = Math.max(2.4, Math.min(9, gapPx + 1.6));
+ctx.stroke();
 ctx.restore();
 function drawMarked(id, pulse) {
 var def = DS.pieces[id] || {}, k, minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
@@ -5223,6 +6116,7 @@ ctx.beginPath(); ctx.arc(x + w - 13, y + h / 2, 4, 0, Math.PI * 2); ctx.fill();
 ctx.restore();
 }
 function drawFreeDiff() {
+if (C.FREE.diffOverlay === false) return;
 if (!state.free || state.diffT <= 0 || !state.diffRects || !state.diffRects.length) return;
 var a = Math.min(1, state.diffT / 320);
 ctx.save();
@@ -5240,6 +6134,76 @@ r = state.diffRects[i];
 if (r.k !== 2) continue;
 ctx.fillRect(r.x, r.y, Math.max(r.w, 0.9), Math.max(r.h, 0.9));
 }
+ctx.restore();
+}
+function drawWinCheck() {
+var W = C.WIN_CHECK || {};
+if (W.on === false || !state.win || !state.pieces) return;
+var t = state.win.t - (W.delay || 0);
+if (t <= 0) return;
+var u = Math.min(1, t / (W.stroke || 340));
+var eu = G.easeOutCubic(u);
+var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, any = false;
+for (var i = 0; i < state.pieces.length; i++) {
+var pc = state.pieces[i];
+if (!pc.onBoard) continue;
+var dp = piecePolyDesign(pc);
+for (var q = 0; q < dp.length; q++) {
+if (dp[q][0] < bx0) bx0 = dp[q][0];
+if (dp[q][0] > bx1) bx1 = dp[q][0];
+if (dp[q][1] < by0) by0 = dp[q][1];
+if (dp[q][1] > by1) by1 = dp[q][1];
+any = true;
+}
+}
+if (!any) return;
+var S = W.size || 210;
+var cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+var B = LAY.BOARD, pad = S * 0.62;
+cx = Math.max(B.x + pad, Math.min(B.x + B.size - pad, cx));
+cy = Math.max(B.y + pad, Math.min(B.y + B.h - pad, cy));
+var ax = -0.50 * S, ay = 0.06 * S;
+var bx = -0.14 * S, by = 0.40 * S;
+var ex = 0.50 * S, ey = -0.36 * S;
+var L1 = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+var L2 = Math.sqrt((ex - bx) * (ex - bx) + (ey - by) * (ey - by));
+var d = eu * (L1 + L2);
+var px, py;
+if (d <= L1) {
+var f1 = L1 > 0 ? d / L1 : 1;
+px = ax + (bx - ax) * f1; py = ay + (by - ay) * f1;
+} else {
+var f2 = L2 > 0 ? (d - L1) / L2 : 1;
+px = bx + (ex - bx) * f2; py = by + (ey - by) * f2;
+}
+var pop = u < 1 ? 1 + 0.05 * Math.sin(u * Math.PI) : 1;
+var fadeOut = 1;
+if (state.overlay === 'result') {
+fadeOut = Math.max(0, 1 - (state.resT || 0) / 220);
+if (fadeOut <= 0) return;
+}
+ctx.save();
+ctx.globalAlpha = Math.min(1, t / 90) * fadeOut;
+ctx.translate(cx, cy);
+ctx.rotate(-0.05);
+ctx.scale(pop, pop);
+ctx.lineCap = 'round';
+ctx.lineJoin = 'round';
+function strokePath() {
+ctx.beginPath();
+ctx.moveTo(ax, ay);
+if (d > L1) ctx.lineTo(bx, by);
+ctx.lineTo(px, py);
+ctx.stroke();
+}
+shadow(16, 5, 'rgba(90,40,24,0.26)');
+ctx.strokeStyle = W.halo || 'rgba(255,255,255,0.94)';
+ctx.lineWidth = W.haloW || 38;
+strokePath();
+noShadow();
+ctx.strokeStyle = W.color || '#E23B2E';
+ctx.lineWidth = W.lineW || 24;
+strokePath();
 ctx.restore();
 }
 function cardTopFade(B, h) {
@@ -5472,15 +6436,48 @@ if (state.msgT > 0) {
 var alpha = Math.min(1, state.msgT / 400);
 ctx.save();
 ctx.globalAlpha = alpha;
+var my = (LAY.MSG && LAY.MSG.y != null) ? LAY.MSG.y
+: (LAY.BOARD.y + LAY.BOARD.size - 60);
 ctx.font = font(26, '500');
 var mw = (ctx.measureText ? meas(state.msg) : 200) + 52;
-var my = LAY.BOARD.y + LAY.BOARD.size - 60;
-rr(C.DESIGN.w / 2 - mw / 2, my - 27, mw, 54, 27);
+var tag = state.msgTag || '';
+var tw = 0, tw2 = 0, tagGap = 10, tagH = 38;
+if (tag) {
+ctx.font = font(19, '600');
+tw2 = (ctx.measureText ? meas(tag) : 120);
+tw = tw2 + 30;
+}
+var groupW = mw + (tag ? tagGap + tw : 0);
+var gx = (C.DESIGN.w - groupW) / 2;
+if (state.free) {
+var QH2 = C.FREE.qcard;
+if (QH2) {
+var qR = LAY.BOARD.x + QH2.dx + QH2.w;
+var qT = LAY.BOARD.y + QH2.dy, qB = qT + QH2.h;
+if (my + 27 > qT && my - 27 < qB && gx < qR + 36) {
+var lx0 = qR + 36, rx0 = C.DESIGN.w - 24;
+gx = (groupW <= rx0 - lx0) ? lx0 + (rx0 - lx0 - groupW) / 2
+: Math.max(lx0 - 20, rx0 - groupW);
+}
+}
+}
+rr(gx, my - 27, mw, 54, 27);
 ctx.fillStyle = 'rgba(96,64,32,0.82)';
 ctx.fill();
-text(state.msg, C.DESIGN.w / 2, my, 26, '#FFFFFF', 'center', '500');
+text(state.msg, gx + mw / 2, my, 26, '#FFFFFF', 'center', '500');
+if (tag) {
+var tx = gx + mw + tagGap;
+rr(tx, my - tagH / 2, tw, tagH, tagH / 2);
+ctx.fillStyle = 'rgba(255,213,120,0.96)';
+ctx.fill();
+ctx.lineWidth = 1.6;
+ctx.strokeStyle = 'rgba(176,111,12,0.55)';
+ctx.stroke();
+text(tag, tx + tw / 2, my + 1, 19, '#6B3D0B', 'center', '600');
+}
 ctx.restore();
 }
+if (state.tut) drawTutStage(lv);
 if (state.tut) drawTutTip(lv);
 if (state.free) {
 drawQCard(lv);
@@ -5523,6 +6520,7 @@ drawButton(tb);
 if (state.flower && !state.reduceMotion) {
 drawPetalScene(state.flower.t, !!state.lowFps);
 }
+drawWinCheck();
 }
 function drawPolyPiece(pts, def, opts) {
 opts = opts || {};
@@ -6074,10 +7072,12 @@ ctx.restore();
 function drawCard(cx, cy, w, h, r) {
 cardBox(cx - w / 2, cy - h / 2, w, h, r);
 }
-function drawSolved(lv, cx, cy, maxSide, k) {
+function drawSolved(lv, cx, cy, maxSide, k, pose) {
+var src = (pose && pose.length) ? pose : lv.solution;
 var polys = [], i, j, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-for (i = 0; i < lv.solution.length; i++) {
-var st = lv.solution[i];
+for (i = 0; i < src.length; i++) {
+var st = src[i];
+if (!st || !LOCAL[st.id]) continue;
 var wp = G.toWorld(LOCAL[st.id], st);
 polys.push({ id: st.id, pts: wp });
 for (j = 0; j < wp.length; j++) {
@@ -6098,35 +7098,50 @@ var qx = ox + polys[i].pts[j][0] * s, qy = oy + polys[i].pts[j][1] * s;
 if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
 }
 ctx.closePath();
-ctx.save();
-shadow(10, 3, 'rgba(96,64,32,0.18)');
 ctx.fillStyle = pc.color || COL.gold;
 ctx.fill();
-noShadow();
-ctx.restore();
-ctx.lineWidth = 2.5;
-ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+ctx.lineWidth = 1;
+ctx.strokeStyle = pc.stroke || 'rgba(80,52,24,0.28)';
 ctx.stroke();
 }
 return { s: s, w: bw * s, h: bh * s };
 }
-function drawTrophy(cx, cy, k) {
-if (C.ICON_ART && C.ICON_ART.enabled && env.images && env.images.ic_rank) {
-drawIcon('rank', cx, cy, '#D98A00', (k || 1) * 1.3);
-return;
-}
+function drawStreakCrown(cx, cy, k) {
 ctx.save();
-ctx.translate(cx, cy); ctx.scale(k, k);
-ctx.lineWidth = 2; ctx.strokeStyle = '#D98A00'; ctx.fillStyle = '#FFC53D';
+ctx.translate(cx, cy); ctx.scale(k || 1, k || 1);
+ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+var g = grad('crown|' + Math.round(cx) + '|' + Math.round(cy), function () {
+var lg = ctx.createLinearGradient(0, -14, 0, 12);
+lg.addColorStop(0, '#FFE593');
+lg.addColorStop(0.55, '#FFC945');
+lg.addColorStop(1, '#EEA11C');
+return lg;
+});
 ctx.beginPath();
-ctx.moveTo(-14, -16); ctx.lineTo(14, -16);
-ctx.quadraticCurveTo(14, 4, 0, 7);
-ctx.quadraticCurveTo(-14, 4, -14, -16);
-ctx.closePath(); ctx.fill(); ctx.stroke();
-ctx.beginPath(); ctx.arc(-15, -8, 6, Math.PI * 0.4, Math.PI * 1.55); ctx.stroke();
-ctx.beginPath(); ctx.arc(15, -8, 6, Math.PI * 1.45, Math.PI * 0.6); ctx.stroke();
-ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(0, 12); ctx.stroke();
-ctx.beginPath(); ctx.moveTo(-9, 15); ctx.lineTo(9, 15); ctx.stroke();
+ctx.moveTo(-13.6, 8.6);
+ctx.lineTo(-15.4, -8.2);
+ctx.lineTo(-7.4, -1.4);
+ctx.lineTo(0, -12.2);
+ctx.lineTo(7.4, -1.4);
+ctx.lineTo(15.4, -8.2);
+ctx.lineTo(13.6, 8.6);
+ctx.closePath();
+ctx.fillStyle = g; ctx.fill();
+ctx.lineWidth = 2.6; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+ctx.beginPath();
+rr(-13.2, 2.4, 26.4, 6.2, 3.1);
+ctx.fillStyle = '#F2A82B'; ctx.fill();
+ctx.lineWidth = 2.2; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+var jewels = [[0, -12.2, 2.9], [-15.4, -8.2, 2.3], [15.4, -8.2, 2.3]];
+for (var i = 0; i < jewels.length; i++) {
+ctx.beginPath();
+ctx.arc(jewels[i][0], jewels[i][1], jewels[i][2], 0, Math.PI * 2);
+ctx.fillStyle = '#FFF6D2'; ctx.fill();
+ctx.lineWidth = 1.6; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+}
+ctx.beginPath();
+ctx.arc(-4.6, 5.4, 3.4, Math.PI * 1.05, Math.PI * 1.75);
+ctx.lineWidth = 1.8; ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.stroke();
 ctx.restore();
 }
 function drawSideIcon(id, cx, cy, icon, color) {
@@ -6151,7 +7166,7 @@ function drawStreakBar(y, streak) {
 var W = C.WIN, ST = C.STREAK;
 var n = ((streak - 1) % ST.step) + 1;
 var x0 = 168, x1 = 596, bh = 38, by = y - bh / 2;
-drawTrophy(W.streakX0, y - 8, 1.15);
+drawStreakCrown(W.streakX0, y - 8, 1.15);
 text('连胜', W.streakX0, y + 26, 17, '#B4690E', 'center', '700');
 rr(x0, by, x1 - x0, bh, bh / 2);
 ctx.fillStyle = 'rgba(214,205,192,0.55)'; ctx.fill();
@@ -6183,6 +7198,36 @@ ctx.restore();
 }
 drawIcon('coin', W.streakX1, y, '#B86E12', full ? 1.42 : 1.28);
 }
+function drawCoinBurst(cx, cy, p) {
+if (!(p < 1)) return;
+var n = 9, i;
+ctx.save();
+for (i = 0; i < n; i++) {
+var k = (i - (n - 1) / 2) / ((n - 1) / 2);
+var ang = -Math.PI / 2 + k * 1.05;
+var d = 24 + (56 + 30 * (1 - Math.abs(k))) * G.easeOutCubic(p);
+var x = cx + Math.cos(ang) * d;
+var y = cy + Math.sin(ang) * d + 34 * p * p;
+var r = 12 * (1 - 0.18 * p);
+var sq = Math.abs(Math.cos(p * Math.PI * 1.7 + i * 0.5));
+var rx = Math.max(1.2, r * (0.34 + 0.66 * sq));
+ctx.globalAlpha = Math.max(0, 1 - p * 0.9);
+ctx.beginPath();
+ctx.ellipse(x, y, rx, r, 0, 0, Math.PI * 2);
+ctx.fillStyle = '#F2A93B';
+ctx.fill();
+ctx.lineWidth = 2.2;
+ctx.strokeStyle = '#C9761A';
+ctx.stroke();
+if (rx > r * 0.55) {
+ctx.beginPath();
+ctx.ellipse(x, y - r * 0.06, rx * 0.60, r * 0.60, 0, 0, Math.PI * 2);
+ctx.fillStyle = '#FFD98A';
+ctx.fill();
+}
+}
+ctx.restore();
+}
 function renderResult() {
 var W = C.WIN;
 ctx.fillStyle = COL.mask;
@@ -6213,7 +7258,8 @@ ctx.strokeStyle = 'rgba(255,185,61,0.55)';
 rr(bx - boxW / 2, byc - boxH / 2, boxW, boxH, 26);
 ctx.stroke();
 var pop = G.easeOutBack(Math.min(1, Math.max(0, (state.resT - 140) / 460)));
-drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop);
+drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop,
+state.result && state.result.pose);
 for (var i = 0; i < 3; i++) {
 var on = state.result && i < state.result.stars;
 var shown = state.starShown > i;
@@ -6242,7 +7288,12 @@ var bigGain = hasGain ? (res.adUsed ? res.gain * mul : res.gain) : 0;
 var cAt = W.rewardAnimAt == null ? 260 : W.rewardAnimAt;
 var cDur = W.rewardAnimMs || 620;
 var cProg = Math.min(1, Math.max(0, (state.resT - cAt) / cDur));
-var shownGain = Math.round(bigGain * G.easeOutCubic(cProg));
+var mx = state.mulFx;
+var mulMs = W.mulAnimMs || 520;
+var mulP = mx ? Math.min(1, Math.max(0, mx.t / mulMs)) : 0;
+var shownGain = mx
+? Math.round(mx.from + (mx.to - mx.from) * G.easeOutCubic(mulP))
+: Math.round(bigGain * G.easeOutCubic(cProg));
 var numTxt = '+' + shownGain;
 var coinS = 34, coinGap = 9, numSize = 27;
 ctx.save();
@@ -6265,21 +7316,27 @@ ctx.strokeStyle = hasGain ? 'rgba(255,159,28,0.55)' : 'rgba(120,130,146,0.20)';
 ctx.stroke();
 ctx.restore();
 var rx0 = C.DESIGN.w / 2 - rowW2 / 2;
+var coinPulse = mx ? (1.02 + 0.26 * Math.sin(Math.PI * mulP) * (1 - mulP * 0.35)) : 1.02;
 drawIcon('coin', rx0 + coinS / 2, ry, hasGain ? COL.goldDeep : COL.textSub,
-hasGain ? 1.02 : 0.88, hasGain ? undefined : 'off');
+hasGain ? coinPulse : 0.88, hasGain ? undefined : 'off');
+if (mx) drawCoinBurst(rx0 + coinS / 2, ry, Math.min(1, mx.t / (W.mulBurstMs || 700)));
 text(numTxt, rx0 + coinS + coinGap, ry + 1, numSize,
 hasGain ? COL.text : COL.textSub, 'left', '700');
 if (res.adUsed) {
 var chx = rx0 + coinS + coinGap + numW + coinGap + chipW / 2;
+var cs = mx ? G.easeOutBack(Math.min(1, mulP * 1.6)) : 1;
+if (cs < 0.55) cs = 0.55;
 ctx.save();
-rr(chx - chipW / 2, ry - 14, chipW, 28, 14);
+ctx.translate(chx, ry);
+ctx.scale(cs, cs);
+rr(-chipW / 2, -14, chipW, 28, 14);
 ctx.fillStyle = 'rgba(255,159,28,0.92)';
 ctx.fill();
 ctx.lineWidth = 1.4;
 ctx.strokeStyle = 'rgba(196,108,10,0.55)';
 ctx.stroke();
+text(chipTxt, 0, 1, 19, '#FFF6E4', 'center', '700');
 ctx.restore();
-text(chipTxt, chx, ry + 1, 19, '#FFF6E4', 'center', '700');
 }
 var showMul = hasGain && !res.adUsed;
 var canAd = showMul && adLeft > 0;
@@ -6304,7 +7361,8 @@ w: nextW, h: W.primaryH, label: last ? '返回' : '下一关', variant: 'primary
 cost: last ? null : nextEnergyCost(state.levelIdx) };
 addHit(b1.x, b1.y, b1.w, b1.h, b1.id);
 drawButton(b1);
-drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share', COL.text);
+drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share',
+W.shareIconColor || '#C17A2E');
 drawSideIcon('open_rank', W.sideIconR, W.sideIconY + dy, 'rank', '#D98A00');
 var b4 = { id: 'replay', x: last ? C.DESIGN.w / 2 : C.DESIGN.w / 2 - 108,
 y: W.row3Y + dy, w: 200, h: W.row3H, label: '重玩', variant: 'ghost', size: 22 };
@@ -6354,17 +7412,16 @@ a: r.a || r.avatar || '',
 me: !!r.me
 });
 }
-var rows = C.RANK.list.rows || 7;
-var top = list.slice(0, rows);
+var rows = C.RANK.list.rows || 4;
+var top = list;
 var mine = null, rank = 0;
 for (i = 0; i < list.length; i++) if (list[i].me) { mine = list[i]; rank = i + 1; }
 var mc = (tab !== 1 && state.rankList) ? state.rankList.me : null;
-var fi = state.friendRankInfo;
-if (!mine && tab === 1 && fi) {
+if (!mine && tab === 1) {
 var fv = myRankPair(1);
-mine = { n: meNick(), v: num(fi.myStars != null ? fi.myStars : fv.v),
-v2: fv.v2, v3: 0, c: COL.gold, a: meAvatarUrl(), me: true };
-rank = fi.myRank || ((fi.total || 0) + 1);
+mine = { n: meNick(), v: fv.v, v2: fv.v2, v3: 0,
+c: COL.gold, a: meAvatarUrl(), me: true };
+rank = 0;
 } else if (!mine) {
 var pv = myRankPair(tab);
 mine = {
@@ -6399,29 +7456,46 @@ ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.55);
 ctx.stroke();
 }
 ctx.restore();
-if (idx < 3 && !highlight) {
-var medal = ['#F5B73D', '#C9D3DD', '#E0A276'][idx];
-ctx.beginPath(); ctx.arc(x0 + 42, y, 21, 0, Math.PI * 2);
-ctx.fillStyle = medal; ctx.fill();
-text(String(idx + 1), x0 + 42, y + 1, 22, '#3A2A12', 'center', '700');
+var rankCx = x0 + 56, avaCx = x0 + 150, nameX = x0 + 196;
+if (idx < 3) {
+var mi = env.images && env.images['ic_medal' + (idx + 1)];
+if (mi) {
+var mh = 96, mw = mh * (mi.width / mi.height);
+ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
+} else {
+text(String(idx + 1), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+}
 } else {
 var rk = idx + 1;
-text(String(rk > 99 ? '99+' : rk), x0 + 42, y + 1, rk > 99 ? 18 : 22,
+text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
 highlight ? valInk : rowSub, 'center', '700');
 }
-drawAvatar(x0 + 92, y, 22, item.n, item.a, item.c || COL.gold);
-textFit(item.n, x0 + 128, y - 11, 22, rowInk, 'left', highlight ? '700' : '500',
-x0 + w - 120 - (x0 + 128));
-text(rankSubText(tab, item), x0 + 128, y + 15, 18, rowSub, 'left');
-text('★' + item.v, x0 + w - 24, y - 8, 24, valInk, 'right', '700');
+drawAvatar(avaCx, y, 34, item.n, item.a, item.c || COL.gold);
+textFit(item.n, nameX, y - 18, 26, rowInk, 'left', highlight ? '700' : '500',
+x0 + w - 200 - nameX);
+text(rankSubText(tab, item), nameX, y + 20, 20, rowSub, 'left');
+var vTxt = String(item.v), starR = 15;
+var vRight = x0 + w - 24;
+ctx.font = font(28, '700');
+var vw = ctx.measureText ? ctx.measureText(vTxt).width : (vTxt.length * 17);
+var vInk = starTierInk(item.v, tab);
+drawStar(vRight - vw - starR * 2.2 - 8, y, starR, true, 1, false,
+starTierKey(item.v, tab), COL.starOn);
+text(vTxt, vRight, y + 1, 28, vInk || valInk, 'right', '700');
 }
 function renderFriendRank(d, ry) {
-var L = C.RANK.list, img = null;
-if (friendOn() && state.friendT) {
+var L = C.RANK.list, V = rankView(), img = null;
+var waited = state.friendT ? (Date.now() - state.friendT) : 0;
+if (friendOn() && state.friendT && waited > 80) {
 try { img = env.friend.image(); } catch (e) { img = null; }
 }
 if (img) {
-ctx.drawImage(img, L.x, ry - L.rowH / 2, L.w, L.h);
+var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
+ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
+return;
+}
+if (friendOn() && !state.friendT) {
+text('正在读取好友榜…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
 return;
 }
 if (C.RANK.useMock) {
@@ -6456,29 +7530,84 @@ rr(x0, cy - h / 2, w, h, 20);
 ctx.fillStyle = bg; ctx.fill();
 ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.35); ctx.stroke();
 var rk = d.rank || 0;
+var medal = (rk >= 1 && rk <= 3) ? (env.images && env.images['ic_medal' + rk]) : null;
+if (medal) {
+var mratio = medal.width / medal.height;
+var mw = Math.min(58 * mratio, 64), mh = mw / mratio;
+ctx.drawImage(medal, x0 + 44 - mw / 2, cy - 20 - mh / 2, mw, mh);
+} else {
 ctx.beginPath(); ctx.arc(x0 + 42, cy - 20, 24, 0, Math.PI * 2);
 ctx.fillStyle = COL.gold; ctx.fill();
-text(rk > 99 ? '99+' : String(rk || '—'), x0 + 42, cy - 19, rk > 99 ? 16 : 22,
-COL.btnText, 'center', '700');
-drawAvatar(x0 + 100, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
-textFit(d.mine.n, x0 + 144, cy - 20, 24, ink, 'left', '700', w - 144 - 180);
-var val = tab === 2 ? ('★' + d.mine.v + ' · 连胜 ' + (d.mine.v2 || 0))
-: ('★' + d.mine.v + ' · ' + (d.mine.v2 || 0) + ' 关');
-text(val, x0 + w - 24, cy - 20, 22, valInk, 'right', '700');
+var badge = rk > 99 ? '99+' : (rk ? String(rk) : (tab === 1 ? '我' : '—'));
+text(badge, x0 + 42, cy - 19, rk > 99 ? 16 : 22, COL.btnText, 'center', '700');
+}
+drawAvatar(x0 + 112, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
+textFit(d.mine.n, x0 + 156, cy - 20, 24, ink, 'left', '700', w - 156 - 180);
+var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
+var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - 24, starR = 14;
+ctx.font = font(22, '700');
+var vw = ctx.measureText ? ctx.measureText(vTxt).width : vTxt.length * 13;
+var mInk = starTierInk(d.mine.v, tab);
+drawStar(vRight - vw - starR * 2.2 - 6, cy - 20, starR, true, 1, false,
+starTierKey(d.mine.v, tab), COL.starOn);
+text(vTxt, vRight, cy - 19, 22, mInk || valInk, 'right', '700');
 text(rankCardHint(d, tab), x0 + 24, cy + 30, 18, sub, 'left');
 }
 function rankCardHint(d, tab) {
+var rows = (C.RANK.list && C.RANK.list.rows) || 4;
 if (tab === 1 && !C.RANK.useMock) {
 if (!friendOn()) return '邀请微信好友一起拼 · 真机上才能读关系链';
-if (!state.friendRankInfo) return '好友排名读取中…';
-if (!state.friendRankInfo.total) return '邀请微信好友一起拼';
-if (d.inTop) return '已在榜上 · 好友里第 ' + d.rank + ' 名';
-return '再得 ' + (d.need || 1) + ' 星进入好友前 7';
+return '好友榜 · 按总星数排 · 通关的好友才会出现';
+}
+if (tab === 2) {
+if (d.empty) return '本周通关即可上榜 · 按星数累计 · 周一 00:00 重置';
+if (d.inTop && d.rank) return '已在榜上 · 第 ' + d.rank + ' 名 · 周一 00:00 重置';
+if (d.need) return '再得 ' + d.need + ' 星进入前 ' + rows + ' · 周一 00:00 重置';
+return '本周已得 ' + (d.mine.v || 0) + ' 星 · 周一 00:00 重置';
 }
 if (d.empty) return '通关一关即可上榜';
 if (d.inTop) return '已在榜上 · 第 ' + d.rank + ' 名';
-if (d.need) return '再得 ' + d.need + ' 星进入前 7';
+if (d.need) return '再得 ' + d.need + ' 星进入前 ' + rows;
 return '我的名次 · 第 ' + d.rank + ' 名';
+}
+function rankView() {
+var L = C.RANK.list, V = C.RANK.view || {};
+var y0 = (V.top != null) ? V.top : (L.top - L.rowH / 2);
+var y1 = (V.bottom != null) ? V.bottom : (L.top + L.step * (L.rows - 1) + L.rowH / 2);
+return { x: L.x, y: y0, w: L.w, h: Math.max(80, y1 - y0 - (V.pad || 0)) };
+}
+function rankMaxScroll(n) {
+var L = C.RANK.list, V = rankView();
+if (!(n > 0)) return 0;
+var content = (n - 1) * L.step + L.rowH;
+return Math.max(0, content - V.h);
+}
+function setRankScroll(v, silent) {
+var m = state.rankScrollMax || 0;
+var nv = Math.max(0, Math.min(m, v));
+if (Math.abs(nv - state.rankScroll) < 0.5) return false;
+state.rankScroll = nv;
+state.dirty = true;
+if (state.rankTab === 1 && !silent && env.friend && env.friend.scroll) {
+try { env.friend.scroll(nv); } catch (e) {}
+}
+return true;
+}
+function rankScrollBar() {
+if (!(state.rankScrollMax > 0)) return;
+var V = rankView(), B = C.RANK.bar || { x: 6, w: 6, pad: 4 };
+var tx = V.x + V.w - B.w - B.x, ty = V.y + B.pad, th = V.h - B.pad * 2;
+var n = state.rankScrollMax + V.h;
+var bh = Math.max(36, th * (V.h / n));
+var by = ty + (th - bh) * (state.rankScrollMax ? state.rankScroll / state.rankScrollMax : 0);
+ctx.save();
+rr(tx, ty, B.w, th, B.w / 2);
+ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.10);
+ctx.fill();
+rr(tx, by, B.w, bh, B.w / 2);
+ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.34);
+ctx.fill();
+ctx.restore();
 }
 function renderRank() {
 var R = C.RANK;
@@ -6504,7 +7633,11 @@ addHit(tx, ty, tw + 12, 80, 'rank_t' + i);
 }
 var L = R.list;
 var d = rankData();
+var rn = (state.rankTab === 1) ? 0 : d.top.length;
+state.rankScrollMax = rankMaxScroll(rn);
+if (state.rankScroll > state.rankScrollMax) setRankScroll(state.rankScrollMax, true);
 var ry = L.top + dy - 42, step = L.step;
+var V0 = rankView();
 if (state.rankTab === 1) {
 renderFriendRank(d, ry);
 } else if (state.rankLoading && !d.top.length) {
@@ -6523,22 +7656,39 @@ text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, CO
 text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
 } else {
+ctx.save();
+ctx.beginPath();
+ctx.rect(V0.x, V0.y, V0.w, V0.h);
+ctx.clip();
 for (var j = 0; j < d.top.length; j++) {
-rankRow(d.top[j], ry + j * step, j, !!d.top[j].me);
+rankRow(d.top[j], ry + j * step - state.rankScroll, j, !!d.top[j].me);
 }
+ctx.restore();
 }
+if (state.rankScroll > 0) {
+ctx.save();
+ctx.fillStyle = hexA(COL.text || '#4A3220', 0.30);
+ctx.fillRect(V0.x, V0.y, V0.w, 1.5);
+ctx.restore();
+}
+if (state.rankScroll < state.rankScrollMax) {
+ctx.save();
+ctx.fillStyle = hexA(COL.text || '#4A3220', 0.30);
+ctx.fillRect(V0.x, V0.y + V0.h - 1.5, V0.w, 1.5);
+ctx.restore();
+}
+if (state.rankTab !== 1) rankScrollBar();
 renderMyRankCard(d);
-var cby = C.RANK.close.y;
-ctx.beginPath(); ctx.arc(C.DESIGN.w / 2, cby, C.RANK.close.r, 0, Math.PI * 2);
-ctx.fillStyle = COL.disc; ctx.fill();
-drawIcon('close', C.DESIGN.w / 2, cby, COL.text, 1.0);
-addHit(C.DESIGN.w / 2, cby, 100, 100, 'close_rank');
+sheetClose(C.RANK.close.y, 'close_rank');
 ctx.restore();
 }
 function openRank(from) {
 state.rankBack = from || null;
 state.overlay = 'rank';
 state.rankT = 0;
+state.rankScroll = 0;
+state.rankScrollMax = 0;
+publishFriend();
 state.rankTickAt = Date.now();
 state.rankPaintSig = '';
 selectRankTab(state.rankTab);
@@ -6548,16 +7698,145 @@ var lv = LEVELS[state.levelIdx];
 var name = lv.name || ('第 ' + (state.levelIdx + 1) + ' 关');
 var stars = state.result ? state.result.stars : 0;
 var starTxt = stars ? ' ' + new Array(stars + 1).join('★') : '';
-var title = '我在方寸巧拼拼出了「' + name + '」' + starTxt + '，来挑战一下？';
+var title = '「' + name + '」' + starTxt + (starTxt ? '，' : '') + '点开就拼';
 if (env.share) {
-try { env.share({ title: title, text: title, capture: true }); } catch (err) { }
+try {
+env.share({
+title: title, text: title, capture: true,
+query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
+});
+} catch (err) { }
 }
 toast('已唤起分享');
+}
+function paintShareCard(g, W, H) {
+W = Math.max(200, Math.round(W || 500));
+H = Math.max(160, Math.round(H || 400));
+var lv = LEVELS[state.levelIdx] || { solution: [] };
+var stars = (state.result && state.result.stars) || 0;
+var name = lv.name || ('第 ' + (state.levelIdx + 1) + ' 关');
+var k = W / 500;
+function box(x, y, w, h, r) {
+r = Math.min(r, w / 2, h / 2);
+g.beginPath();
+g.moveTo(x + r, y);
+g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r);
+g.lineTo(x + w, y + h - r); g.arcTo(x + w, y + h, x + w - r, y + h, r);
+g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r);
+g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r);
+g.closePath();
+}
+function txt(str, x, y, size, color, align, weight) {
+g.font = font(Math.round(size * k), weight || '400');
+g.fillStyle = color;
+g.textAlign = align || 'center';
+g.textBaseline = 'middle';
+g.fillText(str, x * k, y * k);
+}
+function txtTrack(str, cx, y, size, color, track, weight) {
+g.font = font(Math.round(size * k), weight || '400');
+var tr = track * k, wsum = 0, i, ws = [];
+for (i = 0; i < str.length; i++) { ws.push(g.measureText(str.charAt(i)).width); wsum += ws[i]; }
+wsum += tr * (str.length - 1);
+var x = cx * k - wsum / 2;
+g.fillStyle = color;
+g.textAlign = 'left';
+g.textBaseline = 'middle';
+for (i = 0; i < str.length; i++) { g.fillText(str.charAt(i), x, y * k); x += ws[i] + tr; }
+}
+var bg = g.createLinearGradient(0, 0, 0, H);
+bg.addColorStop(0, '#FFF9ED');
+bg.addColorStop(1, '#F5E1C0');
+g.fillStyle = bg;
+g.fillRect(0, 0, W, H);
+g.lineWidth = 2 * k;
+g.strokeStyle = 'rgba(198,150,86,0.38)';
+box(10 * k, 10 * k, 480 * k, 380 * k, 16 * k); g.stroke();
+txt('方寸巧拼', 44, 45, 24, '#8A5A2B', 'left', '700');
+txt((DS.name || '七巧板') + ' · 第 ' + (state.levelIdx + 1) + ' 关', 456, 45, 17,
+'rgba(138,90,43,0.68)', 'right');
+g.save();
+g.shadowColor = 'rgba(150,110,60,0.22)';
+g.shadowBlur = 18 * k;
+g.shadowOffsetY = 5 * k;
+g.fillStyle = 'rgba(255,255,255,0.96)';
+box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.fill();
+g.restore();
+g.lineWidth = 1.6 * k;
+g.strokeStyle = 'rgba(214,178,124,0.55)';
+box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.stroke();
+var polys = [], i, j, p;
+var src = boardPieces();
+for (i = 0; i < src.length; i++) {
+p = src[i];
+if (!DS.pieces[p.id]) continue;
+polys.push({ id: p.id, pts: piecePoly(p) });
+}
+if (polys.length < 3) {
+polys = [];
+for (i = 0; i < (lv.solution || []).length; i++) {
+var st = lv.solution[i];
+if (!DS.pieces[st.id]) continue;
+polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
+}
+}
+if (polys.length) {
+var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+for (i = 0; i < polys.length; i++) {
+for (j = 0; j < polys[i].pts.length; j++) {
+var v = polys[i].pts[j];
+if (v[0] < x0) x0 = v[0];
+if (v[0] > x1) x1 = v[0];
+if (v[1] < y0) y0 = v[1];
+if (v[1] > y1) y1 = v[1];
+}
+}
+var availW = (420 - 24) * k, availH = (218 - 24) * k;
+var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
+var sc = Math.min(availW / spanW, availH / spanH);
+var midX = 250 * k, midY = 181 * k;
+var ox = midX - ((x0 + x1) / 2) * sc;
+var oy = midY - ((y0 + y1) / 2) * sc;
+for (i = 0; i < polys.length; i++) {
+var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
+g.beginPath();
+for (j = 0; j < q.pts.length; j++) {
+var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
+if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
+}
+g.closePath();
+g.fillStyle = col;
+g.fill();
+g.lineWidth = 2.4 * k;
+g.strokeStyle = col;
+g.stroke();
+}
+}
+var size = 30, starTxt = stars ? (new Array(stars + 1).join('★')) : '';
+g.font = font(Math.round(size * k), '700');
+var nameW = g.measureText ? g.measureText(name).width : 60 * k;
+g.font = font(Math.round((size - 4) * k), '400');
+var starW = starTxt ? (g.measureText ? g.measureText(starTxt).width : 40 * k) : 0;
+var gap = starTxt ? 10 * k : 0;
+var totalW = nameW + gap + starW;
+var nx = 250 * k - totalW / 2;
+g.textAlign = 'left';
+g.textBaseline = 'middle';
+g.font = font(Math.round(size * k), '700');
+g.fillStyle = '#6B4423';
+g.fillText(name, nx, 322 * k);
+if (starTxt) {
+g.font = font(Math.round((size - 4) * k), '400');
+g.fillStyle = '#F0A22E';
+g.fillText(starTxt, nx + nameW + gap, 322 * k + 1 * k);
+}
+txtTrack('点开就拼这一关', 250, 367, 19, 'rgba(138,90,43,0.80)', 6, '500');
+return true;
 }
 function renderSettings() {
 var P = C.PLAYER;
 hideProfileButton();
-var CH = 600, cxs = C.DESIGN.w / 2;
+var CH = 700, cxs = C.DESIGN.w / 2;
 var cy = sheetBg(588, CH);
 titlePlate('设置', cxs, cy - CH / 2, 214, 84, 40);
 var cw = P.card.w, ch = 160, ccy = cy - 166;
@@ -6570,7 +7849,8 @@ textFit(meNick(), nx, ccy + 1, 32, inkOnSurface(false, false), 'left', '700',
 cxs + cw / 2 - 24 - nx);
 var rows = [
 { label: '音效', id: 'toggle_sfx', on: state.settingsFx },
-{ label: '音乐', id: 'toggle_bgm', on: state.settingsBgm }
+{ label: '音乐', id: 'toggle_bgm', on: state.settingsBgm },
+{ label: '震动', id: 'toggle_haptics', on: state.settingsHaptics }
 ];
 for (var i = 0; i < rows.length; i++) {
 var y = cy - 16 + i * 110;
@@ -6756,16 +8036,15 @@ icon: 'coin', iconInline: true, iconScale: 1.06 };
 if (canCoin) addHit(bCoin.x, bCoin.y, bCoin.w, bCoin.h, 'hint_coin');
 drawButton(bCoin);
 y += 104;
-var adLvOk = adLvLeft() > 0;
+var adLvOk = hintAdLeft() > 0;
 var bAd = { id: 'hint_ad', x: C.DESIGN.w / 2, y: y, w: 480, h: 92,
-label: adLvOk ? '免费一次' : '本关看视频次数已用完',
+label: adLvOk ? '免费一次' : '本关免费机会已用完',
 variant: 'danger', size: adLvOk ? 28 : 24, icon: 'video', iconInline: true, iconScale: 1.05,
 disabled: busy || !adLvOk };
 if (!busy && adLvOk) addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'hint_ad');
 drawButton(bAd);
 if (adLvOk) {
-text('本关还可看 ' + adLvLeft() + '/' + adLvLimit() + ' 次',
-C.DESIGN.w / 2, y + 74, 20, COL.textSub, 'center');
+text('每关只能看 1 次视频换提示', C.DESIGN.w / 2, y + 74, 20, COL.textSub, 'center');
 sheetClose(y + 130, 'close_hint');
 } else {
 sheetClose(y + 104, 'close_hint');
@@ -6860,36 +8139,37 @@ ctx.fill();
 drawCard(cx, cy, 600, 820, 32);
 sheetTitle('游戏失败', cy, 820);
 var s = state.save;
-text('倒计时归零 · 复活可继续本关', cx, top + 66, 20, COL.textSub, 'center');
 if (contentA > 0) {
 ctx.save();
 ctx.globalAlpha *= contentA;
+var rvLeft = reviveLeft();
+var rvOk = rvLeft > 0;
 var showStreak = Math.max(s.streak || 0, state.streakBeforeFail || 0);
 text(showStreak > 0 ? ('已经连胜 ' + showStreak + ' 关了') : '本轮挑战结束',
 cx, top + 305, 32, COL.text, 'center', '600');
-text(showStreak > 0 ? '复活可以保持连胜' : '下次再来，连胜从 1 重新算',
+text(rvOk ? (showStreak > 0 ? '复活可以保持连胜' : '下次再来，连胜从 1 重新算')
+: '连胜已经清零，重新挑战从头开始',
 cx, top + 355, 26, COL.textSub, 'center');
-var adLvOk = adLvLeft() > 0;
-var canAd = !state.adSim && adLvOk;
+var canAd = !state.adSim && rvOk;
+var adLvOk = rvOk;
 var bAd = { id: 'ad_revive', x: cx, y: top + 465, w: 480, h: 96,
-label: adLvOk ? '看视频复活' : '本关看视频次数已用完',
-variant: 'danger', size: adLvOk ? 32 : 25, disabled: !adLvOk,
+label: adLvOk ? '看视频复活' : '本关复活次数已用完',
+variant: 'danger', size: adLvOk ? 32 : 24, disabled: !adLvOk,
 icon: 'video', iconInline: true, iconScale: 1.05 };
 if (canAd && hitOK) addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'ad_revive');
 drawButton(bAd);
-text(adLvOk ? ('+1 心 · 继续本关 · 还可看 ' + adLvLeft() + ' 次')
-: '+1 心 · 继续本关',
-cx, top + 533, 24, COL.textSub, 'center', '600');
-var canCoin = (s.coin || 0) >= C.ECON.coinRevive && !state.adSim;
+var coinOk = (s.coin || 0) >= C.ECON.coinRevive;
+var canCoin = rvOk && coinOk && !state.adSim;
 var bCoin = { id: 'coin_revive', x: cx, y: top + 612, w: 480, h: 96,
-label: canCoin ? (C.ECON.coinRevive + ' · 复活')
-: ('巧币不足 ' + (s.coin || 0) + '/' + C.ECON.coinRevive),
+label: !rvOk ? '复活次数已用完'
+: (coinOk ? (C.ECON.coinRevive + ' · 复活')
+: ('巧币不足 ' + (s.coin || 0) + '/' + C.ECON.coinRevive)),
 variant: 'secondary', size: 30, disabled: !canCoin,
 icon: 'coin', iconInline: true, iconScale: 1.06, pill: true };
 if (canCoin && hitOK) addHit(bCoin.x, bCoin.y, bCoin.w, bCoin.h, 'coin_revive');
 drawButton(bCoin);
 var gy = top + 740;
-text('忍痛放弃', cx, gy, 30, COL.textSub, 'center', '500');
+text(rvOk ? '忍痛放弃' : '重新挑战', cx, gy, 30, COL.textSub, 'center', '500');
 if (hitOK) addHit(cx, gy, 240, 86, 'give_up');
 ctx.restore();
 }
@@ -6941,8 +8221,9 @@ sheetClose(top + 700, 'close_energy');
 adLayer();
 }
 function renderOnline() {
-var cy = sheetBg(680, 1180), top = cy - 1180 / 2;
-sheetTitle('在线奖励', cy, 1180);
+var CH = 1130;
+var cy = sheetBg(680, CH), top = cy - CH / 2;
+sheetTitle('在线奖励', cy, CH);
 var sec = onlineSecNow(), arr = onlineTierList();
 var i;
 text(onlineClock(sec), C.DESIGN.w / 2, top + 148, 54, COL.goldDeep, 'center', '700');
@@ -6983,25 +8264,19 @@ disabled: t.got || !t.ready
 addHit(b.x, b.y, b.w, b.h, b.id);
 drawButton(b);
 }
-var ht = '×' + (state.save.hintItems || 0);
-ctx.font = font(20);
-var hw = ctx.measureText ? meas(ht) : 300;
-var hx0 = C.DESIGN.w / 2 - (hw + 30) / 2;
-drawIcon('hint', hx0 + 13, top + 1030, COL.textSub, 0.62);
-text(ht, hx0 + 30, top + 1030, 20, COL.textSub, 'left');
-sheetClose(top + 1112, 'close_sheet');
+sheetClose(top + CH - 60, 'close_sheet');
 adLayer();
 }
 function drawRewardRow(items, x, y, dim) {
 var cx = x;
 for (var i = 0; i < items.length; i++) {
 var it = items[i];
-drawIcon(it.icon, cx + 13, y, COL.goldDeep, 0.78);
+drawIcon(it.icon, cx + 19, y, COL.goldDeep, 1.18);
 var txt = '+' + it.n;
-ctx.font = font(22, '600');
-var tw = ctx.measureText ? meas(txt) : 26;
-text(txt, cx + 30, y + 1, 22, dim ? COL.textSub : COL.goldDeep, 'left', '600');
-cx += 30 + tw + 26;
+ctx.font = font(24, '600');
+var tw = ctx.measureText ? meas(txt) : 28;
+text(txt, cx + 42, y + 1, 24, dim ? COL.textSub : COL.goldDeep, 'left', '600');
+cx += 42 + tw + 22;
 }
 }
 var INV_ROW_H = 118, INV_HEAD_H = 32, INV_PITCH = 130;
@@ -7106,11 +8381,11 @@ text('累计邀请 ' + t.n + ' 人进入游戏', rx + w / 2, ry + INV_HEAD_H / 2
 var cy = ry + INV_HEAD_H + (INV_ROW_H - INV_HEAD_H) / 2;
 var rw = tierRewards(t);
 for (var i = 0; i < rw.length; i++) {
-var ix = rx + 56 + i * 78;
-drawRewardIcon(rw[i].kind, rw[i].key, ix, cy - 7, 42);
-text('×' + rw[i].n, ix, cy + 27, 17, done ? COL.goldDeep : COL.textSub, 'center', '700');
+var ix = rx + 58 + i * 98;
+drawRewardIcon(rw[i].kind, rw[i].key, ix, cy - 8, 54);
+text('×' + rw[i].n, ix, cy + 29, 19, done ? COL.goldDeep : COL.textSub, 'center', '700');
 }
-var barX = rx + 190, barW = 190, barH = 30;
+var barX = rx + 206, barW = 176, barH = 30;
 var pr = t.n > 0 ? Math.min(1, cnt / t.n) : 0;
 ctx.save();
 rr(barX, cy - barH / 2, barW, barH, barH / 2);
@@ -7161,12 +8436,17 @@ sheetTitle('邀请有礼', cy, CH);
 var top = cy - CH / 2, cx = C.DESIGN.w / 2;
 var cnt = s.inviteCount || 0;
 var got = s.inviteGot || [];
-var pendN = (s.invitePend || []).length;
+var pendN = state.inviteStat ? (state.inviteStat.pending | 0) : 0;
 text('邀请的好友需完成任意 ' + V.needCleared + ' 关才计入',
-cx, top + 96, 20, COL.textSub, 'center');
+cx, top + 92, 20, COL.textSub, 'center');
 var sum = '已邀请 ' + cnt + ' 人 · 已完成 ' + got.length + '/' + T.length + ' 档';
 if (pendN) sum += ' · ' + pendN + ' 位在闯关中';
-text(sum, cx, top + 130, 22, COL.goldDeep, 'center', '700');
+text(sum, cx, top + 124, 22, COL.goldDeep, 'center', '700');
+var subIv = '';
+if (!inviteOn()) subIv = '云服务未连接 · 邀请暂不可用';
+else if (state.inviteErr) subIv = '云服务连接失败：' + state.inviteErr;
+else if (state.inviteBy) subIv = '你已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + V.needCleared + ' 关后计入';
+if (subIv) text(subIv, cx, top + 148, 16, COL.textSub, 'center');
 var L = { x: cx - 290, y: top + 162, w: 580, h: CH - 162 - 128 };
 state.inviteList = L;
 var contentH = T.length * INV_PITCH - (INV_PITCH - INV_ROW_H);
@@ -7599,9 +8879,11 @@ function toDesign(cssX, cssY) {
 return [(cssX - view.ox) / view.scale, (cssY - view.oy) / view.scale];
 }
 function init() {
+state.wipeCloud = wipeEpoch();
 state.save = loadSave();
 state.settingsFx = state.save.settings.sfx !== false;
 state.settingsBgm = state.save.settings.bgm !== false;
+state.settingsHaptics = state.save.settings.haptics !== false;
 initSkin();
 initQuality();
 saveVisual();
@@ -7653,7 +8935,24 @@ src: info.src || 'auto', auth: !!info.auth
 var keepLocal = (state.me.src === 'custom' || state.me.src === 'wx') && remote.src === 'auto';
 if (!keepLocal) applyProfile(remote, 'local');
 }
-if (C.CLOUD.pullOnBoot) cloudPull();
+var afterLogin = function (allowPull) {
+if (allowPull && C.CLOUD.pullOnBoot) cloudPull();
+inviteSync();
+maybeReportInvite();
+if (state.inviteCodeToBind) bindInvite(state.inviteCodeToBind);
+};
+if (state.wipeCloud && CLOUD.reset) {
+CLOUD.reset(function (err) {
+if (!err) {
+state.wipeCloud = false;
+rawSet(WIPE_PENDING, '');
+}
+afterLogin(!err);
+});
+} else {
+if (state.wipeCloud) { state.wipeCloud = false; rawSet(WIPE_PENDING, ''); }
+afterLogin(true);
+}
 });
 }
 if (env.onHide) env.onHide(function () {
@@ -7682,6 +8981,9 @@ setBoot: setBoot, bootDone: bootDone, bootTap: bootTap,
 resize: resize,
 state: state,
 trimMemory: trimMemory,
+paintShareCard: paintShareCard,
+bindInvite: bindInvite,
+openSharedLevel: openSharedLevel,
 _debug: { judgeNow: judgeNow, setupLevel: setupLevel, useSet: useSet, win: win,
 onDown: onDown, onMove: onMove, onUp: onUp,
 w2d: w2d, h2d: h2d, runJudge: runJudge,
@@ -7693,15 +8995,23 @@ handleAt: handleDesign,
 fireBtn: fireBtn, syncEnergy: syncEnergy, onlineClaim: onlineClaim,
 applySkin: applySkin, grantFreeEnergy: grantFreeEnergy,
 doRevive: doRevive,
+grantWinAdMul: grantWinAdMul,
+paintShareCard: paintShareCard, sharePattern: sharePattern,
+reviveLeft: reviveLeft, reviveMax: reviveMax,
+hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
+tutStageGeo: tutStageGeo, tutDemoIdx: tutDemoIdx,
 adLvLeft: adLvLeft, adLvLimit: adLvLimit, adStart: adStart, adFinish: adFinish,
 applyBgFx: applyBgFx, applyPieceStyle: applyPieceStyle, applySfxStyle: applySfxStyle,
 initQuality: initQuality, qualityTiers: QUALITY,
-doInviteShare: doInviteShare, inviteVerify: inviteVerify, inviteGrant: inviteGrant,
+doInviteShare: doInviteShare, inviteGrant: inviteGrant,
 inviteHasNews: inviteHasNews, inviteNextTier: inviteNextTier,
-inviteConfirmed: inviteConfirmed, inviteTiers: C.INVITE.tiers,
+inviteSync: inviteSync, bindInvite: bindInvite, maybeReportInvite: maybeReportInvite,
+openSharedLevel: openSharedLevel, bootLanding: bootLanding,
+inviteApplyCount: inviteApplyCount, inviteTiers: C.INVITE.tiers,
 setInviteScroll: setInviteScroll,
 onDown: onDown, onMove: onMove, onUp: onUp,
 snapPiece: snapPiece, piecePoly: piecePoly,
+snapNearFree: snapNearFree, snapOnOverlap: snapOnOverlap,
 tierRewards: tierRewards,
 pickSkinItem: pickSkinItem, buySkinItem: buySkinItem,
 itemPrice: itemPrice, ownsItem: ownsItem, itemLocked: itemLocked,
@@ -7717,6 +9027,9 @@ cloudPush: cloudPush, cloudPull: cloudPull, cloudRank: cloudRank,
 openRank: openRank, netText: netText, go: go,
 selectRankTab: selectRankTab, rankData: rankData, myStats: myStats,
 weekStats: weekStats, recordWeekWin: recordWeekWin, rankCacheKey: rankCacheKey,
+rankView: rankView, rankMaxScroll: rankMaxScroll, setRankScroll: setRankScroll,
+starTierIdx: starTierIdx, starTierInk: starTierInk, starTierKey: starTierKey,
+weekKeyCN: weekKeyCN, dayKeyCN: dayKeyCN,
 applyFriendRankInfo: applyFriendRankInfo, rankCountdown: rankCountdown,
 friendStats: friendStats, publishFriend: publishFriend, friendOn: friendOn,
 openFriendRank: openFriendRank, failLevel: failLevel,
@@ -7738,7 +9051,8 @@ rgbOf: rgbOf, relLum: relLum, contrastOf: contrastOf, bestInk: bestInk,
 inkOnSurface: inkOnSurface,
 get saveKey() { return SAVE_KEY; }, buildSet: buildSet,
 get BRAND() { return C.BRAND; },
-petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; } }
+petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; },
+paintShareCard: paintShareCard, sharePattern: sharePattern }
 };
 };
 });

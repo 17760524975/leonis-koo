@@ -39,8 +39,8 @@ const CFG = require(path.join(ROOT, 'js/config.js'));
 const lvBgm = CFG.AUDIO.bgm.lv;
 check('配置里声明了分包前缀 bgmPkg', /^audio-pkg\/assets\/audio\/$/.test(CFG.AUDIO.bgmPkg || ''), CFG.AUDIO.bgmPkg);
 check('配置里声明了分包名 subpackage = audio', CFG.AUDIO.subpackage === 'audio', CFG.AUDIO.subpackage);
-check('4 首关卡曲都在分包里',
-  lvBgm.every(f => fs.existsSync(path.join(PKG, 'audio-pkg', 'assets/audio', f))), lvBgm.join(','));
+check('配置点名的关卡曲都在分包里（v0.113 起为 1 首）',
+  lvBgm.length >= 1 && lvBgm.every(f => fs.existsSync(path.join(PKG, 'audio-pkg', 'assets/audio', f))), lvBgm.join(','));
 check('主包里不再有 mp3（否则分包白做）',
   lvBgm.every(f => !fs.existsSync(path.join(PKG, 'assets/audio', f))));
 
@@ -65,7 +65,20 @@ const allB = all.reduce((a, f) => a + f.size, 0);
  * v0.80：再加 2.8MB —— 重新设计的 logo（669KB 带 alpha 的 PNG）+ 加载页整图
  * （267KB）+ 主页背景（275KB），同时删掉了旧的 home_bg_desk（178KB）与
  * frame_wood（178KB）。当前 2.86MB，4MB 硬限制下仍留 1.1MB 余量。 */
-check('主包 < 3.0MB（v0.80 换新 logo/加载页后；4MB 硬限制的 75%）', mainB < 3.0 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
+/* v0.96：3.0 → 3.1MB。这一版把标题字体从 244KB 的站酷快乐体子集换成
+ * 301KB 的霞鹜文楷 GB 子集（774 字，已是按实际用字做的子集，没有水分可挤），
+ * 主包从 2.93MB 顶到 2.998MB —— 离旧阈值只剩 2KB，等于没有余量，
+ * 以后加一句文案（约 400 字节/字）就会红。
+ * 上调到 3.1MB 后余量约 100KB；4MB 硬限制下仍留 900KB，硬线一条没松。
+ * 真要再省，动的是 logo.png（653KB）而不是字体。 */
+/* v0.108：3.1 → 3.4MB。v0.107 按用户要求把前三名从数字换成奖牌图，
+ * ic_medal1/2/3 三张共 185KB，再加上同一版统一口径的星星/手型图标，
+ * 主包从 2.998MB 顶到 3.30MB —— 又一次把余量吃干净。上调到 3.4MB 后
+ * 余量约 100KB，4MB 硬限制下仍留 0.7MB，硬线一条没松。
+ * 真要再省：logo.png 669KB 是第一顺位（压到 300KB 以内不损观感），
+ * 其次是把奖牌图挪进 audio-pkg 之外的分包 —— 但都是下一版的事。 */
+check('主包 < 3.4MB（v0.108 奖牌图入包后上调；4MB 硬限制仍留 0.7MB）',
+  mainB < 3.4 * 1024 * 1024, (mainB / 1048576).toFixed(3) + 'MB');
 check('全包 < 30MB（主包+分包上限）', allB < 30 * 1024 * 1024, (allB / 1048576).toFixed(2) + 'MB');
 check('分包只装了 mp3 与入口，没有把主包代码带进去',
   all.filter(f => roots.some(r => f.rel.indexOf(r) === 0)).every(f => /\.mp3$|game\.js$/.test(f.rel)),
@@ -154,7 +167,7 @@ const env = {
   setFps() {},
   gc() {},
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },

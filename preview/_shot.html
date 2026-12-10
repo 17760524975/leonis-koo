@@ -11,6 +11,24 @@
  * 只读 __game 的公开字段与 _debug，不改产品代码。 */
 window.__errs = [];
 window.onerror = function (m) { window.__errs.push(String(m)); };
+/* v0.98 截图用的「定格时钟」：把喂给 rAF 的时间戳夹在 __capT 以内。
+ * 无头环境（--virtual-time-budget）会把时间一口气推完，想截「通关后第 400ms」
+ * 这种中间帧时，直接改 state.win.t 没用 —— 下一帧 update 又把 dt 加上去了。
+ * 这里从源头掐：cap 之后每帧 dt=0，动画就停在原地。
+ * 必须在 core.js 之前装 —— core 在工厂里一次性取走 requestAnimationFrame。 */
+window.__capT = null;
+(function () {
+  var raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = function (cb) {
+    return raf(function (ts) {
+      cb(window.__capT == null ? ts : Math.min(ts, window.__capT));
+    });
+  };
+  window.__freezeAfter = function (ms) { window.__capT = performance.now() + ms; };
+  /* 立刻冻死：把 cap 设成 0，之后每帧 ts=0、dt 恒为 0（core 里 dt 被夹到 0..64），
+   * 动画状态一动不动 —— 用来配合「手动把 state 拨到某一毫秒」截中间帧。 */
+  window.__freezeNow = function () { window.__capT = 0; };
+})();
 </script>
 </head>
 <body>
@@ -54,7 +72,50 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
         else if (want === 'skinboard') { s.page = 'home'; D.fireBtn('entry_skin'); s.skinTab = 2; }
         else if (want === 'online') { s.page = 'home'; D.fireBtn('online_claim'); }
         /* v0.85：排行榜 / 邀请面板也要截图验收（图标替换覆盖面） */
-        else if (want === 'rank') { s.page = 'home'; D.fireBtn('entry_rank'); }
+        else if (want === 'rank') {
+          /* v0.107：?s=rank&mock=1&tab=0/1/2 打开示例榜单三页签验收版式 */
+          if (q.get('mock') === '1') window.TANGRAM_CONFIG.RANK.useMock = true;
+          s.page = 'home';
+          if (q.get('tab')) s.rankTab = parseInt(q.get('tab'), 10) || 0;
+          /* v0.108：?me=2 把示例榜第 2 名标成「我」，验收自己进前三的奖牌。 */
+          if (q.get('me')) {
+            var mi = parseInt(q.get('me'), 10) - 1;
+            var mr = window.TANGRAM_CONFIG.RANK.mock[s.rankTab] || [];
+            if (mr[mi]) mr[mi].me = true;
+          }
+          D.fireBtn('entry_rank');
+        }
+        /* v0.119：排行榜「星数分档 + 滑动」实况。
+         * 不碰 RANK.mock（那份数据被 verify_rank_v65 的断言依赖），
+         * 直接把一张 20 条的榜单塞进按页签存的 rankCache，走真实渲染。
+         * 用法：?s=ranktier&tab=0&scroll=0 / scroll=900 */
+        else if (want === 'ranktier') {
+          /* 前四行刻意落在四档上（金/银/铜/低），一张首屏就能看出分档有没有生效 */
+          var tv = [250, 150, 80, 20, 243, 120, 55, 12, 8, 7];
+          var tn = ['废的柴', '泡泡', '刘晓飞二大爷', '尼西ヾ゛26G', 'wayne wong', '彩云之川',
+            '木木不吃鱼', '小满', '阿树', '连击王阿哲'];
+          var tc = ['#FF8A5B', '#4FA8E0', '#63C88B', '#A87BE8', '#D96A9B', '#FFC53D',
+            '#3FB8B0', '#FF8A5B', '#4FA8E0', '#63C88B'];
+          var tl = [];
+          for (var ti = 0; ti < 20; ti++) {
+            tl.push({ n: tn[ti % 10] + (ti >= 10 ? '·' + (ti + 1) : ''), nick: tn[ti % 10],
+              v: tv[ti % 10], v2: 103 - ti * 4, c: tc[ti % 10], a: '' });
+          }
+          s.page = 'home';
+          s.rankTab = parseInt(q.get('tab') || '0', 10) || 0;
+          var wkJ = 'na';
+          s.rankCache = s.rankCache || {};
+          s.rankCache[String(s.rankTab)] = { list: tl, me: null, totalPlayers: tl.length };
+          s.rankCache[s.rankTab === 2 ? ('2:' + wkJ) : String(s.rankTab)] =
+            { list: tl, me: null, totalPlayers: tl.length };
+          D.fireBtn('entry_rank');
+          /* openRank 会把 scroll 归零，等它跑完再把想要的滚动位置钉上去 */
+          var sc0 = parseInt(q.get('scroll') || '0', 10) || 0;
+          if (sc0) setTimeout(function () {
+            s.rankScroll = sc0; s.dirty = true;
+            document.title = 'ok:ranktier scroll=' + s.rankScroll;
+          }, 400);
+        }
         else if (want === 'invite') { s.page = 'home'; D.fireBtn('entry_invite'); }
         else if (want === 'levels') {
           s.page = 'levels'; s.overlay = null;
@@ -73,6 +134,439 @@ window.onerror = function (m) { window.__errs.push(String(m)); };
           if (bg) { s.save.boardBg = bg; }
         }
         else if (want === 'hint') { D.setupLevel(2); s.page = 'play'; s.overlay = 'hint'; }
+        /* v0.99：教学关实况。两个数据集各自的第 1 关都是教学关（idx < TUTORIAL.levels），
+         * 所以 set 必须给 —— 四巧板 6 块 / 七巧板 7 块，指令要按真实板数算。
+         * pose=onepiece 先把一块拖上纸面（模拟"已经上手了"），用来看第二步指令。 */
+        /* v0.102：题目卡巡检 —— 白纸模式左上角那张挂卡的剪影内部有没有「白缝」。
+         * 剪影是把 7 块分别 fill 的，块与块之间只要差 1~2 单位就会透出卡纸色，
+         * 缩到 200px 宽的卡上就是一条浅线（用户 12/3 报「羊这一关有白色线条」）。
+         * 用法：s=qcard&set=tangram7&lv=53 */
+        else if (want === 'qcard') {
+          var qset = q.get('set');
+          if (qset && D.useSet) D.useSet(qset);
+          var qid = parseInt(q.get('lv') || '53', 10);
+          D.setupLevel(qid - 1); s.page = 'play'; s.overlay = null; s.running = false;
+          s.dirty = true;
+          document.title = 'ok:qcard lv=' + qid;
+        }
+        /* v0.106：题目放大浮层（托盘关 <6> 的块缝验收）。
+         * 用法：s=qhint&set=tangram7&lv=60 */
+        else if (want === 'qhint') {
+          var hset = q.get('set');
+          if (hset && D.useSet) D.useSet(hset);
+          var hlv = parseInt(q.get('lv') || '60', 10);
+          D.setupLevel(hlv - 1); s.page = 'play'; s.overlay = null; s.running = false;
+          s.qhint = { id: null }; s.overlay = 'qhint';
+          s.dirty = true;
+          /* 有些收尾（续玩快照、淡入）会在下一两帧把 overlay 清掉，等一拍再钉一次 */
+          setTimeout(function () { s.qhint = { id: null }; s.overlay = 'qhint'; s.dirty = true; }, 450);
+          setTimeout(function () {
+            document.title = 'ok:qhint lv=' + hlv + ' ov=' + s.overlay +
+              (window.__errs && window.__errs.length ? ' ERR=' + window.__errs[0] : '');
+          }, 900);
+        }
+        /* v0.102：按指定位姿摆盘并立刻判一次 —— 用来复现「用户拼对了却不给通关」。
+         * p=ID:x:y:angle:flip;ID:...（世界坐标，可直接从录屏帧拟合出来）
+         * 判定结论写进 title：ok:pose/WIN 或 ok:pose/NO/<code>/diff=...
+         * win=1 判过之后直接进结算（截图用）—— 关掉时只看盘面，不受时序抖动影响。 */
+        /* v0.105：分享图「作品卡」预览 —— 直接把 paintShareCard 画到一块覆盖层画布上，
+         * 验收「图案是不是居中、版式有没有歪」。
+         * 用法：s=sharecard&set=tangram7&lv=57&stars=3 */
+        else if (want === 'sharecard') {
+          var cset = q.get('set');
+          if (cset && D.useSet) D.useSet(cset);
+          var clv = parseInt(q.get('lv') || '57', 10);
+          D.setupLevel(clv - 1); s.page = 'play'; s.overlay = null; s.running = false;
+          (D.LEVELS[clv - 1].solution || []).forEach(function (st) {
+            var pc0 = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+            if (!pc0) return;
+            pc0.onBoard = true; pc0.x = st.x; pc0.y = st.y;
+            pc0.angle = st.angle; pc0.dAngle = st.angle;
+            pc0.flipped = !!st.flipped; pc0.dFlipped = !!st.flipped;
+          });
+          s.result = { stars: parseInt(q.get('stars') || '3', 10) };
+          s.dirty = true;
+          setTimeout(function () {
+            var CW = 500, CH = 400;
+            var cv = document.createElement('canvas');
+            cv.width = CW; cv.height = CH;
+            cv.style.cssText = 'position:fixed;left:0;top:0;width:500px;height:400px;z-index:9999';
+            document.body.appendChild(cv);
+            try { g.paintShareCard(cv.getContext('2d'), CW, CH); }
+            catch (e) { window.__cardErr = String(e && e.message || e); }
+            document.title = 'ok:sharecard lv=' + clv + '/err=' + (window.__cardErr || 'none');
+          }, 700);
+        }
+        else if (want === 'pose') {
+          var pset0 = q.get('set');
+          if (pset0 && D.useSet) D.useSet(pset0);
+          var plv = parseInt(q.get('lv') || '58', 10);
+          D.setupLevel(plv - 1); s.page = 'play'; s.overlay = null; s.running = true;
+          (q.get('p') || '').split(';').forEach(function (it) {
+            var f = it.split(':');
+            if (f.length < 5) return;
+            var pc0 = s.pieces.filter(function (x) { return x.id === f[0]; })[0];
+            if (!pc0) return;
+            pc0.onBoard = true;
+            pc0.x = +f[1]; pc0.y = +f[2];
+            pc0.angle = +f[3]; pc0.dAngle = +f[3];
+            pc0.flipped = f[4] === '1'; pc0.dFlipped = pc0.flipped;
+          });
+          s.dirty = true;
+          /* win=1 要多等一会儿：板件落位动画没走完时 autoJudge 会被闸门跳过，
+           * 截出来就还是「盘面 + 倒计时」，看不到结算（无头 Edge 的虚拟时钟抖动会放大这件事）。 */
+          setTimeout(function () {
+            try { D.autoJudge(true); } catch (e) { window.__errs.push('judge:' + e.message); }
+            var r0 = s.fres || {};
+            document.title = 'ok:pose/' + (r0.ok ? 'WIN' : 'NO') + '/' + (r0.code || '-') +
+              '/diff=' + ((r0.diff || 0) * 100).toFixed(2) + '/pile=' + ((r0.stillPile || []).length) +
+              '/win=' + (s.win ? 1 : 0);
+            /* win=1：判过就定住结算，免得靠自动通关的动画时序（无头 Edge 的虚拟时钟会抖） */
+            if (q.get('win') === '1' && r0.ok) {
+              try {
+                if (!s.win) D.win();
+                s.win.t = 1000;
+                s.overlay = 'result';
+                s.resT = 2000;
+                s.starShown = 3;
+                s.dirty = true;
+                document.title += '/forced=1';
+              } catch (e) { window.__errs.push('win:' + e.message); }
+            }
+          }, q.get('win') === '1' ? 900 : 300);
+        }
+        else if (want === 'tut') {
+          var tset = q.get('set');
+          if (tset && D.useSet) D.useSet(tset);
+          var tlv = parseInt(q.get('lv') || '0', 10);
+          D.setupLevel(tlv); s.page = 'play'; s.overlay = null; s.running = true;
+          if (q.get('steps')) { s.steps = parseInt(q.get('steps'), 10) || 0; }
+          if (q.get('sel')) { if (s.tut) s.tut.sel = parseInt(q.get('sel'), 10) || 0; }
+          /* v0.110：把前 n 块摆到位（截图「玩家已经拼了几块」的中局），
+           * 再用 selid= 指定玩家当前点选的那一块 —— 用来验「画布上的小手跟着选中的块走」。 */
+          if (q.get('place')) {
+            var pn = parseInt(q.get('place'), 10) || 0;
+            for (var pi2 = 0; pi2 < pn && pi2 < D.LEVELS[tlv].solution.length; pi2++) {
+              var pst2 = D.LEVELS[tlv].solution[pi2];
+              var pp2 = s.pieces.filter(function (x) { return x.id === pst2.id; })[0];
+              if (!pp2) continue;
+              pp2.onBoard = true;
+              pp2.x = pst2.x; pp2.y = pst2.y;
+              pp2.angle = pst2.angle; pp2.dAngle = pst2.angle;
+              pp2.flipped = !!pst2.flipped; pp2.dFlipped = !!pst2.flipped;
+              pp2.fit = true;
+            }
+            s.steps = pn;
+          }
+          if (q.get('selid')) { s.selId = q.get('selid'); }
+          if (q.get('pose') === 'onepiece') {
+            var tst = D.LEVELS[tlv].solution[0];
+            var tp = s.pieces.filter(function (x) { return x.id === tst.id; })[0];
+            if (tp) {
+              tp.onBoard = true;
+              tp.x = tst.x; tp.y = tst.y;
+              tp.angle = tst.angle; tp.flipped = !!tst.flipped;
+              tp.dAngle = tst.angle; tp.dFlipped = !!tst.flipped;
+            }
+            s.steps = 1;
+            if (D.autoJudge) D.autoJudge(true);
+          }
+          /* v0.99：手势演示动画靠 state.time 走。at= 给定时冻结时钟并手动拨到该毫秒，
+           * 才能稳定截到"手指移到目标 / 正在做动作"的某一帧。
+           * 必须延迟几帧再冻：useSet('tangram7') 切数据集要跑完一轮初始化，
+           * 立刻 __freezeNow() 会让 dt 恒 0、画面永远停在空白底（七巧板截图踩过）。 */
+          if (q.get('at') != null && window.__freezeNow) {
+            var atTut = parseInt(q.get('at'), 10) || 0;
+            setTimeout(function () {
+              window.__freezeNow();
+              s.time = atTut;
+              s.dirty = true;
+            }, 420);
+          }
+          s.dirty = true;
+          document.title = 'ok:tut set=' + tset + ' lv=' + tlv + ' tut=' + (s.tut ? 'on' : 'off');
+        }
+        /* v0.101：四巧板第 2 关的「绿块 / 蓝三角互换」摆法 —— 用户 12/4 录屏那一盘。
+         * 这是几何上完全合法的另一种铺法（四块铺满同一轮廓、互不重叠），
+         * v0.100 以前会被判「小三角 不在这里」，只能照题库解重摆。
+         * 用来截两张对照：win=0 只看盘面判定后的状态，win=1 直接进结算证明能过。 */
+        else if (want === 'swap') {
+          if (D.useSet) D.useSet('tangram4');
+          var slv = parseInt(q.get('lv') || '1', 10);
+          D.setupLevel(slv); s.page = 'play'; s.overlay = null; s.running = true;
+          var SWAP = {
+            B: { x: 619.2, y: 586.7, angle: 270, flipped: false },
+            C: { x: 537.9, y: 554.2, angle: 0, flipped: false }
+          };
+          (D.LEVELS[slv].solution || []).forEach(function (st) {
+            var p = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+            if (!p) return;
+            var to = SWAP[st.id] || st;
+            p.onBoard = true;
+            p.x = to.x; p.y = to.y;
+            p.angle = to.angle; p.dAngle = to.angle;
+            p.flipped = !!to.flipped; p.dFlipped = !!to.flipped;
+            p.rot = 0; p.flip = 0;
+          });
+          s.dirty = true;
+          if (q.get('win') === '1') {
+            setTimeout(function () {
+              try {
+                D.win();
+                s.win.t = 1000;
+                setTimeout(function () {
+                  s.overlay = 'result';
+                  s.resT = 2000;
+                  s.starShown = 3;
+                  s.dirty = true;
+                }, 250);
+              } catch (e) {}
+            }, 200);
+          } else {
+            document.title = 'ok:swap lv=' + slv;
+          }
+        }
+        /* v0.100：失败 / 复活面板 —— 看「每关仅此 1 次」与用尽后的置灰文案。
+         * used=1 表示这一次复活已经用掉，两枚按钮都该是灰的。
+         * failT 直接顶到 2400，跳过进场动画定格静态版面（与 reduceMotion 版一致）。 */
+        else if (want === 'revive') {
+          var rvSet = q.get('set');
+          if (rvSet && D.useSet) D.useSet(rvSet);
+          D.setupLevel(parseInt(q.get('lv') || '0', 10));
+          s.page = 'play'; s.overlay = 'fail'; s.running = false;
+          s.failT = 2400;
+          s.reviveUsed = parseInt(q.get('used') || '0', 10);
+          s.save.coin = parseInt(q.get('coin') || '1000', 10);
+          s.streakBeforeFail = parseInt(q.get('streak') || '3', 10);
+          s.dirty = true;
+          document.title = 'ok:revive used=' + s.reviveUsed;
+        }
+        /* v0.100：提示面板（查找道具）。ad=1 模拟「免费一次」已经用掉，
+         * 按钮应置灰并写「本关免费机会已用完」。 */
+        else if (want === 'hint1') {
+          D.setupLevel(parseInt(q.get('lv') || '2', 10));
+          s.page = 'play'; s.overlay = 'hint'; s.running = true;
+          s.adHint = parseInt(q.get('ad') || '0', 10);
+          s.save.coin = parseInt(q.get('coin') || '500', 10);
+          s.save.hintItems = parseInt(q.get('items') || '0', 10);
+          s.dirty = true;
+          document.title = 'ok:hint1 ad=' + s.adHint;
+        }
+        /* v0.93：「只差最后一步」的鼓励 tips —— 把除一块以外的板全摆到解上，
+         * 剩下那块留在散放区，然后强制判一次。toast 的 1.5s 寿命在无头环境里
+         * 会被虚拟时钟吃光，所以判完直接把 msgT 顶到很大，留住这一帧。 */
+        else if (want === 'laststep') {
+          var lvIdx = parseInt(q.get('lv') || '2', 10);
+          var lsSet = q.get('set');
+          if (lsSet && D.useSet) D.useSet(lsSet);
+          D.setupLevel(lvIdx); s.page = 'play'; s.overlay = null;
+          var all = [];
+          var sets = (window.TANGRAM_SETS || {});
+          Object.keys(sets).forEach(function (k) {
+            var lv = sets[k].levels[lvIdx];
+            if (lv && lv.solution) all.push(lv.solution);
+          });
+          var ids = s.pieces.map(function (p) { return p.id; }).sort().join(',');
+          var sol = all.filter(function (x) {
+            return x.map(function (t) { return t.id; }).sort().join(',') === ids;
+          })[0];
+          if (sol) {
+            /* 默认留最后一块不放（不传 leave 时），正好是最常见的「只差最后一块」 */
+            var leave = q.get('leave') || (sol[sol.length - 1] && sol[sol.length - 1].id) || '';
+            sol.forEach(function (st) {
+              if (leave && st.id === leave) return;
+              var p = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+              if (!p) return;
+              p.onBoard = true;
+              p.x = st.x; p.y = st.y;
+              p.angle = st.angle; p.flipped = !!st.flipped;
+              p.dAngle = st.angle; p.dFlipped = !!st.flipped;
+            });
+          }
+          s.dirty = true;
+          setTimeout(function () {
+            try { D.autoJudge(); s.msgT = 99999; s.dirty = true; } catch (e) {}
+          }, 300);
+        }
+        /* v0.95：普通拼错的提示条 —— 全部上板、最后一块摆偏 260 世界单位。
+         * 用来验两件事：① 提示条画在盘面上部（不是原来的棋盘下沿）；
+         * ② 文案里不再带「-3s」（拼错已经一律不扣时）。
+         * 摆法沿用 laststep 的取解方式（按当前这批板的 id 集合匹配 TANGRAM_SETS），
+         * 只把最后一块从「留在散放区」改成「搬上板但偏一截」—— 这样走的是
+         * 正常失败分支，而不是「还差最后一块」的鼓励分支。
+         * 参数：lv（关序号，默认 5）、dx/dy（偏移，世界坐标）。 */
+        else if (want === 'fail') {
+          /* v0.95：可选 set=tangram7 —— 页面默认数据集不一定是对的那套，
+           * 不显式切的话「第 5 关」会落到另一套的同一序号上，板数都不一样。 */
+          var fsetName = q.get('set');
+          if (fsetName && D.useSet) D.useSet(fsetName);
+          var ffv = parseInt(q.get('lv') || '5', 10);
+          D.setupLevel(ffv); s.page = 'play'; s.overlay = null;
+          var fSets2 = (window.TANGRAM_SETS || {});
+          var fAll2 = [];
+          Object.keys(fSets2).forEach(function (k) {
+            var lv3 = fSets2[k].levels[ffv];
+            if (lv3 && lv3.solution) fAll2.push(lv3.solution);
+          });
+          var fIds2 = s.pieces.map(function (x) { return x.id; }).sort().join(',');
+          var fsol = fAll2.filter(function (x) {
+            return x.map(function (t) { return t.id; }).sort().join(',') === fIds2;
+          })[0];
+          if (fsol) {
+            var fdx = parseFloat(q.get('dx') || '260');
+            var fdy = parseFloat(q.get('dy') || '0');
+            fsol.forEach(function (st, si) {
+              var p = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+              if (!p) return;
+              p.onBoard = true;
+              p.x = st.x + (si === fsol.length - 1 ? fdx : 0);
+              p.y = st.y + (si === fsol.length - 1 ? fdy : 0);
+              p.angle = st.angle; p.flipped = !!st.flipped;
+              p.dAngle = st.angle; p.dFlipped = !!st.flipped;
+              p.rot = 0; p.flip = 0;
+            });
+          }
+          s.dirty = true;
+          setTimeout(function () {
+            try {
+              D.autoJudge(true);
+              s.msgT = 99999; s.dirty = true;
+              document.title = 'ok:fail/' + ((s.fres && s.fres.code) || '?') + '/' + (s.msg || 'EMPTY');
+              if (!window.__msgHold) window.__msgHold = setInterval(function () { s.msgT = 99999; }, 200);
+            } catch (e) {}
+          }, 300);
+        }
+        /* v0.97：通关红勾 —— 按解摆好 → win() → 把 state.win.t 钉在 at 毫秒上。
+         * 钉时钟的理由：红勾是「按 win.t 推进的一笔」，无头环境的虚拟时钟会一路
+         * 跑到 900ms 之后把结算面板掀上来，截到的永远是面板。这里每 16ms 把
+         * win.t 写回定值（同时置 dirty 逼重绘），就能定格在任意一笔上：
+         *   at=260 起笔中途 · at=700 勾已画完（面板还没上来）
+         * 参数：lv（关序号，默认 5 = 四巧板第 6 关）、set、at。 */
+        else if (want === 'win_check') {
+          var wset = q.get('set');
+          if (wset && D.useSet) D.useSet(wset);
+          var wlv = parseInt(q.get('lv') || '5', 10);
+          D.setupLevel(wlv); s.page = 'play'; s.overlay = null;
+          var wAll = [], wSets = (window.TANGRAM_SETS || {});
+          Object.keys(wSets).forEach(function (k) {
+            var wl = wSets[k].levels[wlv];
+            if (wl && wl.solution) wAll.push(wl.solution);
+          });
+          var wIds = s.pieces.map(function (p) { return p.id; }).sort().join(',');
+          var wsol = wAll.filter(function (x) {
+            return x.map(function (t) { return t.id; }).sort().join(',') === wIds;
+          })[0];
+          if (wsol) {
+            wsol.forEach(function (st) {
+              var p = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+              if (!p) return;
+              p.onBoard = true;
+              p.x = st.x; p.y = st.y;
+              p.angle = st.angle; p.flipped = !!st.flipped;
+              p.dAngle = st.angle; p.dFlipped = !!st.flipped;
+            });
+          }
+          s.dirty = true;
+          setTimeout(function () {
+            try {
+              /* 把「进结算」这一步往后推：无头环境的虚拟时钟会一口气把 win.t 顶过
+               * 900ms（winShrink + winDelay），面板就盖上来了，勾一帧都截不到。
+               * 改的是配置对象本身，update() 每帧现读，立刻生效。 */
+              window.TANGRAM_CONFIG.ANIM.winDelay = 1e9;
+              D.win();
+              /* 勾画完需要 delay + stroke = 450ms；截图给的是「已画完」这一帧。
+               * 想截中间帧的话得连 rAF 时间戳一起冻结（试过直接改 state.win.t，
+               * 下一帧 update 又把 dt 加上去了，150ms 和 700ms 截出来一模一样），
+               * 这里不做中间帧 —— 动画节奏由 verify_v097 按路径长度断言。 */
+              /* at>0 时把画面定在「通关后第 at 毫秒」—— v0.97 的对照帧是 400/690
+               * （起笔后 / 收笔后），同一时刻截不到红线才说明勾真的没了。
+               * at=0（或不传）就让它自然跑到预算上限，用来看花开花落。 */
+              var at = parseFloat(q.get('at') || '0');
+              if (at > 0) {
+                /* 无头环境的虚拟时钟一帧就能跨几百毫秒，靠「等 400ms」截不准。
+                 * 做法反着来：先把时钟冻死（dt 恒 0），再把 win / flower 的进度
+                 * 直接拨到 at —— 画面就停在这一毫秒，纹丝不动。 */
+                window.__freezeNow();
+                s.win.t = at;
+                if (s.flower) s.flower.t = at;
+                if (s.winFx) s.winFx.t = at;
+                s.dirty = true;
+              }
+              document.title = 'ok:win_check at=' + at + ' t=' + Math.round(s.win.t) +
+                ' fl=' + (s.flower ? Math.round(s.flower.t) : -1);
+            } catch (e) {}
+          }, 300);
+        }
+        /* v0.94：结算页那张成品图必须画「玩家自己摆的那副」。
+         * 把某一关的板按 solution 摆好后，单独把一块（默认绿色 C）挪走 + 转个角度，
+         * 再直接 win() —— 这样板上和结算图里都该是这副错拼，而不是题库官方解。
+         * 参数：lv（关序号，默认 5 = 四巧板第 6 关）、id、da、dx、dy（单位 u）。
+         * play_pose 只摆盘面不进结算 —— 用来和结算图做同摆位的并排对照。 */
+        else if (want === 'result_pose' || want === 'play_pose') {
+          var pIdx = parseInt(q.get('lv') || '5', 10);
+          var pid = q.get('id') || 'C';
+          var pda = parseFloat(q.get('da') || '90');
+          var pdx = parseFloat(q.get('dx') || '1.0');
+          var pdy = parseFloat(q.get('dy') || '-0.6');
+          D.setupLevel(pIdx); s.page = 'play'; s.overlay = null;
+          var sets2 = (window.TANGRAM_SETS || {});
+          var curLv = D.LEVELS[pIdx];
+          var u2 = 96;
+          Object.keys(sets2).forEach(function (k) {
+            if (sets2[k].levels[pIdx] === curLv) u2 = sets2[k].dataset.unitScale;
+          });
+          if (curLv && curLv.solution) {
+            curLv.solution.forEach(function (st) {
+              var p = s.pieces.filter(function (x) { return x.id === st.id; })[0];
+              if (!p) return;
+              var mv = st.id === pid;
+              p.onBoard = true;
+              p.x = st.x + (mv ? pdx * u2 : 0);
+              p.y = st.y + (mv ? pdy * u2 : 0);
+              var ang = mv ? ((st.angle + pda) % 360 + 360) % 360 : st.angle;
+              p.angle = ang; p.dAngle = ang;
+              p.flipped = !!st.flipped; p.dFlipped = !!st.flipped;
+              p.rot = 0; p.flip = 0;
+            });
+          }
+          s.dirty = true;
+          /* play_pose：只摆盘面，不进结算（对照用） */
+          if (want === 'play_pose') { document.title = 'ok:' + want; return; }
+          setTimeout(function () {
+            try {
+              D.win();
+              s.win.t = 1000;
+              setTimeout(function () {
+                s.overlay = 'result';
+                s.resT = 2000;
+                s.starShown = 3;
+                s.dirty = true;
+              }, 250);
+            } catch (e) {}
+          }, 200);
+        }
+        /* v0.99：结算页「10 倍奖励」的翻倍动画。at= 是翻倍动画走到了第几毫秒
+         * （0=刚点下去、260=数字滚到一半、700=金币收干净），用来截三个对照帧。 */
+        else if (want === 'result_mul') {
+          delete s.save.starOf['1'];
+          D.setupLevel(0); s.page = 'play'; s.overlay = null;
+          setTimeout(function () {
+            try {
+              D.win();
+              s.win.t = 1000;
+              setTimeout(function () {
+                try {
+                  s.overlay = 'result'; s.resT = 2000; s.starShown = 3;
+                  D.grantWinAdMul();
+                  var mat = parseFloat(q.get('at') || '700');
+                  if (window.__freezeNow) { window.__freezeNow(); s.mulFx.t = mat; }
+                  s.dirty = true;
+                  document.title = 'ok:result_mul at=' + mat;
+                } catch (e) { document.title = 'err:mul:' + e.message; }
+              }, 250);
+            } catch (e) {}
+          }, 200);
+        }
         /* v0.92：结算页三个态 —— 首通（有进账）/ 走字中途 / 重玩无奖励（+0） */
         else if (want === 'result' || want === 'result_mid' || want === 'result_again') {
           var again = want === 'result_again';

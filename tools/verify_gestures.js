@@ -58,7 +58,7 @@ const env = {
   size: () => ({ w: W, h: H }), dpr: () => DPR,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput: fn => { inputFn = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}
 };
@@ -217,27 +217,18 @@ console.log('\n==== V5 吸附（白纸模式：删轮廓吸附，留板对板）
   const c2 = w2css(bc[0], bc[1]);
   inputFn('down', c2[0], c2[1]); step(16);
   inputFn('move', c2[0], c2[1]); step(16);
-  /* 不假设「吸到我指定的那对顶点」——最近的一对可能是别的顶点组合，
-   * 直接验吸附后的几何事实：被吸过去之后，命中终点 (tx,ty) 应该正落在
-   * T3 的某个顶点上（误差 < 1），且确实挪动了。 */
-  /* v0.55 是「软吸附」：拖动中只按 smoothstep 走近一部分（这里 15 单位 → 约 73%），
-   * 松手才真正落到吸附点。所以分两段验：拖中「认出了目标且往那边走」，
-   * 松手「精确落到邻板顶点上」。 */
-  const snapped = G.toWorld(LOCAL['T3'], { x: b.x, y: b.y, angle: 0, flipped: false });
-  let minD = Infinity;
-  if (S.lastSnap) {
-    for (const v of snapped) minD = Math.min(minD, Math.hypot(v[0] - S.lastSnap.tx, v[1] - S.lastSnap.ty));
-  }
-  check('V5 用例3：板对板顶点吸附仍生效（拖中被拉向邻板顶点）',
-    !!S.lastSnap && Math.abs(b.x - bx) > 5 && Math.abs(b.x - bx) < 15,
-    'lastSnap=' + JSON.stringify(S.lastSnap) +
-    ' x ' + bx.toFixed(1) + '→' + b.x.toFixed(1) + ' 到目标残差=' + minD.toFixed(2));
+  /* v0.104：**吸附整条关掉**（用户要求手摆完全自由，一松手不要再「跳」到某个
+   * 位置）。本用例原来验的是「拖中软吸附找目标 + 松手精确落到邻板顶点」，
+   * 现在两边都反过来：不该认吸附目标、松手也不该把板拉走 —— 位置就停在手指
+   * 离开的地方。这里起点与 move 同坐标（没有真实位移），正好用来验「吸附没被
+   * 触发」这条。 */
+  check('V5 用例3：板对板顶点吸附已关（拖动中不再认吸附目标）',
+    !S.lastSnap,
+    'lastSnap=' + JSON.stringify(S.lastSnap) + ' x ' + bx.toFixed(1) + '→' + b.x.toFixed(1));
   inputFn('up', c2[0], c2[1]); step(16);
-  const after = G.toWorld(LOCAL['T3'], { x: b.x, y: b.y, angle: 0, flipped: false });
-  let minD2 = Infinity;
-  for (const v of after) minD2 = Math.min(minD2, Math.hypot(v[0] - 308, v[1] - 436));
-  check('V5 用例3b：松手后精确吸到邻板顶点（残差 < 0.01）', minD2 < 0.01,
-    'x=' + b.x.toFixed(2) + ',' + b.y.toFixed(2) + ' 顶点残差=' + minD2.toFixed(3));
+  check('V5 用例3b：松手后位置不被改写（停在手指离开处）',
+    Math.abs(b.x - bx) < 0.01 && Math.abs(b.y - by) < 0.01,
+    'x=' + b.x.toFixed(2) + ',' + b.y.toFixed(2) + ' 原=' + bx.toFixed(2) + ',' + by.toFixed(2));
 }
 
 /* ---------- V6 环形手势 + v0.4 双击翻转回归 ---------- */
@@ -615,7 +606,10 @@ console.log('\n==== V4 提示：查找道具 → 题目浮层（v0.66）====');
     const dp = S.pieces[0];
     const x0 = C.LAYOUT.BOARD.x + dp.x * WS;
     const y0 = C.LAYOUT.BOARD.y + dp.y * WS;
-    dragD([x0, y0], [x0 + 2, y0 + 1], 3);
+    /* v0.117：这里原来拖 2 设计 px —— 旧版 any-move 就算拖动，所以能触发判定；
+     * 现在 moved 按位移判（tapSlop=8 设计 px），2px 属于「点一下」，不再排期判定。
+     * 拉到 12+6 设计 px（≈0.19u，仍在判定容差内）就还是一记真实拖动。 */
+    dragD([x0, y0], [x0 + 12, y0 + 6], 4);
     /* v0.66：win 不再由松手同步触发 —— 松手后要等 autoDelay(600ms) 才自动判。
      * 这里把 mock 时钟推过 600ms，让自动判定真的跑到。 */
     for (let i = 0; i < 80; i++) step(16);

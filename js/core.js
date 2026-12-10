@@ -254,16 +254,22 @@
   })();
   var TOOL_Y = LAY.TOOLBAR.y + LAY.TOOLBAR.h / 2;
 
-  /* v0.76：字体分两档 —— 正文留圆体回退栈（可读性优先），标题/按钮/大数字走展示字体。
-   * 展示字体由平台层 loadFont 注入（见 config.FONT）；没注入成功时 family 名解析不到，
-   * 浏览器/小游戏会自动落到后面的圆体与系统黑体，不会画成豆腐块。 */
+  /* v0.96：全游戏一套字体 —— 方正清刻本悦宋简体（配置见 config.FONT）。
+   * body 与 display 取同一串，所以 disp 这个参数事实上已无分流作用；
+   * 保留它是因为 28 处调用点按它分流，将来若要再分档（例如数字换等宽），
+   * 改配置就够，不必回头逐个改调用点。 */
   var FONT = C.FONT.body;
   var FONT_DISPLAY = C.FONT.display;
   function font(size, weight, disp) {
-    /* 展示字体族每次现取 —— 平台层的 loadFont 可能在 core 加载之后才成功，
-     * 写死在闭包里就永远等不到那一次替换。 */
-    var fam = disp ? (C.FONT.display || FONT_DISPLAY) : FONT;
-    return (weight ? weight + ' ' : '') + size + 'px ' + fam;
+    /* 两个族名都要**每次现取**：preview 端字体是 FontFace 异步加载的，
+     * font() 头几帧被调时字体往往还没 add 进去；族名快照写死在闭包里就永远等不到那次替换，
+     * 页面会一直停在回退栈上（v0.76 只对 display 做了现取，正文其实是旧行为，一并修掉）。 */
+    var fam = disp ? (C.FONT.display || FONT_DISPLAY) : (C.FONT.body || FONT);
+    /* singleWeight：清刻本悦宋只有 Regular 一个字面。传 700 会让 canvas 做伪粗
+     * （synthetic bold：笔画横向撑胖 + 边缘发毛），宋体最忌这个 —— 刀口和粗细对比
+     * 全糊掉。所以统一按 400 出栈，层级交给字号（用户已确认字号保持现状）。 */
+    var w = (C.FONT && C.FONT.singleWeight) ? '' : (weight ? weight + ' ' : '');
+    return w + size + 'px ' + fam;
   }
 
   /* ==================================================================== */
@@ -275,6 +281,9 @@
       /* 启动页进度：p=平台回报的真实进度，view=条上显示的平滑值，
        * real=已等待毫秒（够 900ms 才走，避免一闪而过），ended=资源就绪 */
       boot: { p: 0, view: 0, t: 0, real: 0, ended: false, label: '正在准备木盒…' },
+      /* v0.118：分享卡直达关卡的待办。启动页还在走时不能直接 go('play')，
+       * 先记在这里，等启动页收尾时由 bootLanding() 消费。{ set: 'tangram4', lv: 12 } */
+      jump: null,
       setKey: DEFAULT_SET,        // 当前数据集：tangram4 / tangram7
       free: false,                // v0.66：白纸（自由拼）模式，setupLevel 里按 C.FREE.on 设
       qhint: null,                // v0.66：题目浮层（id=高亮的那块；null=只放大）
@@ -301,7 +310,11 @@
       hintPaid: 0,          // v0.20：本关已为提示付过费（广告/巧币）的次数
       hintTier: 2,          // 目标轮廓样式档（只读，取关卡数据 hintTier）
       covFrom: 0, covTo: 0, covT: 1, cov: 0,
-      msg: '', msgT: 0,
+      msg: '', msgTag: '', msgT: 0,
+      /* v0.93：进过一次「最后冲刺」（只差最后一步）后置真。
+       * v0.95：它已经不影响扣时了（拼错一律不扣，见 FREE.failPenaltySec = 0），
+       * 只留作「本关进过最后一步」的历史标记，setupLevel 每关重置。 */
+      homeRun: false,
       overlapT: 0,
       overlapPairs: [],
       win: null,
@@ -318,6 +331,10 @@
       save: null,
       settingsFx: true,
       settingsBgm: true,
+      /* v0.117：震动总开关（用户 12/10 第 2 条「震动可以在设置中关闭」）。
+       * 只管触感反馈，不影响吸附本身 —— 关掉震动照样能吸上。 */
+      settingsHaptics: true,
+      hapticAt: 0,          // 上次震动的时刻，用于限流（同一次拖动里不连震）
       lastSnap: null,
       lastEdge: null,       // v0.3 A4 边吸附防抖目标
       result: null,
@@ -325,11 +342,26 @@
       resT: 0,
       /* v0.92：结算页巧币音效只播一次的闸门（resT 越过奖励走字起点时置真） */
       coinSfxDone: false,
+      /* v0.99：结算页「10 倍奖励」的翻倍动画时钟（只在看过视频后存在）。
+       * { t, from, to } —— from 是这一局原本的进账，to 是翻倍后的总额，
+       * 数字按 t/WIN.mulAnimMs 从 from 滚到 to，同时撒一圈小金币。 */
+      mulFx: null,
+      /* 通关「Yes!」人声只播一次的闸门（win() 起算，见 C.WIN_CHECK.yesAt）。
+       * v0.98 红勾关掉后这个闸门照旧 —— 人声还在，只是不再等某一笔落点。 */
+      winYesDone: false,
       streakGain: 0,          // v0.8 本次通关拿到的连胜奖励巧币（0=没到里程碑）
       rankTab: 0,             // v0.8 排行榜当前页签
       skinTab: 0,             // 皮肤面板分类页签（v0.86：0背景 1板件 2底图，配色页已删）
-      inviteCd: 0,            // v0.41 邀请分享冷却（ms 时间戳），防一次点击连发
-      inviteFlash: null,      // v0.41 本次打开邀请面板时结算出的 {added, tiers}，供顶部提示
+      inviteCd: 0,            // 邀请分享冷却（ms 时间戳），防一次点击连发
+      /* v0.111：邀请改成真邀请（云端计数）。这几个是「这一局」的临时状态：
+       *   inviteCode    服务端发的我的邀请码（分享时带给好友）
+       *   inviteBy      我是被谁邀请的（好友昵称，仅展示）
+       *   inviteStat    最近一次 stat 快照 {count, pending, at}
+       *   inviteErr     云端不可用时的原因（面板上说明用）
+       *   inviteBusy    正在拉取，防连点
+       *   inviteReported 这一局已经上报过（避免每次通关都打一次云函数） */
+      inviteCode: '', inviteBy: '', inviteStat: null, inviteErr: '',
+      inviteBusy: false, inviteReported: false, inviteBoundCode: '', inviteCodeToBind: '',
       /* v0.42：邀请面板改成可滑动列表（8 档一屏放不下）
        *   inviteScroll    当前滚动偏移（设计 px）
        *   inviteScrollMax 本帧算出的最大偏移（内容高 - 视口高，<=0 表示不需要滑）
@@ -342,6 +374,10 @@
       fxParts: null,          // v0.27 背景特效粒子缓存（惰性初始化，按当前 bgFx 生成）
       rankBack: null,         // v0.8 打开排行榜前的浮层（结算页 → 'result'，主页 → null）
       rankT: 0,               // v0.8 排行榜入场动画时钟
+      /* v0.119：榜单滚动。一份状态三段共用（切页签归零，重开排行榜也归零）。
+       * max 由当前列表条数与视口高度算出来，好友榜还要等开放数据域回 total 才准。 */
+      rankScroll: 0,
+      rankScrollMax: 0,
       /* v0.9 云端：登录态 / 榜单缓存 / 同步状态。没有云环境时全部保持默认，
        * 界面自动降级成「未开启云同步」，不影响本地玩。 */
       net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
@@ -384,10 +420,15 @@
       timeLimit: 0,         // 本关总时限（秒）
       timeLeft: 0,          // 剩余秒数（倒计）
       hearts: 3,            // 由 timeLeft 映射的 3/2/1 心
-      reviveUsed: 0,        // 本关已复活次数
-      /* v0.35：本关已看完的激励视频次数（提示 / 复活 / ×5 三类合计，上限见 ECON.adPerLevel）。
-       * 换关清零；"重开"不清 —— 重开还是同一局、同一个倒计时，额度不该白送。 */
+      reviveUsed: 0,        // 本关已复活次数（视频 / 巧币共用，上限 ECON.reviveMax = 1）
+      /* v0.35：本关已看完的激励视频次数（提示 / 结算 ×5，上限见 ECON.adPerLevel）。
+       * 换关清零；"重开"不清 —— 重开还是同一局、同一个倒计时，额度不该白送。
+       * v0.100：**提示那条单独立账**（state.adHint），见下面的注释。 */
       adLv: 0,
+      /* v0.100：本关「查找道具」面板里看视频换提示用掉了几次（上限 ECON.hintAdMax = 1）。
+       * 用户 12/4 要求「免费一次也只能用一次」。单独计数而不是并进 adLv，
+       * 是为了让"看一次提示"不连带吃掉结算翻倍的额度。 */
+      adHint: 0,
       /* v0.21：教学关状态（null = 不在教学）。{ t } —— 指令内容每帧由 tutStep() 算 */
       tut: null,
       toast: null,          // { text, t } 轻提示
@@ -453,7 +494,10 @@
       try {
         env.storage.set(AUDIO_KEY, JSON.stringify({
           sfx: st.sfx !== false,
-          bgm: st.bgm !== false
+          bgm: st.bgm !== false,
+          /* v0.117：震动与音效/音乐同一份偏好键 —— 换玩法、换设备登录都不该跟着
+           * 「这套题库的存档」变。旧版本没有这个字段，缺省按开（!== false）。 */
+          haptics: st.haptics !== false
         }));
       } catch (e) { /* 隐私模式静默降级 */ }
     }
@@ -463,6 +507,7 @@
       s.settings = s.settings || {};
       if (typeof a.sfx === 'boolean') s.settings.sfx = a.sfx;
       if (typeof a.bgm === 'boolean') s.settings.bgm = a.bgm;
+      if (typeof a.haptics === 'boolean') s.settings.haptics = a.haptics;
       return true;
     }
 
@@ -619,6 +664,37 @@
     }
 
     /* ---------------- 存档 ---------------- */
+    /* ---------- v0.120 数据纪元：上线前清一次档 ----------
+     * 用户 12/10：「现在要把当前这个版本发布到线上版本去，现在游戏的基础数据存档
+     * 要清空一下」。只清本机是不够的 —— 云端 saves / players 里还留着测试期的进度，
+     * 下一次 cloudPull 会原样合并回来。
+     * 所以做成「纪元」：本地记 tangram_data_epoch，与 config.DATA.epoch 不一致就
+     *   ① 本机进度全清（两套题库 + 钱包 + 在线时长 + 已购皮肤）
+     *   ② 记一个待办标记，登录成功后让云函数 action:'reset' 清我这个账号的云端进度
+     * 之后再写回纪元，只做一次。以后要再来一次，把 config.DATA.epoch 加一即可。 */
+    var EPOCH_KEY = 'tangram_data_epoch';
+    var WIPE_PENDING = 'tangram_wipe_pending';
+
+    function rawGet(k) { try { return env.storage.get(k); } catch (e) { return null; } }
+    function rawSet(k, v) { try { env.storage.set(k, v); } catch (e) { /* 隐私模式静默降级 */ } }
+
+    /* 返回 true = 需要清云端（本机刚清完，或上次云端没清成功） */
+    function wipeEpoch() {
+      var D = C.DATA || {};
+      if (!D.epoch) return false;
+      var okLocal = String(rawGet(EPOCH_KEY)) === String(D.epoch);
+      var pending = String(rawGet(WIPE_PENDING)) === '1';
+      if (okLocal) return pending;               // 本机已清过 → 只看云端有没有欠账
+      /* 音效 / 背景 / 板件样式这类**设备偏好**刻意保留：清档是为了让进度和榜
+       * 从零开始，不是把玩家的听感设置也恢复出厂。 */
+      var ks = saveKeys(), i, extra = [WALLET_KEY, ONLINE_KEY, SHOP_KEY];
+      for (i = 0; i < ks.length; i++) rawSet(ks[i], '');
+      for (i = 0; i < extra.length; i++) rawSet(extra[i], '');
+      rawSet(EPOCH_KEY, String(D.epoch));
+      rawSet(WIPE_PENDING, '1');
+      return true;
+    }
+
     function defaultSave() {
       var E = C.ECON;
       return {
@@ -635,11 +711,12 @@
         /* v0.15：每日在线奖励 —— 当日累计秒数 / 当天已领档位（每日 0 点清空） */
         onlineDay: '', onlineSec: 0, onlineGot: {},
         hintItems: 0,             // v0.16：查找道具（在线奖励 40/60 分钟、邀请有礼给），跨天不清
-        /* v0.41 邀请有礼：累计制 + 8 档阶梯
-         *   inviteCount 有效邀请人数（好友完成 ≥4 关才算，跨天不重置）
-         *   invitePend  待确认的邀请时间戳（ms），到点/宿主确认后转入 inviteCount
-         *   inviteGot   已发放的阶梯档位（tier.n），每档只发一次 */
-        inviteCount: 0, invitePend: [], inviteGot: [],
+        /* 邀请有礼（累计制 + 8 档阶梯）
+         *   inviteCount 有效邀请人数 —— **v0.111 起只认云端**，本地只是上次拿到的快照
+         *   inviteSeen  上次打开面板时看到的人数（红点 = count > seen）
+         *   inviteGot   已发放的阶梯档位（tier.n），每档只发一次
+         *   inviteV     口径版本：< 2 的老存档（本地模拟时代）人数清零，见 loadSave */
+        inviteCount: 0, inviteSeen: 0, inviteGot: [], inviteV: 2,
         skin: 'warm',
         /* v0.27 视觉升级：三类独立风格，缺省为经典组合 */
         /* v0.90：默认背景回到「暖木微光」（用户指定）。几何轻舞原本是 v0.31 定的默认，
@@ -707,10 +784,16 @@
             /* v0.16：每日任务已下线，老存档里的 tasksDay/tasksClaimed/taskPlays 直接丢弃 */
             /* v0.41：老存档只有 inviteDay（每日一次那套）+ inviteCount，
              * 直接沿用 inviteCount 当起始人数（老玩家邀请过的朋友不该清零），
-             * inviteDay 彻底作废；待确认队列与已发档位缺省为空。 */
-            s.inviteCount = (typeof o.inviteCount === 'number') ? Math.max(0, o.inviteCount) : 0;
-            s.invitePend = Array.isArray(o.invitePend)
-              ? o.invitePend.filter(function (t) { return typeof t === 'number'; }) : [];
+             * inviteDay 彻底作废；待确认队列与已发档位缺省为空。
+             * v0.111：那个「人数」是本地 60 秒模拟出来的**假数据**（用户 12/8 指出），
+             * 口径版本 < 2 的存档一律清零，改由云端 ivstat 回填真人数。
+             * 已发过的档位（inviteGot）保留 —— 奖励真到过玩家手里，不能倒扣。 */
+            var ivV = (o.inviteV | 0);
+            s.inviteV = 2;
+            s.inviteCount = ivV >= 2 && (typeof o.inviteCount === 'number')
+              ? Math.max(0, o.inviteCount) : 0;
+            s.inviteSeen = ivV >= 2 && (typeof o.inviteSeen === 'number')
+              ? Math.max(0, o.inviteSeen) : 0;
             s.inviteGot = Array.isArray(o.inviteGot)
               ? o.inviteGot.filter(function (n) { return typeof n === 'number'; }) : [];
             /* v0.14：老存档没有 profile，留 null 让登录后由云端补 */
@@ -997,16 +1080,19 @@
       });
     }
 
-    /* 头像圆：有图贴图，没图退回「首字 + 底色」（榜单与设置页共用） */
+    /* v0.107：头像改成微信头像那个「四角有弧边的正方形」（榜单行 / 我的名次卡 /
+     * 设置页资料卡都用这一个函数，口径统一）。有图贴图，没图退回「首字 + 底色」。
+     * 圆角取边长的 22%（微信头像视觉上就是轻微倒角，不是圆形也不是直角）。 */
     function drawAvatar(cx, cy, r, nick, url, color) {
       var img = (url && PROFILE && PROFILE.imageOf) ? PROFILE.imageOf(url) : null;
+      var side = r * 2, cr = Math.round(side * 0.22);
       if (img) {
         ctx.save();
-        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
-        try { ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); ctx.restore(); return; }
+        rr(cx - r, cy - r, side, side, cr); ctx.clip();
+        try { ctx.drawImage(img, cx - r, cy - r, side, side); ctx.restore(); return; }
         catch (e) { ctx.restore(); }             // 图坏了就当没有，别让整帧挂掉
       }
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      rr(cx - r, cy - r, side, side, cr);
       ctx.fillStyle = color || COL.gold; ctx.fill();
       text((nick || '?').slice(0, 1), cx, cy + 1, Math.round(r * 1.02), '#FFFFFF', 'center', '700');
     }
@@ -1119,13 +1205,28 @@
          * 同一个人在不同时刻上榜值不同 —— 这就是「统计不对」的来源之一。 */
         if ((sets[sk].bestStreak || 0) > best) best = sets[sk].bestStreak || 0;
       }
+      /* v0.119：待上报的周星事件取**两套题库的并集**。原来只发 state.save 那一份 ——
+       * 在四巧板里通关产生的事件，切到七巧板后永远发不出去（weekQ 存在各自的存档里），
+       * 云端自然一条周星都不涨，本周榜就是空的。去重键与云函数一致：uid|rev|day。 */
+      var qs = [], qSeen = {}, qs0, qi0, ev0, qk0;
+      for (sk in sets) {
+        qs0 = sets[sk].weekQ || [];
+        for (qi0 = 0; qi0 < qs0.length; qi0++) {
+          ev0 = qs0[qi0];
+          if (!ev0 || !ev0.uid) continue;
+          qk0 = ev0.uid + '|' + (ev0.rev | 0) + '|' + ev0.day;
+          if (qSeen[qk0]) continue;
+          qSeen[qk0] = 1;
+          qs.push(ev0);
+        }
+      }
       return {
         sets: sets,
         /* v0.65：weekEvents = 待上报的周星事件（云函数按 openid+uid+rev+dayKey 去重，
          * 重复上报是幂等的；这里只发事件、不发"我本周多少星"，总量由服务端算，
          * 客户端改包也刷不出周榜成绩）。 */
         stats: { stars: stars, cleared: cleared, streak: best,
-          weekEvents: (state.save.weekQ || []).slice(0, 12) },
+          weekEvents: qs.slice(0, 40) },
         /* v0.14：昵称头像跟着存档一起上行，players 集合里存的就是排行榜展示的那一份 */
         profile: { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth }
       };
@@ -1163,11 +1264,24 @@
       return s.weekSeen;
     }
     function weekStats() {
-      var seen = weekLedger(), sum = 0, uids = {}, n = 0, dk, u;
-      for (dk in seen) for (u in seen[dk]) {
-        sum += seen[dk][u] | 0;
-        if (!uids[u]) { uids[u] = 1; n++; }
+      /* v0.119：原来只读当前数据集那一份 weekSeen —— 四巧板玩出来的周星，
+       * 切到七巧板再看「我本周多少星」就归零了。云端是按**全部存档**合计的，
+       * 两边口径必须一致，否则好友榜 KV 和本周榜兜底都会少一半。 */
+      /* 先让当前数据集的账本对齐本周（跨周时 weekWeek 还是上周，不清会读成 0） */
+      weekLedger();
+      var ks = saveKeys(), wk = weekKeyCN(), i, dk, u, seen, o;
+      var sum = 0, uids = {};
+      for (i = 0; i < ks.length; i++) {
+        o = (ks[i] === SAVE_KEY) ? state.save : readSaveByKey(ks[i]);
+        if (!o || !o.weekSeen || o.weekWeek !== wk) continue;
+        seen = o.weekSeen;
+        for (dk in seen) for (u in seen[dk]) {
+          sum += seen[dk][u] | 0;
+          uids[ks[i] + '#' + u] = 1;    // 两套题的关卡 uid 可能撞号，去重键要带数据集
+        }
       }
+      var n = 0;
+      for (u in uids) n++;
       return { stars: sum, cleared: n };
     }
     /* 通关后记一笔本周账 + 待上行事件。返回是否真的产生了新事件 */
@@ -1241,10 +1355,36 @@
         if (res && res.me) state.rankMe = res.me;
         if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
         if (sent.length) {
-          var q = state.save.weekQ || [];
-          var keep = [];
-          for (var qi = 0; qi < q.length; qi++) if (sent.indexOf(q[qi]) < 0) keep.push(q[qi]);
-          if (keep.length !== q.length) { state.save.weekQ = keep; persist(); }
+          /* v0.107：按云函数**回执**清理。原来无脑按引用删掉 sent 里全部事件，
+           * 云函数只要有一条没写进去（集合权限 / 跨周拒绝），那条就永久丢了 ——
+           * 这正是「本周榜一直没数据」的另一半原因。
+           * res.weekApplied = 成功入账的事件 uid|rev|day 列表；老云函数没回执时
+           * 退回旧行为（按引用删），保证向后兼容。 */
+          /* v0.119：清理也要跨数据集（发出去的是并集）。按事件键在**每一份**存档里
+           * 摘掉已入账的那几条；只清当前数据集的话，另一套题的队列会一直重发，
+           * 云函数虽然幂等不回星，但每次同步都白带 40 条事件上去。 */
+          var done = null;
+          if (res && res.weekApplied) {
+            done = {};
+            for (var ai = 0; ai < res.weekApplied.length; ai++) done[res.weekApplied[ai]] = 1;
+          }
+          var kq = saveKeys(), cleaned = false, ki, ksave, kq0, kkeep, kj, kev, kkey;
+          for (ki = 0; ki < kq.length; ki++) {
+            ksave = (kq[ki] === SAVE_KEY) ? state.save : readSaveByKey(kq[ki]);
+            if (!ksave || !ksave.weekQ || !ksave.weekQ.length) continue;
+            kq0 = ksave.weekQ; kkeep = [];
+            for (kj = 0; kj < kq0.length; kj++) {
+              kev = kq0[kj];
+              kkey = kev.uid + '|' + (kev.rev | 0) + '|' + kev.day;
+              if (done ? !done[kkey] : sent.indexOf(kev) < 0) kkeep.push(kev);
+            }
+            if (kkeep.length !== kq0.length) {
+              ksave.weekQ = kkeep;
+              cleaned = true;
+              if (kq[ki] !== SAVE_KEY) writeSaveByKey(kq[ki], ksave);
+            }
+          }
+          if (cleaned) persist();
         }
       });
     }
@@ -1326,14 +1466,29 @@
 
     /* 切页签：先把缓存摆上去，再后台刷新。好友榜不走云开发（走开放数据域）。
      * v0.65 页签序号变了：0 全服 / 1 好友 / 2 本周（连胜榜已并入本周榜的次排序键）。 */
-    function selectRankTab(tab) {
+    /* v0.120：force = 「再点一次已在的页签」= 主动刷新。
+     * 好友榜读不到时唯一的出口就是它 —— 主域拿不到子域的错误状态，
+     * 只能给一个「总能按」的动作（页签本身就是 188×80 的热区，不用另画按钮）。 */
+    function selectRankTab(tab, force) {
       state.rankTab = tab;
       state.rankErr = '';
       state.rankLoading = false;
       state.rankPaintSig = '';      // 换页签 → 内容一定变了，允许重画
+      /* v0.119：换页签回到顶部。三榜共用一份 scroll，不归零的话从第 10 名的全国榜
+       * 切到只有 3 条的好友榜，会直接落在空白处（夹取后是贴底，但那不是玩家想看的）。 */
+      state.rankScroll = 0;
+      state.rankScrollMax = 0;
       /* 好友榜不动 rankList（那是云榜的缓存），但要把"当前页签"记下来 ——
        * 迟到的全服榜响应靠 rankListTab 判断该不该改界面。 */
-      if (tab === 1) { state.rankListTab = 1; openFriendRank(); state.dirty = true; return; }
+      if (tab === 1) {
+        state.rankListTab = 1;
+        /* v0.120：好友榜的可滚距离只有子域知道（子域不能回话），主域不再猜一个
+         * 假的 max —— 拖动由子域自己夹取，滚动条也画在子域里。 */
+        state.rankScrollMax = 0;
+        openFriendRankGated(force);
+        state.dirty = true;
+        return;
+      }
       var ck = rankCacheKey(tab);
       state.rankList = state.rankCache[ck] || null;
       state.rankListTab = tab;
@@ -1346,19 +1501,27 @@
     function friendOn() {
       return !!(env.friend && env.friend.available && env.friend.available());
     }
-    function openFriendRank() {
+    function openFriendRank(force) {
       if (!friendOn()) return;
-      var L = C.RANK.list;
+      var L = C.RANK.list, V = rankView();
       /* 离屏画布按「设计 px × 主画布缩放 × 设备像素比」开，贴回来 1:1 不糊 */
       var k = (view.scale || 1) * (view.dpr || 1);
       if (!(k > 0)) k = 2;
       k = Math.max(1, Math.min(3, k));
       state.friendT = Date.now();
-      state.friendRankInfo = null;      // v0.65：新的一次拉取，名次等开放数据域回传
+      /* v0.120：回执字段留着只为兼容（子域根本没有向主域发消息的能力），
+       * 界面不再依赖它 —— 名次 / 条数 / 错误原因全部由子域自己画。 */
+      state.friendRankInfo = null;
       var fs = friendStats();
+      /* v0.121：画布左边留一段出血给前三名奖牌（子域贴图按同样宽度往左让）。 */
+      var PAD = (C.RANK.friend && C.RANK.friend.pad) || 0;
       try {
         env.friend.show({
-          w: L.w, h: L.h, k: k,
+          /* v0.119：画布高度 = 视口高度（不再是写死的 608）。多出来的 45px 原来
+           * 一直被「我的名次」卡盖着 —— 那一截行永远是半截的，现在裁剪在视口里。 */
+          w: L.w, h: V.h, k: k, scrollY: 0, pad: PAD,
+          /* v0.120：force = 右上角 ↻，要求子域跳过 1.5s 冷却重拉 */
+          reload: !!force,
           /* v0.47：把当前皮肤的一小组配色一起送进开放数据域。
            * 那边是独立 JS 环境，读不到 config，配色只能抄一份写死；
            * 深色皮肤下不传的话，好友榜会在深色卡片里贴一张浅色列表。 */
@@ -1369,7 +1532,12 @@
             rowText: COL.textOnSurface || COL.text,
             rowSub: COL.textOnChip || COL.textSub,
             me: COL.surfaceHi, meText: COL.accentText,
-            gold: COL.gold, line: COL.line
+            gold: COL.gold, line: COL.line,
+            /* v0.119：星数数字的四档色一起送过去，好友榜和全国榜数字同色 */
+            ink0: (C.RANK.starInk && C.RANK.starInk[0]) || '#B2731A',
+            ink1: (C.RANK.starInk && C.RANK.starInk[1]) || '#6C7B8A',
+            ink2: (C.RANK.starInk && C.RANK.starInk[2]) || '#96522A',
+            ink3: (C.RANK.starInk && C.RANK.starInk[3]) || '#8C7A63'
           },
           /* v0.65：好友榜也按星数排 —— 把 stars / weekStars 一起带过去 */
           me: { nick: meNick(), avatar: meAvatarUrl(), cleared: fs.cleared,
@@ -1377,8 +1545,22 @@
         });
       } catch (e) { /* 开放数据域不可用 → 界面走降级文案 */ }
     }
+    /* v0.120：关系链是隐私接口，用户没点过同意时子域那边直接失败
+     *（errno 104 / 1025 / 1026）。子域没有 requirePrivacyAuthorize，
+     * 只能主域在拉起好友榜之前先申请一次 —— 后台开启「隐私授权弹窗」组件后，
+     * 这一步会弹官方弹窗，同意完再进好友榜就正常了。
+     * 无论如何都放行：真被拒了，子域会把原因画在榜上（比空白好）。 */
+    function openFriendRankGated(force) {
+      var P = env.privacy;
+      if (!P || !P.ensure) { openFriendRank(force); return; }
+      try {
+        P.ensure(function () { openFriendRank(force); });
+      } catch (e) { openFriendRank(force); }
+    }
     /* v0.65：开放数据域画完后回传「我在好友里第几」，主域用它填常驻卡
-     *（好友榜的列表由离屏画布画，但「我的名次」永远由主域绘制，三页签统一）。 */
+     *（好友榜的列表由离屏画布画，但「我的名次」永远由主域绘制，三页签统一）。
+     * v0.120：这条回执通道在官方实现里不存在（子域不能 postMessage 到主域），
+     * 函数保留只为了让「万一以后有了通道」不至于报错。 */
     function applyFriendRankInfo(info) {
       if (!info || state.rankTab !== 1) return;
       state.friendRankInfo = info;
@@ -1464,7 +1646,7 @@
       return true;
     }
 
-    /* 每关时限：v0.31 起全关统一 fixedSec（v0.69：4 分钟，用户要求）。
+    /* 每关时限：v0.31 起全关统一 fixedSec（v0.69：4 分钟；v0.93：3 分钟，用户要求）。
      * 旧口径「parTime×parFactor 夹在 [90,240]」退化为 fixedSec=0 时的兜底；
      * parTime 现在只用于星级判定，不再决定时限。 */
     function timeLimitOf(lv) {
@@ -1586,13 +1768,20 @@
       var s = state.save;
       var got = s.onlineGot || (s.onlineGot = {});
       got[id] = true;
-      var parts = [];
-      if (t.coin) { s.coin = (s.coin || 0) + t.coin; parts.push('+' + t.coin + ' 巧币'); }
-      if (t.energy) { s.energy = (s.energy || 0) + t.energy; parts.push('+' + t.energy + ' 体力'); }
-      if (t.hint) { s.hintItems = (s.hintItems || 0) + t.hint; parts.push('+' + t.hint + ' ' + C.HINT.itemName); }
+      if (t.coin) s.coin = (s.coin || 0) + t.coin;
+      if (t.energy) s.energy = (s.energy || 0) + t.energy;
+      if (t.hint) s.hintItems = (s.hintItems || 0) + t.hint;
       persist();
-      env.audio.play('sfx_snap');
-      toast('在线奖励 ' + parts.join(' · '));
+      /* v0.105：用户 12/4「点击领取按钮得到金币，要换成之前看视频得到金币一样的音效」。
+       * 原来响的是 sfx_snap —— 那是板件落位的木质"咔"，和"钱进账"完全不是一回事。
+       * 看视频拿金币走的是结算页的 ×5（grantWinAdMul），响的就是 sfx_mul（C6→E6→G6→C7
+       * 的木琴上行，620ms）。这里复用同一颗，玩家听到的就是熟悉的那一下"变多了"。 */
+      env.audio.play('sfx_mul');
+      /* v0.106：用户 12/4「点击领取以后，底部的文字提示需要删除掉」。
+       * 原来这里会 toast 一条「在线奖励 +30 巧币 …」从屏幕底部弹出来，
+       * 挡着下面的按钮、又把已经写在行里的奖励内容重复念一遍。
+       * 领到的反馈现在只有两处，都在原地：按钮变成「已领取」、HUD 数字当场加。
+       * 注意失败分支（已领过 / 还差多久）的 toast 保留 —— 那是玩家点了没反应时的解释。 */
       return true;
     }
 
@@ -1866,16 +2055,38 @@
     }
 
     /* ---- 模拟广告（个人主体无流量主：adSimMs 进度条后发奖） ---- */
-    /* v0.35：本关看视频额度（提示 / 复活 / 结算 ×5，合计上限 ECON.adPerLevel=3）。
-     * 体力面板的看视频**不占额度** —— 那是全局钱包，跟哪一关无关。 */
-    var AD_LV_KINDS = { hint: 1, revive: 1, coin5: 1 };
+    /* v0.35：本关看视频额度（提示 / 结算 ×N，合计上限 ECON.adPerLevel=3）。
+     * 体力面板的看视频**不占额度** —— 那是全局钱包，跟哪一关无关。
+     * v0.99：**复活从这张表里摘出去了**。用户要求「三次视频机会用完就巧币也不能复活」，
+     * 也就是说复活的额度是独立的三次，不能被"我先用了两次提示"提前吃掉；
+     * 反过来，复活也不该占掉提示/翻倍的额度（那是另一件事）。
+     * 复活的计数与上限见 reviveLeft() / reviveMax()。 */
+    var AD_LV_KINDS = { coin5: 1 };
     function adLvLimit() { return C.ECON.adPerLevel || 3; }
     function adLvLeft() { return Math.max(0, adLvLimit() - (state.adLv || 0)); }
+    /* v0.100：提示面板的「免费一次」独立 1 次（用户 12/4：「用完不能再用」）。 */
+    function hintAdMax() { return C.ECON.hintAdMax || 1; }
+    function hintAdLeft() { return Math.max(0, hintAdMax() - (state.adHint || 0)); }
+    /* v0.100：本关还剩几次复活（视频 / 巧币共用 1 次，见 ECON.reviveMax）。 */
+    function reviveMax() { return C.ECON.reviveMax || 1; }
+    function reviveLeft() { return Math.max(0, reviveMax() - (state.reviveUsed || 0)); }
     /* 激励视频：有真实广告位就走 wx 的激励视频（看完才发奖），
      * 没有（预览端 / 未开流量主 / 广告拉取失败）再退回原来的模拟播放。
      * 注意：真广告「没看完」不发奖，这是流量主结算的前提，不能作弊友好。 */
     function adStart(kind) {
       if (state.adSim || state.adWait) return;
+      /* v0.99：复活走自己的额度（3 次），提示 / 翻倍仍走 adPerLevel。
+       * 两条闸分开之后，"看两次提示导致不能复活"这种误伤就不存在了。 */
+      if (kind === 'revive' && reviveLeft() <= 0) {
+        toast('本关复活次数已用完（每关最多 ' + reviveMax() + ' 次）');
+        return;
+      }
+      /* v0.100：提示面板的「免费一次」也只有 1 次 —— 用完按钮就置灰，
+       * 这里再拦一道，防止旧热区/连点绕过 UI。 */
+      if (kind === 'hint' && hintAdLeft() <= 0) {
+        toast('本关看视频换提示的机会已用完');
+        return;
+      }
       if (AD_LV_KINDS[kind] && adLvLeft() <= 0) {
         toast('本关看视频次数已用完（最多 ' + adLvLimit() + ' 次）');
         return;
@@ -1900,6 +2111,7 @@
     function adFinishKind(kind) {
       /* 只在这条"真发奖"的路径上计数：拉不到广告 / 用户中途退出都不扣额度 */
       if (AD_LV_KINDS[kind]) state.adLv = (state.adLv || 0) + 1;
+      if (kind === 'hint') state.adHint = (state.adHint || 0) + 1;
       if (kind === 'energy') grantFreeEnergy(true);
       else if (kind === 'revive') doRevive(true);
       else if (kind === 'invite') doInviteShare();
@@ -1946,17 +2158,21 @@
        * 复活 / 放弃时各自走 setLevelScene() / go() 恢复。 */
       if (env.audio.halt) env.audio.halt();
       env.audio.play('sfx_timeup');
-      /* v0.49：一次重震动，配合红闪/裂心；不支持震动的环境静默跳过。 */
-      if (env.vibrate) { try { env.vibrate(24); } catch (e) {} }
+      /* v0.49：一次重震动，配合红闪/裂心；不支持震动的环境静默跳过。
+       * v0.117：改走 haptic(24, true) —— 玩家在设置里关掉震动时这里也跟着不震。 */
+      haptic(24, true);
     }
     function doRevive(byAd) {
       var E = C.ECON, s = state.save;
-      /* v0.23：取消「每关最多复活 2 次」——
-       *   广告复活不再给巧币（旧版 +90，比付费复活 -100 还划算，
-       *   最优策略变成"故意失败看广告"，与"别失败"的设计意图相反），
-       *   于是它回归成"看一段广告换回本关"的等价交换；
-       *   付费复活 100 → 80，与首通收入（2/3/5）拉开但不至于遥不可及。
-       * 次数不设上限：想连着看三次广告就复活三次，代价是时间，不是被拦下。 */
+      /* v0.100：每关只能复活 1 次（视频与巧币共用）。用完之后面板上两枚按钮都置灰，
+       * 这里再兜一道 —— 深链 / 连点 / 广告回调晚到都能被拦住，
+       * 不会出现"按钮灰着但又被复活了"的画面。
+       * v0.23：广告复活不再给巧币（旧版 +90 比付费复活 -100 还划算，
+       * 最优策略变成"故意失败看广告"）；付费复活 100 → 80。 */
+      if (reviveLeft() <= 0) {
+        toast('本关复活次数已用完，重新挑战吧');
+        return;
+      }
       if (byAd) {
         /* 广告复活只给心，不给巧币 */
       } else {
@@ -2004,7 +2220,13 @@
       r.adUsed = true;
       r.extra = extra;
       persist();
-      env.audio.play('sfx_snap');
+      /* v0.99：用户要求「看完视频以后要加一个金币翻倍得到的音效和金币增加的动画」。
+       *   音效：sfx_mul —— C6→E6→G6→C7 的木琴上行（620ms），一听就知道"变多了"，
+       *         和 sfx_coin（进账那一声）分工不同，不会听起来是同一颗；
+       *   动画：mulFx 让奖励数字从「原本的钱」滚到「翻倍后的钱」，同时撒一圈小金币。
+       *         不走 resT 那套走字 —— 那是"从 0 数上来"，翻倍要的是"从 N 涨到 10N"。 */
+      state.mulFx = { t: 0, from: r.gain, to: r.gain * mul };
+      env.audio.play('sfx_mul');
       toast('+' + r.gain + ' → +' + (r.gain * mul) + ' 巧币');
     }
     function giveUp() {
@@ -2021,23 +2243,29 @@
       go('levels');
     }
 
-    /* ==================== v0.41 邀请有礼（累计制 + 8 档阶梯） ====================
-     * 旧口径（v0.16~v0.40）：每天首次分享当场 +20 巧币 +1 查找道具，一天一次。
-     * 新口径（用户要求）：
-     *   · 不限每日次数，改成**累计**邀请人数；
-     *   · 分享只是「发出邀请」，当场**不发奖**；
-     *   · 被邀请的好友完成任意 needCleared(4) 关，这一位才计入人数；
-     *   · 人数达标后按 INVITE.tiers 逐档发放（每档只发一次，自动到账）。
-     *
-     * 判定入口只有 inviteConfirmed()：接后端时只替换它，
-     * 存档 / 发奖 / UI 都不动。 */
+    /* ==================== 邀请有礼（累计制 + 8 档阶梯） ====================
+     * v0.41~v0.110 是**本地模拟**：点分享往队列里塞一个时间戳，60 秒后自动算 1 位。
+     * v0.111 用户 12/8：「邀请有礼现在做的是假的邀请…需要改成真的」。真口径：
+     *   · 分享带 ?iv=<我的邀请码>；码是云端按 openid 派生并落库的 6 位串（不含 openid）
+     *   · 好友打开 → 云端建「谁邀请了谁」的关系（一人只能被绑一次、不能自邀）
+     *   · 好友通关 ≥ needCleared(4) 关 → 好友端上报，云端**幂等**计入邀请者
+     *   · 邀请者打开面板 → 云端拉真实人数，本地只缓存一个展示值
+     * 本地不再伪造任何人数：没有云环境时人数恒为 0，面板上写明原因。
+     * 云端契约见 cloudfunctions/player/index.js 的 ivcode / ivbind / ivreport / ivstat。 */
 
-    /* 这一条邀请（ts = 发出时刻）是否已满足「好友完成 4 关」 */
-    function inviteConfirmed(ts) {
-      if (env.invite && typeof env.invite.confirmed === 'function') {
-        try { if (env.invite.confirmed(ts)) return true; } catch (e) { /* 宿主异常 → 退回模拟 */ }
+    /* 宿主侧邀请能力（小游戏 = 云开发；预览页恒为空 → 整块降级） */
+    var INVITE = env.invite || null;
+    function inviteOn() { return !!(INVITE && INVITE.stat); }
+
+    /* 人数只认云端；本地存的是「上次拿到的那个数」，断网时照旧显示。 */
+    function inviteApplyCount(n, pending) {
+      var s = state.save;
+      if (!s) return [];
+      if (typeof n === 'number' && n > (s.inviteCount || 0)) {
+        s.inviteCount = n;
+        state.dirty = true;
       }
-      return (Date.now() - ts) >= (C.INVITE.verifySec || 60) * 1000;
+      return inviteGrant();
     }
 
     /* 发一档奖励。体力走 addEnergy(…, overflow=true)：
@@ -2068,27 +2296,75 @@
       return out;
     }
 
-    /* 结算待确认队列 → 计数 → 补发阶梯奖。打开面板、分享、启动时都会调。 */
-    function inviteVerify() {
-      var s = state.save;
-      if (!s) return { added: 0, tiers: [] };
-      var keep = [], added = 0, pend = s.invitePend || [];
-      for (var i = 0; i < pend.length; i++) {
-        if (inviteConfirmed(pend[i])) added++;
-        else keep.push(pend[i]);
-      }
-      s.invitePend = keep;
-      if (added) s.inviteCount = (s.inviteCount || 0) + added;
-      var tiers = inviteGrant();
-      if (added || tiers.length) persist();
-      return { added: added, tiers: tiers };
+    /* 拉云端真实人数（打开面板 / 启动登录后 / 上报成功后各调一次）。
+     * 回调统一 cb(err, stat)；没有云端能力时直接 cb(null, null)，不伪造数据。 */
+    function inviteSync(cb) {
+      cb = cb || function () {};
+      if (!inviteOn()) { cb(null, null); return; }
+      if (state.inviteBusy) { cb(null, state.inviteStat); return; }
+      state.inviteBusy = true;
+      INVITE.stat(function (err, r) {
+        state.inviteBusy = false;
+        if (err) { state.inviteErr = (err && err.msg) || '云端不可用'; cb(err, null); return; }
+        state.inviteErr = '';
+        var cnt = (r && r.count) | 0, pend = (r && r.pending) | 0;
+        state.inviteStat = { count: cnt, pending: pend, at: Date.now() };
+        var tiers = inviteApplyCount(cnt, pend);
+        if (tiers.length) toast('邀请奖励到账 ' + tiers.length + ' 档');
+        persist();
+        state.dirty = true;
+        cb(null, state.inviteStat);
+      });
     }
 
-    /* 主页入口红点：有没有「已满足条件、还没被算进去」的邀请 */
+    /* 好友打开分享链接时由平台层调进来（?iv=<码>）。云端建关系，失败就提示。 */
+    function bindInvite(code) {
+      /* 归一化到和云端同一口径（去脏字符 + 大写）：链接里被转义/小写化过也能认 */
+      code = String(code || '').replace(/[^0-9a-zA-Z]/g, '').toUpperCase().slice(0, 12);
+      if (!code) return;
+      /* 平台层在启动那一刻就拿到了码，但云登录是异步的 —— 先记下来，
+       * 等 CLOUD.init 回调里再调一次（见 init 的登录成功分支）。 */
+      state.inviteCodeToBind = code;
+      if (!INVITE || !INVITE.bind) return;
+      /* 云端登录是异步的：只有「确实要走云」时才等它，否则（浏览器预览 / 测试桩）
+       * 直接绑 —— 不然这条链路在没有 CLOUD 的宿主上永远跑不起来。 */
+      if (cloudOn() && !state.net.ready) return;
+      if (state.inviteBoundCode === code) return;      // 同一条链接重复进入只绑一次
+      state.inviteBoundCode = code;
+      INVITE.bind(code, function (err, r) {
+        if (err) { toast('邀请链接无效：' + ((err && err.msg) || '未知原因')); return; }
+        state.inviteBy = (r && r.inviter) || '';
+        state.dirty = true;
+        toast(state.inviteBy
+          ? ('已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + (C.INVITE.needCleared || 4) + ' 关后计入')
+          : '邀请已生效');
+        maybeReportInvite();
+      });
+    }
+
+    /* 我是「被邀请的人」：通关到 needCleared 关后上报一次。
+     * 幂等由云端保证（invites 文档 _id = 我的 openid，counted 只能 0→1）；
+     * 这里只保证同一端不重复打请求，失败会解锁等下次再试。 */
+    function maybeReportInvite() {
+      var s = state.save;
+      if (!s || !INVITE || !INVITE.report) return;
+      if (state.inviteReported) return;
+      /* 判定用 myStats().cleared —— 和云函数上报的口径一致（两套题库合计），
+       * save 里没有 cleared 字段，写 s.cleared 会永远 undefined → 永远不上报。 */
+      if (myStats().cleared < (C.INVITE.needCleared || 4)) return;
+      state.inviteReported = true;
+      INVITE.report(function (err, r) {
+        /* 失败 / 「关卡数还没到 4」都不锁 —— 云端的 cleared 是 sync 上来的，
+         * 可能比本地晚一拍，下一局再报一次就能计入。 */
+        if (err || !r || !r.counted) { state.inviteReported = false; return; }
+      });
+    }
+
+    /* 主页入口红点：云端人数比「上次看过的人数」多 → 有新档位到账 */
     function inviteHasNews() {
-      var s = state.save, pend = (s && s.invitePend) || [];
-      for (var i = 0; i < pend.length; i++) if (inviteConfirmed(pend[i])) return true;
-      return false;
+      var s = state.save;
+      if (!s) return false;
+      return (s.inviteCount || 0) > (s.inviteSeen || 0);
     }
     /* 下一个还没达成的档位（面板上写进度用），已满 8 档返回 null */
     function inviteNextTier() {
@@ -2109,26 +2385,44 @@
       state.lvScroll = Math.max(0, Math.min(m, v));
     }
 
-    /* 分享 = 发出一张邀请券。不再当场发奖，也不再限每日一次。 */
+    /* 分享 = 发出一条带邀请码的链接。当场不发奖、不限次数（冷却只防连点）。 */
     function doInviteShare() {
       var s = state.save, V = C.INVITE, now = Date.now();
       if (!s) return;
       if (state.inviteCd && now < state.inviteCd) return;      // 冷却中，忽略连点
       state.inviteCd = now + (V.shareCdMs || 1200);
-      if (!Array.isArray(s.invitePend)) s.invitePend = [];
-      /* 队列满了先结算一轮（可能有的已经完成 4 关），腾出位置再发 */
-      if (s.invitePend.length >= (V.maxPend || 12)) {
-        var r0 = inviteVerify();
-        state.inviteFlash = r0;
-      }
-      if (s.invitePend.length >= (V.maxPend || 12)) {
-        toast('待确认的邀请已满，等好友通关后再来');
+      var send = function (code) {
+        /* v0.118：分享卡图位接上（改造文档第 3 条）。
+         * 邀请分享**不传 capture** —— 没有 imageUrl，后台图位的 imageUrlId 才生效；
+         * 图位为空时微信会截游戏画面，那正是旧版偶尔露出金币/倒计时一帧的原因。
+         * 标题也给一句：原来只传 invite，微信就用默认的「一起来拼图」，
+         * 和卡面「缺的那块，留给你」是两套语气。 */
+        if (env.share) {
+          try {
+            env.share({
+              title: '缺的那块，留给你',
+              invite: code || '',
+              imageUrlId: (C.SHARE && C.SHARE.invite) || ''
+            });
+          } catch (e) {}
+        }
+        toast(code
+          ? ('邀请已发出 · 好友通关 ' + (V.needCleared || 4) + ' 关后计入')
+          : '邀请已发出');
+      };
+      /* 先拿到「我的码」再分享 —— 没有码的分享链接对方绑不上，等于白发 */
+      if (INVITE && INVITE.code) {
+        INVITE.code(function (err, r) {
+          if (err || !r || !r.code) {
+            toast('云服务未连接，邀请码暂时取不到');
+            return;
+          }
+          state.inviteCode = r.code;
+          send(r.code);
+        });
         return;
       }
-      s.invitePend.push(now);
-      persist();
-      if (env.share) { try { env.share(); } catch (e) {} }
-      toast('邀请已发出 · 好友完成 ' + (V.needCleared || 4) + ' 关后计入');
+      send('');
     }
 
     /* ---------------- 数据集切换（v0.3 Phase 0）----------------
@@ -2153,6 +2447,7 @@
       writeLocal(true);
       state.settingsFx = state.save.settings.sfx !== false;
       state.settingsBgm = state.save.settings.bgm !== false;
+      state.settingsHaptics = state.save.settings.haptics !== false;   // v0.117 震动开关
       applyAudio();
       state.levelIdx = 0; state.pieces = []; state.selId = null;
       state.drag = null; state.win = null; state.result = null; state.overlay = null;
@@ -2221,12 +2516,16 @@
       state.dirty = true;
     }
     /* v0.80：点击跳过停留（资源没好就什么也不做）。
-     * 只是把停留计时拨到底，真正的 go('home') 仍由 update() 统一触发 ——
-     * 保证「切页」只有一条出口，不会出现两处同时 go 把淡入淡出打乱。 */
+     * 只是把「时间闸」和「100% 停留」拨到底，真正的 go('home') 仍由 update() 统一触发 ——
+     * 保证「切页」只有一条出口，不会出现两处同时 go 把淡入淡出打乱。
+     * v0.117：这里只跳**闸**不跳**加载**（bt.ended 为真才受理）——
+     * 资源真没到齐的时候点屏幕不会有任何反应，进度条该怎么走还怎么走。 */
     function bootTap() {
       var bt = state.boot;
       if (!bt || !bt.ended) return false;
-      bt.real = 1e9;
+      var BA = C.BOOT_ART || {};
+      bt.t = Math.max(bt.t, (BA.minMs || 2200) + 1);
+      bt.doneT = 1e9;
       state.dirty = true;
       return true;
     }
@@ -2398,6 +2697,54 @@
       return true;
     }
 
+    /* ==================== v0.118 分享卡直达关卡 ====================
+     * 好友点开「第 N 关」的分享卡，落地就该是这一关 —— 否则卡上那句
+     * 「点开就拼这一关」是空话（旧版落回主页，得自己在 36/103 格里翻）。
+     *
+     * 参数来自平台层解析的启动参数（query: lv=N&s=tangram4|tangram7）。
+     * 三条约束写下来，免得以后有人「顺手优化」掉：
+     *   ① 两个数据集的 LEVELS 长度不同（36 / 103），lv 必须**先切数据集再夹取**，
+     *      否则七巧板的第 90 关在四巧板里会被夹成第 36 关。
+     *   ② 启动页还没走完时不能直接 go('play')：启动页的出口是 update() 里那条
+     *      唯一的 go('home')，插一脚会两处同时切页，淡入淡出会打架。先记 state.jump。
+     *   ③ 不走 openLevel()：那条路要收体力，也不该把「别人的分享卡」当成
+     *      我自己的续玩断点（takeResume 读的是我的存档）。拉新入口不设门票。
+     */
+    function openSharedLevel(setKey, lv) {
+      var n = parseInt(lv, 10);
+      if (!(n > 0)) return false;
+      /* 启动页期间只登记，交棒给 bootLanding() */
+      if (state.page === 'boot') { state.jump = { set: setKey || null, lv: n }; return true; }
+      return jumpTo(setKey, n);
+    }
+    function jumpTo(setKey, n) {
+      if (setKey && SETS && SETS[setKey] && setKey !== state.setKey) useSet(setKey);
+      var idx = Math.min(LEVELS.length, n) - 1;
+      if (idx < 0) return false;
+      /* 已经在这一关（热启动重复点同一张卡）→ 不重开，别把人家半局掀了 */
+      if (state.page === 'play' && state.levelIdx === idx && !state.win && !state.overlay) return true;
+      /* 热启动可能是「后台切回来点卡片」，这一刻屏幕上可能压着结算面板 / 复活弹窗，
+       * 手里可能还捏着一块板。进新关之前先把手松开、把浮层关掉 —— setupLevel 只清
+       * win/result，不清 overlay，留着就会出现「新关的盘面 + 上一关的结算卡」。 */
+      state.overlay = null;
+      state.drag = null;
+      state.selId = null;
+      setupLevel(idx, null);
+      go('play');
+      /* 从卡片来的多半是第一次碰这套题：给一句「这是第几关」，
+       * 否则界面上除了关卡名没有别的锚点，玩家会以为自己还在上一局。 */
+      toast('好友分享的第 ' + (idx + 1) + ' 关 · ' + (LEVELS[idx].name || ''));
+      return true;
+    }
+    /* 启动页收尾：有待办的直达就先开那一关，没有才回主页 */
+    function bootLanding() {
+      var jp = state.jump;
+      state.jump = null;
+      if (jp && jumpTo(jp.set, jp.lv)) return true;
+      go('home');
+      return false;
+    }
+
     /* ---------------- 关卡初始化 ---------------- */
     function setupLevel(idx, opts) {
       opts = opts || {};
@@ -2454,7 +2801,7 @@
       state.hintTier = LEVELS[idx].hintTier ||
         ((LEVELS[idx].splitLines && LEVELS[idx].splitLines.length) ? 2 : 1);
       state.cov = 0; state.covFrom = 0; state.covTo = 0; state.covT = 1;
-      state.msg = ''; state.msgT = 0;
+      state.msg = ''; state.msgTag = ''; state.msgT = 0;
       state.overlapT = 0; state.overlapPairs = [];
       state.win = null; state.result = null; state.resT = 0; state.starShown = 0;
       state.coinSfxDone = false;
@@ -2497,6 +2844,8 @@
           FJ.bandCells = pick('bandCells', 2);
         }
         FJ.rawCapDiff = pick('rawCapDiff', 0.25);
+        /* v0.108：另一解通路的裸差上限（见 config.FREE.rawAltCap）。 */
+        FJ.rawAltCap = pick('rawAltCap', 0.13);
         FJ.homeTol = pick('homeTol', 0.25);
         /* v0.84：另一条通过路径 —— 每块都在剪影里就够了（允许另一种合法拼法）。
          * 详见 judge.js 里 inTol 与 ok 的注释。 */
@@ -2509,20 +2858,42 @@
         /* v0.91：朝向残差 + 粗块差异 —— 治「原地把一块转了角度也判过」。
          * 前者平移不敏感，后者换更粗的半径再量一次「有没有真缺口」。
          * 算法与实测依据见 judge.js 里 shapeTol / chunkR 的注释。 */
-        FJ.shapeTol = pick('shapeTol', 0.22);
+        FJ.shapeTol = pick('shapeTol', 0.12);
         FJ.chunkR = pick('chunkR', 5);
         FJ.chunkTol = pick('chunkTol', 0.012);
         FJ.tileTolU = pick('tileTolU', 0.18);
         FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+        /* v0.116：单块漂移闸门（见 judge.js 里 drift 那段注释）。
+         * 与判定侧的平移松弛共用同一个半径 —— 两条路的容错必须是同一个数，
+         * 否则「松弛能过的主通路拦」会互相打架。 */
+        FJ.driftTol = pick('slotTolU', 0.22);
         FJ.inTolAlt = pick('inTolAlt', 0.18);
+        /* v0.101：「另一解」通路的越界门槛改用整幅口径（见 judge.js 里 _outside 的注释）。 */
+        FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);
+        /* v0.101：网格闸 —— 另一解通路只接受 45° 量化过的角度（见 judge.js 里 _gridDev）。 */
+        FJ.gridTolDeg = pick('gridTolDeg', 1.5);
         /* v0.91：「原地转身」闸门 —— 关掉「严丝合缝」通路对原地转的放行。 */
         FJ.inPlaceTol = pick('inPlaceTol', 0.12);
+        /* v0.108：原地转身闸门只对「单块朝向不对」生效；整盘镜像属于合法另一解。 */
+        FJ.spinBadMax = pick('spinBadMax', 1);
+        /* v0.110：整幅旋转不再只是"解释为什么错"，而是判过 —— 45° 步进也试。
+         * 关掉就退回「只认 90/180/270 且一律判错」的旧口径（config 里留了开关）。 */
+        FJ.spin45 = pick('wholeRot', 1) !== 0;
+        /* v0.94：「另一种合法拼法」按板数分开关（见 config.FREE.altMinPieces）。
+         * 四巧板（4 块）只认「每块都在自己家、朝向也对」——
+         * 用户两次反馈的「换一种拼法也判过」都在那一套里。 */
+        FJ.altMinPieces = C.FREE.altMinPieces == null ? 5 : C.FREE.altMinPieces;
+        FJ.altTiling = DS.pieceOrder.length >= FJ.altMinPieces;
         /* v0.91：homeTol 的归一化基准改成 1u，同一份手摆误差在哪块板都量出同一个数，
          * 阈值才能收到 0.25（原来 0.35 正好把 0.35u 的真错位放过）。 */
         FJ.unitPx = unit;
         FJ.setPieces(lv.solution.map(function (st) {
           return G.toWorld(LOCAL[st.id], st);
         }));
+        /* v0.102：「还在摊放区」改用槽位距离判断 —— 传每块的初始摊放坐标。
+         * 旧版判绝对 y>1000，玩家把图案整体往下摆就会被误判成「没挪上来」，
+         * 于是只念「加油，只差最后一步啦」、真实差异全被吞（见 judge.setPileSlots）。 */
+        FJ.setPileSlots(state.pieces.map(function (p) { return { x: p.x, y: p.y }; }));
         state.fjudge = FJ;
         state.fres = null;
         state.diffRects = null;
@@ -2531,6 +2902,7 @@
         state.lastJudgeAt = 0;
         state.failN = 0;
         state.lastReport = null;   // v0.66.1：「上次报到的是哪个结论」也是本关状态
+        state.homeRun = false;      // v0.93：最后冲刺的免扣时标记，逐关重置
       }
       state.running = true;
       state.lastSnap = null;
@@ -2579,8 +2951,10 @@
         state.hearts = C.TIMER.hearts;
         state.reviveUsed = 0;
         /* v0.35：新的一关 → 看视频额度重新给满 3 次（keepTimer 的"重开"不清，
-         * 那是同一局接着打，额度不该因为点了一下刷新就回满）。 */
+         * 那是同一局接着打，额度不该因为点了一下刷新就回满）。
+         * v0.100：提示那条的 1 次同理，换关一起重置。 */
         state.adLv = 0;
+        state.adHint = 0;
       }
       /* v0.21：每类游戏的第 1 关是教学关 */
       state.tut = makeTutorial(idx, opts);
@@ -2591,6 +2965,9 @@
      *   ① 把标准解按彩色淡显铺在轮廓里（玩家有"照着摆"的参照）
      *   ② 卡纸顶部一行指令，说清下一步手上该做什么动作
      *   ③ 倒计时冻结，不拿时间逼新手
+     * v0.100 追加第 ④ 条：画布中央摆一张「拼法示意」卡（drawTutStage），
+     * 先把成品分块着色画出来，再用白色小手把其中一块拖进去、转正、翻面 ——
+     * 因为用户反馈"只有一句话 + 一个飘着的手指，根本不知道在干嘛"。
      * 指令不是写死的脚本，而是每帧按「下一块还差什么」算出来的：
      * 还没上板 → 教拖；上板了角度不对 → 教转；角度对了但要翻面 → 教翻。
      * 这样第 1 关需要哪种手势就教哪种，不会出现"教了翻转但本关不用翻"。 */
@@ -2625,20 +3002,20 @@
         var st = lv.solution[i], p = pieceOf(st.id);
         if (!p) continue;
         if (!p.onBoard) {
-          return { kind: 'drag', id: st.id,
-            text: '把亮起来的这块拖进来，放到同色的虚影上' };
+          return { kind: 'drag', id: st.id, demo: 'drag', stage: 2, total: 3,
+            text: '按住亮起来的这块，拖到同色虚影上' };
         }
         if (pieceSolved(p, st)) continue;
         if (!!p.flipped !== !!st.flipped) {
-          return { kind: 'flip', id: st.id,
-            text: '这块要翻个面：双击它一下' };
+          return { kind: 'flip', id: st.id, demo: 'flip', stage: 3, total: 3,
+            text: '要翻面：双击板子，或点下方翻面按钮' };
         }
         if (Math.abs(p.x - st.x) > 1 || Math.abs(p.y - st.y) > 1) {
-          return { kind: 'drag', id: st.id,
-            text: '把它挪到虚影的位置上，靠近会自动吸住' };
+          return { kind: 'drag', id: st.id, demo: 'drag', stage: 2, total: 3,
+            text: '按住板子，拖到同色虚影上' };
         }
-        return { kind: 'rot', id: st.id,
-          text: '拖住板上的小圆点转一转，让它和虚影对齐' };
+        return { kind: 'rot', id: st.id, demo: 'rot', stage: 3, total: 3,
+          text: '拖住小圆点，把板子转正' };
       }
       return null;
     }
@@ -2653,25 +3030,58 @@
      * 讲完的判据是"第一次真正的判定发生过" —— 那一刻玩家已经把整个循环
      * 走过一遍（拼 → 松手 → 看结果），教学没有继续占屏的理由。
      * 注意：NOT_STARTED（板还全摊在下面）不算，那时玩家还没动手。 */
+    /* v0.106：三步的固定文案。圆点被点中时按这个念（不再随进度跳）。
+     * demo 字段顺带决定顶栏图标：look=眼睛 / hand=小手 / tap=时钟。 */
+    var TUT_STEPS = [
+      { demo: 'look', text: '① 看中间的拼法，题目在左上角' },
+      { demo: 'hand', text: '② 按住板子，拖到纸上' },
+      { demo: 'tap', text: '③ 停手两秒自动判' }
+    ];
+
     function freeTutStep() {
-      var r = state.fres;
-      /* v0.66.1：SPREAD（还有板在下面摊着）也不该收教学 —— 那只是"还没搬完"，
-       * 和 NOT_STARTED 同一类：玩家还在动手，不是已经学会了。
-       * 只有真正报到过一次失败/接近（即"整个循环走完"）才收起。 */
-      if (r && r.code !== 'NOT_STARTED' && r.code !== 'SPREAD') return null;
+      var r = state.fres, T = state.tut;
+      /* v0.106：圆点被点过 → 停在玩家选的那一步（再点一次同一颗回自动）。
+       * 用户 12/4：「文字下方有三个圆点，应该是让玩家可以自主的切换」。
+       * 这一条必须排在最前面，否则进度一变文案就被自动逻辑抢回去了。 */
+      if (T && T.sel) {
+        var sel = TUT_STEPS[T.sel - 1];
+        if (sel) {
+          return { kind: sel.demo === 'hand' ? 'drag' : 'tap', demo: sel.demo,
+            text: sel.text, stage: T.sel, total: 3, picked: true };
+        }
+      }
+      /* v0.106：**不再 return null**。旧版在这里「一旦报到过一次失败就收教学」，
+       * 玩家看到的就是「拼法示意拼着拼着没了」——用户 12/4：
+       * 「拼法示意不能消失掉，需要玩家按照拼法示意拼接通关才消失，或者点击跳过教学」。
+       * 所以这里改成：始终给一条指令，收场只由通关或「跳过教学」触发。 */
       /* 文案一律压到 10 个字上下：指令条要挤在题目卡右边的空当里
        * （drawTutTip 在 free 模式下把可用宽度收窄到卡片右边），
        * 长句会被压到 18px 还不一定放得下，30px 高的白底药丸也会盖住卡片。 */
+      /* v0.100：文案跟着"中央演示卡"改写 —— 卡里已经把拼法、拖、转、翻演了一遍，
+       * 顶栏这句话只负责把玩家的视线引到卡上，以及提醒"可以直接上手"。 */
       if (r && (r.code === 'NOT_STARTED' || r.code === 'SPREAD')) {
-        return { kind: 'drag', text: '把下面的板拖上来拼' };
+        return { kind: 'drag', text: TUT_STEPS[0].text, demo: 'look', stage: 1, total: 3 };
       }
       if (state.failN > 0) {
-        return { kind: 'drag', text: '红=多出来 蓝=缺的' };
+        return { kind: 'tap', text: '③ 红=多出来 蓝=缺的', demo: 'tap', stage: 3, total: 3 };
+      }
+      /* 摆上几块还没判定时，把第 3 步"不用找按钮"提前讲清 ——
+       * 否则一路顺风的玩家永远看不到第 3 步，三步体系就只剩两步。 */
+      if (state.steps >= 3) {
+        return { kind: 'tap', text: TUT_STEPS[2].text, demo: 'tap', stage: 3, total: 3 };
       }
       if (state.steps >= 1) {
-        return { kind: 'drag', text: '两块板靠近会自动粘住' };
+        return { kind: 'drag', text: TUT_STEPS[1].text, demo: 'hand', stage: 2, total: 3 };
       }
-      return { kind: 'drag', text: '题目在左上角，照着拼' };
+      return { kind: 'drag', text: TUT_STEPS[0].text, demo: 'look', stage: 1, total: 3 };
+    }
+
+    /* v0.106：点圆点切步骤。再点同一颗 = 回到「按进度自动」。 */
+    function tutDotPick(n) {
+      if (!state.tut) return;
+      state.tut.sel = state.tut.sel === n ? 0 : n;
+      env.audio.play('sfx_tap');
+      state.dirty = true;
     }
     /* v0.25：跳过只关掉"这一次"，不再落档。
      * 落档会让"点过一次跳过 = 以后永远没有教学"，也正是新玩家看不到教程的主要来源。
@@ -2864,7 +3274,7 @@
       if (sn) {
         p.pulse = 1; p.ring = 1;
         env.audio.play('sfx_snap');
-        env.vibrate(C.SNAP.vibrateMs);
+        haptic(C.SNAP.vibrateMs);
       }
       scheduleAutoJudge();
     }
@@ -2890,11 +3300,16 @@
           var nm = (DS.pieces[wid] && DS.pieces[wid].name) || '有一块';
           return nm + ' 放错位置了';
         /* v0.78：有块板离它该在的地方很远（不在原位，还压着别的板）。
-         * 不能说「很接近了」—— 玩家会以为只要动动边界，实际上是整块搬错。 */
+         * 不能说「很接近了」—— 玩家会以为只要动动边界，实际上是整块搬错。
+         * v0.97：句子砍掉后半截「，搬到它该在的位置」。用户 12/3 指着提示条说
+         * 「把最后一句…这句话去掉，只保留『XXXX 不在这里』」——
+         * 前半句已经说清了是哪一块、错在哪，后半句是句正确的废话，
+         * 而且它把提示条撑得比题目卡右侧那条净空还宽（实测 472 > 466），
+         * 逼得 toast 只能右对齐贴纸边。砍掉后短了一截，居中放得下。 */
         case 'PIECE_FAR':
           var fid = order[r.homeWorst] || '';
           var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
-          return fnm + ' 不在这里，搬到它该在的位置';
+          return fnm + ' 不在这里';
         /* v0.91：位置没问题，是朝向不对 —— 原地把这块转了个角度。
          * 不能沿用「放错位置了」，玩家会去搬它，其实只要转一下。 */
         case 'PIECE_SPIN':
@@ -2946,6 +3361,17 @@
        * 差异图按"拖到一半"的位置画，文字也冒出来，看起来就像每动一下都有东西弹。
        * 这里直接丢弃这次排期（松手时 scheduleAutoJudge 会重排）。 */
       if (state.drag) { state.autoT = 0; return; }
+      /* v0.94：**旋转/翻面动画没停就绝不判**。
+       * 判的是 piecePoly(p)，读的是 p.dAngle（显示角度）；p.rot 在跑的时候
+       * 它只是一个中间值 —— 比如从 0° 转到 45° 走到 1/3 处就是 15°。
+       * 拿这一帧结案，判定可能放过「歪 15°」的姿态，而 win 之后输入已经锁死
+       * （onDown 见 state.win 直接 return），动画继续走到终点，画面就停在
+       * 一块明显歪着的板上、结算却说拼好了 —— 玩家看到的正是这个。
+       * 排到动画结束之后再判（afterTransform 本来就会重排一次）。 */
+      for (var ai = 0; ai < state.pieces.length; ai++) {
+        var ap = state.pieces[ai];
+        if (ap.rot || ap.flip) { state.autoT = (C.ANIM.rotate || 180); return; }
+      }
       var now = nowMs();
       /* 冷却：两次判定之间至少隔 cooldown，否则「微调一下 → 判一次 → 看差异图」
        * 就变成可以反复榨取的免费提示。force = 验收脚本用，跳过冷却。 */
@@ -2957,7 +3383,12 @@
       var fj = state.fjudge;
       if (!fj) return;
       var polys = state.pieces.map(function (p) { return piecePoly(p); });
-      var r = fj.judge(polys);
+      /* v0.104：走 judgeFlex —— 原样判不过时，先按「平移松弛」再判一次
+       *（每块允许整体平移 ≤ slotTolU 去找一个同形同朝向的槽位，见 judge.js）。
+       * 取消吸附之后手摆误差全靠这一步兜，判定阈值本身一个没放宽。 */
+      var r = fj.judgeFlex
+        ? fj.judgeFlex(polys, { relaxR: (C.FREE.slotTolU == null ? 0.55 : C.FREE.slotTolU) * unitPx() })
+        : fj.judge(polys);
       state.fres = r;
       if (r.ok) { state.lastJudgeAt = now; win(); return; }
       /* v0.66.1：**还有板摊在下面 = 这一局根本还没成形**，什么都不给。
@@ -2970,6 +3401,13 @@
       if (r.stillPile && r.stillPile.length) {
         state.diffT = 0;
         state.diffRects = null;
+        /* v0.108：**「只差最后一步」整条提示取消**。
+         * 用户 12/4 第 2 关截图：四块板散在纸面上，一块都没拼进去，
+         * 却因为 stillPile 恰好剩 1 块、或整幅差异被容差带吃掉，
+         * 顶部念「加油，只差最后一步啦」。这个判断只要错一次就比不说更糟，
+         * 而它又不是通关必需的信息 —— 直接不报。
+         * 板还在摊放区时保持静默（不画差异图、不扣时），与 v0.66 一致。 */
+        if (isLastStep(r)) state.homeRun = true;
         return;
       }
       state.lastJudgeAt = now;
@@ -2986,8 +3424,15 @@
         return;
       }
       state.failN = (state.failN || 0) + 1;
-      state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
-      state.diffT = C.FREE.diffHold;
+      /* v0.97：差异图默认不画（FREE.diffOverlay = false，见 config 注释）。
+       * 关掉时连 mask 都不算 —— diffMask() 要逐格比对 62500 格，白算一遍没必要。 */
+      if (C.FREE.diffOverlay === false) {
+        state.diffRects = null;
+        state.diffT = 0;
+      } else {
+        state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
+        state.diffT = C.FREE.diffHold;
+      }
       /* 扣时只扣「真的拼错」（位置错 / 压叠 / 方向错 / 有多有少）。
        * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
        * 那不是难度，是逼人乱按。 */
@@ -2996,23 +3441,49 @@
         r.code === 'OVERLAP' ||
         r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
         r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
+      /* v0.95：**拼错一律不扣时**。用户原话是「我就是要程序在玩家拼错的情况下
+       * 都不用减 3 秒」—— 要的是行为，不是文案：所以惩罚在配置层就归零
+       * （FREE.failPenaltySec = 0），这里不再有 homeRun 那个例外条件。
+       * 保留 `hard` 这道判断：它是「这一下算不算真拼错」的口径（位置错 / 压叠 /
+       * 方向错 / 有多有少），配置哪天改回非 0，分级扣时立刻恢复，不用再改代码。 */
+      if (isLastStep(r)) state.homeRun = true;
       var pen = hard ? (C.FREE.failPenaltySec || 0) : 0;
       if (pen > 0) {
         state.timeLeft = Math.max(0, state.timeLeft - pen);
         state.hearts = heartsOf(state.timeLeft, state.timeLimit || 1);
       }
+      /* v0.108：「只差最后一步」不再覆盖真实失败原因。玩家拼错时看到的是
+       * 具体哪块不对/还差多少，而不是一句可能与画面不符的鼓励。 */
       flashMsg(failText(r) + (pen > 0 ? '  -' + pen + 's' : ''));
       env.audio.play('sfx_fail');
       if (state.timeLeft <= 0) failLevel();
     }
 
-    function flashMsg(t) { state.msg = t; state.msgT = 1500; }
+    /* v0.108：只保留「本关进过最后一步」的历史标记，不再驱动任何文案。
+     * 用户 12/4 反馈：板还没拼好就念「只差最后一步」比不念更糟。
+     * 判据保留，是因为存档/统计还可能读它；提示本身已整条取消。 */
+    function isLastStep(r) {
+      if (!r || r.ok) return false;
+      if (r.stillPile && r.stillPile.length === 1) return true;
+      if (r.stillPile && r.stillPile.length) return false;
+      return r.diff <= (C.FREE.lastStepDiff || 0.10);
+    }
+
+    function flashMsg(t, tag) { state.msg = t; state.msgTag = tag || ''; state.msgT = 1500; }
 
     function win() {
       var lv = LEVELS[state.levelIdx];
       state.running = false;
       clearResume();          // v0.26：通关后这关的续玩快照作废
       state.win = { t: 0 };
+      /* 「Yes!」人声只触发一次（时序见 C.WIN_CHECK.yesAt）。
+       * 标志放在 win() 里复位而不是 render 里 —— render 会被跳帧/重绘多次调用，
+       * 靠「这一帧是不是第一次越过阈值」去判断在掉帧时会漏播。
+       * v0.98：红勾的视觉已关，这个闸门留着保证人声仍然只响一次。 */
+      state.winYesDone = false;
+      /* v0.99：新的一局结算，翻倍动画与"已翻倍"标记一起清 —— 否则上一局撒出去的金币
+       * 会以 t 已经很大的样子直接画在新结算页上（一帧闪一堆静止的币）。 */
+      state.mulFx = null;
       /* v0.21：通关即结束教学 —— 否则虚影和指令会透过结算面板继续飘 */
       if (state.tut) state.tut = null;
       state.flower = { t: 0 };   // v0.3.4 A4a：鲜花与音乐共用这一时刻起算
@@ -3065,7 +3536,14 @@
         ? (typeof s.starPaid[k] === 'number' ? s.starPaid[k] : (SR[prevStars - 1] || 0))
         : 0;
       var gain = Math.max(0, targetTotal - paidTotal);
+      /* v0.94：把「这一局玩家实际摆出来的样子」拍个快照，结算页那张成品图
+       * 按它画（drawSolved）。必须在下面任何重置动作之前取 —— 而且此刻
+       * 旋转/翻面动画一定已经停了（autoJudge 里有闸门），angle 就是 dAngle。 */
+      var poseSnap = state.pieces.map(function (pp) {
+        return { id: pp.id, x: pp.x, y: pp.y, angle: pp.dAngle, flipped: !!pp.dFlipped };
+      });
       state.result = { stars: stars, time: state.elapsed, steps: state.steps,
+        pose: poseSnap,
         prevStars: prevStars, bestStars: bestStars,
         first: firstClear, up: bestStars > prevStars,
         gain: gain, target: targetTotal, adUsed: false };
@@ -3095,9 +3573,19 @@
        *   · 失败后重打同一关 → 新段、集合为空 → 计入（修复用户报的问题）
        *   · 复活后通关 → 段没断、集合保留 → 没计过就计入
        *   · 同一关反复刷 → 第二次起不计（集合里有）→ 榜刷不动
-       *   · 段内换关通关 → 计入 → 一段最高仍是「已解锁关数」 */
+       *   · 段内换关通关 → 计入 → 一段最高仍是「已解锁关数」
+       *
+       * v0.97：**再加一道「首通」闸门**（用户 12/3 反馈）。
+       * 上面那套「只按本段集合去重」有个漏洞：一段连胜断了（失败 → streak 与集合
+       * 一起清零）之后，把以前通过的关按顺序再刷一遍，连胜照样一关一关涨回去，
+       * 每满 STREAK.step 还发 60 巧币 —— 断一次刷一轮，巧币可以无限刷。
+       * 现在只认 firstClear（本关 starOf 从 0 变正的那一次，见上面 prevStars 的取法）：
+       *   · 重打已通关的关：不涨、也不清空，纯练习（用户要的就是这个）
+       *   · 首通 + 复活通关：firstClear 仍为 true → 照计（v0.19 修的 bug 不回归）
+       * 集合去重保留：它保证「同一关在一段里只计一次」这条性质与 streak 值始终自洽
+       * （复活快照 / 云端合并都按这一对值走），多一道与首通无关的保险。 */
       if (!s.streakSeen) s.streakSeen = [];        // 迁移兜底（正常路径 loadSave 已给数组）
-      if (s.streakSeen.indexOf(k) < 0) {
+      if (firstClear && s.streakSeen.indexOf(k) < 0) {
         s.streak = (s.streak || 0) + 1;
         s.streakSeen.push(k);
         s.bestStreak = Math.max(s.bestStreak || 0, s.streak);
@@ -3113,6 +3601,9 @@
        * 玩家通关后马上去看榜，拿到的是旧值，体感同样是「统计没算」。 */
       cloudPush(true);
       publishFriend();          // v0.18：好友榜读的是微信托管数据，通关就更新一次
+      /* v0.111：如果我是「被邀请的人」，这局之后若已通关 ≥4 关就上报一次。
+       * 幂等由云端保（counted 只能 0→1），这里每局调一次不会有副作用。 */
+      maybeReportInvite();
       /* v0.11：通关不换曲——一关只播一首，换曲只发生在"进入下一关"。
        * 结算页继续放本关那首（音效 sting 已经给了庆祝感），
        * 这样第 5 关结束时不会在结算面板上突然换歌。 */
@@ -3168,32 +3659,230 @@
       return true;
     }
 
+    /* v0.103：两块板「形状一样」= 任意旋转/翻面后能完全重合（边长序列一致）。
+     * 七巧板里 T1/T2 是两块同样的大三角，四巧板里也有同形块：
+     * 它们彼此是可替换的，玩家把 T2 放进 T1 的槽位，拼出来的并集一模一样。 */
+    function sameShape(a, b) {
+      if (a === b) return true;
+      var pa = LOCAL[a], pb = LOCAL[b], i;
+      if (!pa || !pb || pa.length !== pb.length) return false;
+      var ea = [], eb = [];
+      for (i = 0; i < pa.length; i++) {
+        ea.push(Math.round(Math.hypot(pa[(i + 1) % pa.length][0] - pa[i][0],
+          pa[(i + 1) % pa.length][1] - pa[i][1]) * 10));
+        eb.push(Math.round(Math.hypot(pb[(i + 1) % pb.length][0] - pb[i][0],
+          pb[(i + 1) % pb.length][1] - pb[i][1]) * 10));
+      }
+      ea.sort(function (x, y) { return x - y; });
+      eb.sort(function (x, y) { return x - y; });
+      for (i = 0; i < ea.length; i++) if (Math.abs(ea[i] - eb[i]) > 2) return false;
+      return true;
+    }
+
+    /* v0.106：当前数据集的 unitScale。
+     * 1u 在两个数据集里不是同一个世界单位（四巧板 130 / 七巧板 96），
+     * 所以凡是「按 u 算容差」的地方都必须走这里 —— 写死 130 会让七巧板的
+     * 容差凭空放大 35%（v0.104 的 relaxR 就是这么来的）。
+     * 注意不能用 `UNIT`：那只是 buildSet 里的局部变量，模块作用域根本没有它
+     *（slotBusy 里写 UNIT 一直是个隐藏的 ReferenceError，只是平时走不到）。 */
+    function unitPx() { return (DS && DS.unitScale) ? DS.unitScale : 96; }
+
+    /* 该槽位是不是已经被别的板占住了（防止两块都吸进同一个槽）。 */
+    function slotBusy(s, self) {
+      var uu = unitPx(), lim = 0.3 * uu;
+      var list = boardPieces();
+      for (var i = 0; i < list.length; i++) {
+        var q = list[i];
+        if (q === self || !q.onBoard) continue;
+        var dx = q.x - s.x, dy = q.y - s.y;
+        if (dx * dx + dy * dy > lim * lim) continue;
+        var da = ((q.dAngle - s.angle) % 360 + 540) % 360 - 180;
+        if (Math.abs(da) <= 8) return true;
+      }
+      return false;
+    }
+
     /* 对准标准解：距离 + 角度 + 翻转态 三项都对得上就吸死到标准解。
+     * v0.103：不再要求「必须是同一块板自己的槽位」——同形板件之间可以互换。
+     * 用户 12/4 第 57 关就是这样：把蓝大三角放进橙大三角的槽位，两块同形，
+     * 拼出来和剪影完全一致；旧逻辑吸不上，只能手摆，几度角和一条缝就判错。
      * 返回值 true 表示本次吸附已处理（与其它层互斥）。 */
     function snapToSolution(p) {
       var lv = LEVELS[state.levelIdx];
       if (!lv || !lv.solution) return false;
       var sd = C.SNAP.solDist || 120, sa = C.SNAP.solAngle || 14;
-      for (var i = 0; i < lv.solution.length; i++) {
+      var best = null, bestD = Infinity, i;
+      for (i = 0; i < lv.solution.length; i++) {
         var s = lv.solution[i];
-        if (s.id !== p.id) continue;
-        var dx = s.x - p.x, dy = s.y - p.y;
-        if (dx * dx + dy * dy > sd * sd) return false;
+        if (!sameShape(s.id, p.id)) continue;
+        var dx = s.x - p.x, dy = s.y - p.y, d2 = dx * dx + dy * dy;
+        if (d2 > sd * sd) continue;
         var da = ((p.dAngle - s.angle) % 360 + 540) % 360 - 180;
-        if (Math.abs(da) > sa) return false;
-        if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) return false;
-        p.x = s.x; p.y = s.y;
-        p.dAngle = s.angle;
-        if (flipSymmetric(p.id)) p.dFlipped = !!s.flipped;
-        state.lastSnap = null;
-        state.lastEdge = null;
+        if (Math.abs(da) > sa) continue;
+        if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) continue;
+        if (slotBusy(s, p)) continue;
+        if (d2 < bestD) { bestD = d2; best = s; }
+      }
+      if (!best) return false;
+      p.x = best.x; p.y = best.y;
+      p.dAngle = best.angle;
+      if (flipSymmetric(p.id)) p.dFlipped = !!best.flipped;
+      state.lastSnap = null;
+      state.lastEdge = null;
+      return true;
+    }
+
+    /* v0.106：白纸模式的**重叠吸附**。用户 12/4 第二轮原话：
+     * 「板子靠近吸附这个功能可以去掉，但是板子放在重叠在一起了需要自动吸附」。
+     *
+     * v0.104 把吸附整个关掉是对的（顶点 60 / 边 30 / 网格 65 那三层会在离目标
+     * 一整个板宽的地方就开始拽，七个顶点互相抢），但连带把「摆上去就严丝合缝」
+     * 也弄丢了：玩家松手时板与板之间留着半格缝、角度差一两度，判定只能靠 relax 去猜。
+     *
+     * 这里只保留**一件事**：松手时，如果这块板已经有 ≥ overlapFrac 的面积
+     * 压在一个同形、同朝向的目标槽位上，就把它对齐到那个槽位。
+     *   · 判据是「重叠」不是「距离」—— 隔老远不吸，压上去了才吸（实测偏 0.3u 时
+     *     平均重叠 78%、0.4u 时 72%、0.5u 时 66%，所以 0.65 ≈ 只兜最后 0.4u 的手摆）；
+     *   · 同形块互换照样吸（sameShape），不同形的块永远吸不进别人的槽；
+     *   · 槽位已被占（slotBusy）就不吸，两块不会挤进同一个坑；
+     *   · 角度差 > solAngle 不吸 —— 斜着摆的板不该被"转正"，玩家按 ↻ 自己转。
+     */
+    function snapOnOverlap(p) {
+      var lv = LEVELS[state.levelIdx];
+      if (!lv || !lv.solution) return false;
+      var need = C.SNAP.overlapFrac == null ? 0.65 : C.SNAP.overlapFrac;
+      var sa = C.SNAP.solAngle || 14;
+      var mine = piecePoly(p), myArea = Math.abs(G.area(mine));
+      if (!myArea) return false;
+      var best = null, bestF = 0, i;
+      for (i = 0; i < lv.solution.length; i++) {
+        var s = lv.solution[i];
+        if (!sameShape(s.id, p.id)) continue;
+        var da = ((p.dAngle - s.angle) % 360 + 540) % 360 - 180;
+        if (Math.abs(da) > sa) continue;
+        if (!flipSymmetric(p.id) && (!!p.dFlipped !== !!s.flipped)) continue;
+        if (slotBusy(s, p)) continue;
+        var f = G.overlapArea(mine, G.toWorld(LOCAL[s.id], s)) / myArea;
+        if (f > bestF) { bestF = f; best = s; }
+      }
+      if (!best || bestF < need) return false;
+      p.x = best.x; p.y = best.y;
+      p.dAngle = best.angle;
+      if (flipSymmetric(p.id)) p.dFlipped = !!best.flipped;
+      state.lastSnap = null;
+      state.lastEdge = null;
+      return true;
+    }
+
+    /* v0.117：白纸模式的「近距离贴合」（用户 12/10 第 2 条）--------------
+     * 要的是「吸附回来，但只有两块板隔得很近时才吸」。所以这一层和 v0.104 关掉的
+     * 三层（顶点 60 / 边 30 / 网格 65）不是同一件事：
+     *   · 半径 22 世界单位（≈8 CSS px），是旧边吸附 30 的七成、顶点吸附 60 的三分之一；
+     *   · 只和其它**已经上板**的板件比 —— 不碰轮廓、不碰标准解（那两个才是答案提示）；
+     *   · 己方压在对方身上 >18% 面积就跳过：叠放不是拼接，这正是「上下都有板子、
+     *     挪几次都挪不好」的来源；
+     *   · 边贴优先，角贴只在两板已经贴住时做（沿着边把角吸齐），否则反把板推歪。
+     */
+    function scanEdgeNear(mine, op) {
+      var near = C.SNAP.freeNear == null ? 22 : C.SNAP.freeNear;
+      var angTol = C.SNAP.freeNearAngle == null ? 12 : C.SNAP.freeNearAngle;
+      var ovMin = C.SNAP.freeNearOverlap == null ? 0.28 : C.SNAP.freeNearOverlap;
+      var best = null, i, j;
+      for (i = 0; i < mine.length; i++) {
+        var a = mine[i], b = mine[(i + 1) % mine.length];
+        var ex = b[0] - a[0], ey = b[1] - a[1];
+        var el = Math.sqrt(ex * ex + ey * ey);
+        if (el < 1e-6) continue;
+        var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        for (j = 0; j < op.length; j++) {
+          var e0 = op[j], e1 = op[(j + 1) % op.length];
+          var dx = e1[0] - e0[0], dy = e1[1] - e0[1];
+          var L = Math.sqrt(dx * dx + dy * dy);
+          if (L < 1e-6) continue;
+          var ang = Math.abs(Math.atan2(ex * dy - ey * dx, ex * dx + ey * dy)) * 180 / Math.PI;
+          if (ang > 90) ang = 180 - ang;
+          if (ang > angTol) continue;
+          var nx = -dy / L, ny = dx / L;
+          var s = (mx - e0[0]) * nx + (my - e0[1]) * ny;
+          var dist = Math.abs(s);
+          if (dist > near || dist < 0.8) continue;   // 0.8 以下算「已经贴上」，不再反复推
+          var proj = (mx - e0[0]) * (dx / L) + (my - e0[1]) * (dy / L);
+          var ov = Math.min(proj + el / 2, L) - Math.max(proj - el / 2, 0);
+          if (ov < ovMin * Math.min(el, L)) continue;
+          if (!best || dist < best.dist) best = { dist: dist, s: s, nx: nx, ny: ny };
+        }
+      }
+      return best;
+    }
+    function snapNearFree(p) {
+      if (!(C.SNAP.freeNear > 0)) return false;
+      var mine = piecePoly(p), myArea = Math.abs(G.area(mine));
+      var nearV = C.SNAP.freeNearV == null ? 14 : C.SNAP.freeNearV;
+      var touch = C.SNAP.freeNearTouch == null ? 4 : C.SNAP.freeNearTouch;
+      var skipOv = C.SNAP.overlapSkip == null ? 0.18 : C.SNAP.overlapSkip;
+      var others = boardPieces();
+      var bestE = null, bestV = null, i, j, k;
+      var ma = G.bbox([mine]);
+      for (i = 0; i < others.length; i++) {
+        var q = others[i];
+        if (q === p || !q.onBoard) continue;
+        var op = piecePoly(q), oArea = Math.abs(G.area(op));
+        /* 便宜的先做：包围盒相距超过阈值，两条边根本贴不上，也不必去算
+         * overlapArea 的三角剖分（那是 pointermove 每帧都会走到的热路径）。 */
+        var mb = G.bbox([op]);
+        var pad = Math.max(C.SNAP.freeNear == null ? 22 : C.SNAP.freeNear, nearV);
+        if (mb[0] > ma[2] + pad || mb[2] < ma[0] - pad ||
+          mb[1] > ma[3] + pad || mb[3] < ma[1] - pad) continue;
+        if (myArea > 1e-6 && oArea > 1e-6) {
+          if (G.overlapArea(mine, op) / Math.min(myArea, oArea) > skipOv) continue;
+        }
+        var c = scanEdgeNear(mine, op);
+        if (c && (!bestE || c.dist < bestE.dist)) bestE = c;
+        /* 角贴：先看两板是不是已经贴住了（最小顶点到边距离） */
+        var gap = Infinity;
+        for (k = 0; k < mine.length; k++) gap = Math.min(gap, G.distPtPolyEdge(mine[k], op));
+        if (gap > touch) for (k = 0; k < op.length; k++) gap = Math.min(gap, G.distPtPolyEdge(op[k], mine));
+        if (gap > touch) continue;
+        for (j = 0; j < mine.length; j++) {
+          for (k = 0; k < op.length; k++) {
+            var dvx = op[k][0] - mine[j][0], dvy = op[k][1] - mine[j][1];
+            var d = Math.sqrt(dvx * dvx + dvy * dvy);
+            if (d < 0.8 || d > nearV) continue;
+            if (!bestV || d < bestV.d) bestV = { d: d, dx: dvx, dy: dvy };
+          }
+        }
+      }
+      if (bestE) {
+        p.x += -bestE.s * bestE.nx;
+        p.y += -bestE.s * bestE.ny;
         return true;
       }
+      if (bestV) { p.x += bestV.dx; p.y += bestV.dy; return true; }
       return false;
     }
 
     function snapPiece(p, live) {
       var lv = LEVELS[state.levelIdx];
+      /* v0.104：白纸模式**彻底不吸**。
+       * 用户 12/4：「板材的吸附做的太过头了，只要有板子隔老远就往上吸，
+       * 有些上下都有板子，挪几次都挪不好，吸附取消掉」。
+       * 注意：`snapToSolution` 从 v0.66 起就被下面那行 `!state.free` 关掉了，
+       * 真正在吸的是**顶点(60) / 边(30) / 网格(65+14)** 三层 —— 60 世界单位
+       * 换算到手机上差不多 20px，一块板周围十几个顶点都在拽它，上下都有板时
+       * 目标来回跳，这就是「挪几次都挪不好」的来源。
+       * 一行开关把三层一起关：板件就停在手指松开的地方，怎么摆由玩家决定，
+       * 判定改成按「整幅覆盖 + 每块角度」容忍手摆误差（见 config.FREE 的阈值注释）。 */
+      if (state.free && C.SNAP.freeOff) {
+        /* v0.117：白纸模式恢复吸附，但只恢复「近场」这一层（见 snapNearFree）。
+         * 松手先试「吸回正确槽位」—— 那是 v0.106「压上去就齐」的判定保障，
+         * 不能被近场贴合抢在前面；拖动中反过来，先让手感跟上（贴合），再兜槽位。 */
+        if (!live) {
+          if (snapOnOverlap(p)) return true;
+          return snapNearFree(p);
+        }
+        if (snapNearFree(p)) { state.lastSnap = null; state.lastEdge = null; return true; }
+        return snapOnOverlap(p);
+      }
       /* v0.50 第 0 层：对准标准解（最高优先级）。
        * 后面几层（顶点/边/网格）都只能保证「贴着」，贴多准取决于玩家手抖多少；
        * 这一层直接把板吸到该关标准解给它的那一档，七块都吸上就必然严丝合缝。 */
@@ -3392,7 +4081,22 @@
           state.press = null;
         }
         if (state.scrollDrag.moved) {
+          /* v0.119：排行榜（三榜共用）。drag 里存的是「按下时的 scroll 值」，
+           * 手指往上滑 = 看下面的行 = scroll 变大，所以是 s0 - sdy。 */
           if (state.scrollDrag.kind === 'levels') setLvScroll(state.scrollDrag.s0 - sdy);
+          else if (state.scrollDrag.kind === 'rank') setRankScroll(state.scrollDrag.s0 - sdy);
+          else if (state.scrollDrag.kind === 'frank') {
+            /* v0.120：好友榜把位移交给子域自己夹取（主域不知道有多少行）。
+             * 用增量而不是绝对位置 —— 子域滚到底之后继续往上拖，主域的
+             * lastY 只跟着手指走，回拖时不会出现「先空滑一段才动」。 */
+            var fdy = state.scrollDrag.lastY - y;
+            if (Math.abs(fdy) >= 1) {
+              state.scrollDrag.lastY = y;
+              if (env.friend && env.friend.drag) {
+                try { env.friend.drag(fdy); } catch (e) {}
+              }
+            }
+          }
           else setInviteScroll(state.scrollDrag.s0 - sdy);
         }
         return;
@@ -3414,17 +4118,35 @@
           p.ring = 0; p.breathe = 0;
           return;
         }
+        /* v0.117：先判「这一下到底算不算拖动」再决定动不动板。
+         * 旧版这里无条件 state.drag.moved = true，于是真机上一次「点一下」
+         * （面板必然吐 1~3 个 1~3px 的 touchmove）就被当成拖动：
+         *   · 板件被挪了几个 px，玩家想点它结果它在动；
+         *   · 松手走拖动分支，lastTap 清空 —— 双击翻面整条链路被打断。
+         * 现在离开按下点超过 tapSlop（8 设计 px ≈ 4 CSS px）才认，并且过了这个
+         * 门才开始跟手 —— 顺带消掉「手指一碰板就先滑一下」的黏手感。 */
+        var slop = C.GESTURE.tapSlop == null ? 8 : C.GESTURE.tapSlop;
+        if (!state.drag.moved) {
+          var ddx = x - (state.drag.downX == null ? x : state.drag.downX);
+          var ddy = y - (state.drag.downY == null ? y : state.drag.downY);
+          if (ddx * ddx + ddy * ddy > slop * slop) state.drag.moved = true;
+        }
+        if (!state.drag.moved) return;
         var wx = d2w(x) - state.drag.offX;
         var wy = d2wy(y) - state.drag.offY;
         p.x = wx; p.y = wy;
         if (!p.onBoard) { p.onBoard = true; raisePiece(p); }
-        state.drag.moved = true;
         clampToBoard(p);
         /* v0.55 软吸附：旧版 snapPiece 会直接把板瞬移到吸附点（最远 120 单位），
          * 手感像「拽一下就粘住」。现在先算出吸附修正量，再按距离做 smoothstep
          * 混合 —— 离得远时几乎不动（跟手），离得近时平滑滑入，落点仍然精确。 */
         var bx0 = p.x, by0 = p.y;
         var hit = snapPiece(p, true);
+        /* v0.117：吸附「刚吸上」的那一下震一次（用户 12/10 第 2 条要的就是这个手感）。
+         * 只在 0→1 的上升沿触发，拖动中一直吸着不会震成一片；haptic 自己还有 90ms 限流，
+         * 而且设置里关掉震动后这里什么都不做。 */
+        if (hit && !state.drag.hitPrev) haptic(C.SNAP.hapticMs);
+        state.drag.hitPrev = !!hit;
         var sdx = p.x - bx0, sdy = p.y - by0;
         var sd = Math.sqrt(sdx * sdx + sdy * sdy);
         if (sd > 0.01) {
@@ -3504,7 +4226,7 @@
             if (rsnap) {
               rp.pulse = 1; rp.ring = 1;
               env.audio.play('sfx_snap');
-              env.vibrate(C.SNAP.vibrateMs);
+              haptic(C.SNAP.vibrateMs);
             }
             if (state.free) scheduleAutoJudge(); else runJudge(true);
           }
@@ -3555,7 +4277,7 @@
             if (snapped) {
               p.pulse = 1; p.ring = 1;
               env.audio.play('sfx_snap');
-              env.vibrate(C.SNAP.vibrateMs);
+              haptic(C.SNAP.vibrateMs);
             }
             if (state.free) scheduleAutoJudge(); else runJudge(true);
           }
@@ -3627,6 +4349,15 @@
           state.save.settings.bgm = state.settingsBgm;
           saveAudioPrefs(state.save.settings);       // v0.71：两套玩法共用
           persist(); applyAudio(); break;
+        /* v0.117：震动总开关（用户 12/10 第 2 条）。只管触感，吸附照旧 ——
+         * 打开时立刻给一次短震当「已开启」的回执，关掉时静默。 */
+        case 'toggle_haptics':
+          state.settingsHaptics = !state.settingsHaptics;
+          state.save.settings.haptics = state.settingsHaptics;
+          saveAudioPrefs(state.save.settings);
+          persist();
+          if (state.settingsHaptics) haptic(C.SNAP.vibrateMs, true);
+          break;
         case 'close_settings': state.overlay = null; hideProfileButton(); break;
         case 'rot_ccw':
         case 'rot_cw': {
@@ -3697,6 +4428,10 @@
           env.audio.play('sfx_tap');
           break;
         case 'tut_skip': tutSkip(); break;
+        /* v0.106：三个步骤圆点 */
+        case 'tut_dot_1': tutDotPick(1); break;
+        case 'tut_dot_2': tutDotPick(2); break;
+        case 'tut_dot_3': tutDotPick(3); break;
         case 'next': nextLevel(); break;
         /* v0.23：结算页看视频 ×5（只作用当次通关奖励） */
         case 'win_ad5': adStart('coin5'); break;
@@ -3709,17 +4444,17 @@
         case 'hud_energy': state.overlay = 'energy'; break;
         /* v0.28：entry_desktop「添加桌面」已按用户要求下线 */
         case 'entry_skin': state.overlay = 'skin'; break;
-        /* v0.41：打开面板时先结算「待确认的邀请」—— 好友完成 4 关的，
-         * 在这里转入人数并补发阶梯奖；结果留给 renderInvite 顶部提示。 */
+        /* v0.111：打开面板就去云端拉真实人数（v0.41 的本地结算队列已删）。
+         * 拉到的数比上次看过的多，就补发阶梯奖并提示；红点在这里清掉。 */
         case 'entry_invite':
           state.inviteScroll = 0;          // v0.42：每次打开都从第 1 档看起
-          state.inviteFlash = inviteVerify();
-          if (state.inviteFlash.added) {
-            toast('新增 ' + state.inviteFlash.added + ' 位好友完成 ' + C.INVITE.needCleared + ' 关');
-          } else if (state.inviteFlash.tiers.length) {
-            toast('邀请奖励到账 ' + state.inviteFlash.tiers.length + ' 档');
-          }
           state.overlay = 'invite';
+          inviteSync(function () {
+            if (!state.save) return;
+            state.save.inviteSeen = state.save.inviteCount || 0;
+            persist();
+            state.dirty = true;
+          });
           break;
         /* v0.16：主页「任务」入口下线（用户要求，不再有每日任务） */
         case 'entry_rank': openRank(null); break;
@@ -3727,8 +4462,9 @@
         case 'share_pattern': sharePattern(); break;
         case 'open_rank': openRank('result'); break;
         case 'rank_t0': selectRankTab(0); break;
-        case 'rank_t1': selectRankTab(1); break;
-        case 'rank_t2': selectRankTab(2); break;
+        /* v0.120：点当前已在的页签 = 主动刷新（好友榜读不到时唯一的重试入口，见 selectRankTab） */
+        case 'rank_t1': selectRankTab(1, state.rankTab === 1); break;
+        case 'rank_t2': selectRankTab(2, state.rankTab === 2); break;
         case 'rank_retry': cloudRank(state.rankTab); break;
         case 'close_rank':
           /* 从结算页进来的退回结算页，从主页进来的直接关掉（不能读 state.result：
@@ -3760,10 +4496,12 @@
         case 'lvl': break;
         default:
           /* v0.42：邀请阶梯的「领取」按钮（正常流程打开面板就自动发了，
-           * 这里只兜底：宿主把人数判定推上来时，玩家可以手动点一下） */
+           * 这里只兜底：v0.111 起改为重新拉一次云端人数 —— 玩家在别处等到了新好友，
+           * 点一下就能把新档位收进来，不必关面板重进）。 */
           if (id.indexOf('invite_claim') === 0) {
-            var rCl = inviteVerify();
-            if (rCl.tiers.length) toast('邀请奖励到账 ' + rCl.tiers.length + ' 档');
+            inviteSync(function (err, st) {
+              if (st && (st.count || 0) === 0 && state.inviteErr) toast(state.inviteErr);
+            });
             break;
           }
           /* v0.27：皮肤面板页签 + 三类风格项（前缀统一分发） */
@@ -3938,6 +4676,19 @@
           state.scrollDrag = { y0: y, s0: state.inviteScroll || 0, moved: false };
         }
       }
+      /* v0.119：按在榜单列表视口里 → 起滑动会话。只认列表区，别的地方（页签、
+       * 常驻卡、关闭按钮）照旧走点击，否则「想点页签却先触发了一次滚动」。
+       * v0.120：好友榜也走这条 —— 但它的行数 / 夹取 / 滚动条都在子域里，
+       * 主域只转发手指位移（kind:'frank'）。 */
+      if (state.overlay === 'rank') {
+        var V = rankView();
+        var inView = x >= V.x && x <= V.x + V.w && y >= V.y && y <= V.y + V.h;
+        if (state.rankTab === 1 && inView) {
+          state.scrollDrag = { kind: 'frank', y0: y, lastY: y, moved: false };
+        } else if (state.rankScrollMax > 0 && inView) {
+          state.scrollDrag = { kind: 'rank', y0: y, s0: state.rankScroll || 0, moved: false };
+        }
+      }
     }
     function handlePageDown(x, y) {
       var h = hitTest(x, y);
@@ -3995,12 +4746,21 @@
       if (state.win) return;
       var wx = d2w(x), wy = d2wy(y);
       /* v0.3.2 B1：手柄命中优先于「最近板件」—— 已选中+已上板的板件先独立判
-       * 角上手柄热区，命中即进 rotate。即使手柄压在邻板上也能点中。 */
+       * 角上手柄热区，命中即进 rotate。即使手柄压在邻板上也能点中。
+       *
+       * v0.117：**点在板身里就以板身为准**，不再被手柄抢走。
+       * 用户 12/10 第 3 条「快速双击板子还是没触发翻面」有两个原因，这是第二个：
+       * 手柄热区半径 44 设计 px，而手柄圆心只沿顶点外移 22 —— 圆的内半边整个压在
+       * 板身上。双击时两下只要落在板子靠角的区域，第一下被当成「点手柄」进了旋转，
+       * lastTap 当场清空（旧注释写的是「手柄旋转不参与双击配对」），翻面自然不触发。
+       * 现在只认「圆心那一圈露在板身外的地方」点手柄；板身内的点一律按板件处理。
+       * 想转 45° 还有底部 ↻ 按钮和绕圈手势，不会因此转不了。 */
       if (state.selId) {
         var hp = pieceOf(state.selId);
         if (hp && hp.onBoard) {
           var hd = handleDesign(hp);
-          if (Math.hypot(x - hd[0], y - hd[1]) <= C.GESTURE.handleRadius) {
+          var inBody = G.pointInPoly([x, y], piecePolyDesign(hp));
+          if (!inBody && Math.hypot(x - hd[0], y - hd[1]) <= C.GESTURE.handleRadius) {
             hp.grabT = 1; hp.rot = null; state.selId = hp.id;
             state.drag = { id: hp.id, mode: 'rotate', fromHandle: true,
               baseAngle: hp.angle, acc: 0,
@@ -4079,6 +4839,22 @@
       env.audio.play('sfx_pick');
     }
 
+    /* ---------------- v0.117 触感 ----------------
+     * 用户 12/10 第 2 条：「震动可以在设置中关闭，新增关闭震动的功能」。
+     * 所有震动（吸附/旋转吸附/失败重震）统一走这里：
+     *   · 设置里关掉就**一次都不震**（吸附本身不受影响）；
+     *   · 顺带限流 90ms —— 拖动时一块板会连续跨过几个候选，不加限流会震成一串；
+     *   · force 只给「失败」这种必须给出的重震用，绕开限流。
+     * 平台实现见 game.js：小游戏 wx.vibrateShort，网页 navigator.vibrate。 */
+    function haptic(ms, force) {
+      if (!state.settingsHaptics) return false;
+      var t = nowMs();
+      if (!force && t - (state.hapticAt || 0) < 90) return false;
+      state.hapticAt = t;
+      if (env.vibrate) { try { env.vibrate(ms); } catch (e) {} }
+      return true;
+    }
+
     /* ---------------- 音频 ---------------- */
     function applyAudio() {
       env.audio.setEnabled(state.settingsFx, state.settingsBgm);
@@ -4090,19 +4866,29 @@
     function update(dt) {
       state.time += dt;
       state.dt = dt;                // v0.27：供背景粒子层按真实帧间隔推进
-      /* v0.77 启动页：显示值平滑追赶真实进度；资源就绪且停留够一段时间才进主页。
-       * 不设最短停留，慢网下会先看到 0% 再直接跳主页，反而像闪屏。
-       * v0.80：停留时长挪到 C.BOOT_ART.holdMs（1400ms）—— 新加载页是一整张设计图，
-       * 900ms 常常还没看清就跳走了；嫌慢直接改配置，点屏幕也能立刻过。 */
+      /* v0.77 启动页：显示值平滑追赶真实进度。
+       * v0.117（用户 12/10 第 1 条「加载页很快就过了，很不真实」）：
+       *   显示值 = min(真实进度, 已过时间 / minMs)。
+       *   · 真实进度 bt.p 由平台层按阶段逐块回报（game.js loadArt），
+       *     **显示值永远不超过它** —— 没加载完的格子一格都不会先亮；
+       *   · 时间闸只管「不许太快」：资源 200ms 就全到齐时，条按 2.2 秒走完，
+       *     这就把「一瞬到底 + 干等 1.4s」变成「一直在动、动完就进」。
+       *   到 100% 后再停 tailMs，让 100% 这一帧能被看见。 */
       if (state.page === 'boot') {
         var bt = state.boot;
-        var hold = (C.BOOT_ART && C.BOOT_ART.holdMs) || 900;
+        var BA = C.BOOT_ART || {};
+        var minMs = BA.minMs || 2200, tailMs = BA.tailMs || 320;
         bt.t += dt;
         bt.real += dt;
-        bt.view += (bt.p - bt.view) * Math.min(1, dt / 90);
-        if (bt.ended && bt.real >= hold && bt.view >= 0.985) {
-          bt.view = 1;
-          go('home');
+        var gate = Math.min(1, bt.t / minMs);
+        var want = Math.min(1, bt.p, gate);
+        bt.view += (want - bt.view) * Math.min(1, dt / 90);
+        if (bt.view < 0.0004) bt.view = 0;
+        if (bt.ended && bt.t >= minMs) {
+          bt.doneT = (bt.doneT || 0) + dt;
+          /* v0.118：出口交给 bootLanding() —— 带分享卡参数进来时它直接开那一关，
+           * 否则照旧 go('home')。切页仍然只有这一个触发点。 */
+          if (bt.doneT >= tailMs) { bt.view = 1; bootLanding(); }
         }
       }
       /* v0.48：失败动画的本地时钟，只在复活弹层打开时走。
@@ -4136,7 +4922,9 @@
            * "第 1 关教学莫名其妙没有了"。
            * v0.25：收尾只关本次教学，不落档；下次是否再教由"第 1 关通没通关"决定。 */
           var tutReady = state.pieces && state.pieces.length === DS.pieceOrder.length;
-          if (!tstep && tutReady) {
+          /* v0.106：白纸模式的教学**不自动收尾** —— 示意卡要一直挂到通关或点跳过。
+           * 托盘模式（旧教学）仍按「三步做完就收」，它的指令是逐块指路的，指完自然结束。 */
+          if (!tstep && tutReady && !state.free) {
             state.tut = null;
             toast('教学完成，剩下的自己来');
           }
@@ -4210,6 +4998,22 @@
       }
       if (state.win) {
         state.win.t += dt;
+        /* 通关后响一声人声。
+         * v0.97 这个点是「红勾第二笔落点」；v0.98 勾去掉了，但 430ms 仍是好位置 ——
+         * 0.44s 的 Yes! 正好在 900ms 结算面板压上来之前说完。
+         * v0.111（用户 12/8）：按星级分开 —— 三星给「Perfect!」，两星及以下仍是「Yes!」。
+         * v0.112（用户 12/8）：Perfect! 换成 Emma 音色（更欢快），时长 633 → 455ms，
+         *   起播点从 260 回到 430 —— 430 + 455 = 885ms，仍在面板 900ms 之前。
+         * 只认 state.result.stars（结算前已经算好）；拿不到星级就退回 Yes!。
+         * 在这里判、不在 render 里：update 每帧只走一次，跳帧也只在越线那一帧播。 */
+        var vStars = state.result ? (state.result.stars | 0) : 0;
+        var vPerfect = vStars >= 3 && (C.WIN_CHECK && C.WIN_CHECK.perfectAt != null);
+        var vAt = vPerfect ? C.WIN_CHECK.perfectAt
+          : ((C.WIN_CHECK && C.WIN_CHECK.yesAt) || 0);
+        if (!state.winYesDone && state.win.t >= vAt) {
+          state.winYesDone = true;
+          env.audio.play(vPerfect ? 'sfx_perfect' : 'sfx_yes');
+        }
         if (state.win.t > C.ANIM.winShrink + C.ANIM.winDelay && !state.overlay) {
           state.overlay = 'result';
           state.resT = 0;
@@ -4219,6 +5023,7 @@
       }
       if (state.overlay === 'result') {
         state.resT += dt;
+        if (state.mulFx) state.mulFx.t += dt;
         var n = Math.min(3, Math.floor(state.resT / C.ANIM.starStep));
         state.starShown = state.result ? Math.min(state.result.stars, n) : 0;
         /* v0.92：奖励数字开始走字的同时补一声巧币音（用户要求 ③ 的「音效」）。
@@ -4269,6 +5074,22 @@
     function rr(x, y, w, h, r) {
       r = Math.min(r, w / 2, h / 2);
       ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.arcTo(x + w, y, x + w, y + r, r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
+      ctx.lineTo(x + r, y + h);
+      ctx.arcTo(x, y + h, x, y + h - r, r);
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+      ctx.closePath();
+    }
+    /* v0.106：圆角矩形**追加**到当前路径（不 beginPath）。
+     * rr 每次都会 beginPath，画不出「一条路径里好几个圆角块」——
+     * 而白色小手要靠「几块合成一条路径一次 fill」才不会有块缝（见 drawHandPointer）。 */
+    function carr(x, y, w, h, r) {
+      r = Math.min(r, w / 2, h / 2);
       ctx.moveTo(x + r, y);
       ctx.lineTo(x + w - r, y);
       ctx.arcTo(x + w, y, x + w, y + r, r);
@@ -5240,12 +6061,42 @@
       ctx.restore();
     }
 
-    function drawStar(cx, cy, r, filled, scale, vectorOnly) {
+    /* v0.119：星数 → 档位（0 金 / 1 银 / 2 铜 / 3 低）。
+     * 阈值在 C.RANK.starTier（每个页签一套：全国榜按两套题库合计，本周榜体量小得多）。
+     * v0.120：分档**只管数字**，星图标恒为金星（见 starTierKey）。 */
+    function starTierIdx(v, tab) {
+      var T = (C.RANK && C.RANK.starTier && (C.RANK.starTier[tab] || C.RANK.starTier[0]));
+      var n = v | 0;
+      if (!T) return 0;
+      if (n >= T[0]) return 0;
+      if (n >= T[1]) return 1;
+      if (n >= T[2]) return 2;
+      return 3;
+    }
+    /* v0.120：图标**恒用金星**，分档只作用在数字上。
+     * 用户 12/10 第三次说明：「五角星图标颜色不要变，都使用金色的，只是数字变颜色」。
+     * 参数 v / tab 保留 —— 调用点（榜单行 / 常驻卡）都是同一个签名，删了要改四处，
+     * 而语义上「图标与星数无关」本来就该由这个函数表达。 */
+    function starTierKey(v, tab) {
+      var SA = C.ICON_ART && C.ICON_ART.enabled ? C.ICON_ART.star : null;
+      if (!SA) return null;
+      return SA.on;
+    }
+    /* 数字色。星图标关掉（美术资源缺失）时数字照样分档，不能让四档都变一个色。 */
+    function starTierInk(v, tab) {
+      var A = (C.RANK && C.RANK.starInk) || [];
+      var i = starTierIdx(v, tab);
+      return A[i] || (i === 0 ? COL.starOn : COL.starOff);
+    }
+
+    function drawStar(cx, cy, r, filled, scale, vectorOnly, imgKey, tint) {
       /* v0.85：星级换成美术星（实心 / 灰版两张）。r 仍是旧矢量的外接圆半径，
        * 所以调用点的 r=17/21 一个都不用改。vectorOnly 给结算页那四颗"星芒"用：
-       * 那是光效碎点，用五角星贴图会变成四颗小星，反而不像发光。 */
+       * 那是光效碎点，用五角星贴图会变成四颗小星，反而不像发光。
+       * v0.119：imgKey 指定具体那一档的图（榜单按星数分色）；不传时沿用 filled/off。 */
       var SA = C.ICON_ART && C.ICON_ART.enabled && !vectorOnly ? C.ICON_ART.star : null;
-      var simg = SA && env.images && env.images[filled ? SA.on : SA.off];
+      var key = imgKey || (SA ? (filled ? SA.on : SA.off) : '');
+      var simg = key && env.images && env.images[key];
       if (simg) {
         var side = r * (SA.box || 2.02) * (scale || 1);
         ctx.drawImage(simg, cx - side / 2, cy - side / 2, side, side);
@@ -5262,7 +6113,7 @@
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.closePath();
-      ctx.fillStyle = filled ? COL.starOn : COL.starOff;
+      ctx.fillStyle = tint || (filled ? COL.starOn : COL.starOff);
       ctx.fill();
       ctx.restore();
     }
@@ -6544,11 +7395,12 @@
     }
 
     /* ================= v0.21 教学绘制 =================
-     * 分两层：
+     * 分三层：
      *   ① drawTutGhost —— 画在轮廓之后、板件之前：把还没放对的标准解淡显成彩色虚影
-     *   ② drawTutTip   —— 画在板件/托盘之后：顶部一行指令 + 手势图标 + 跳过
+     *   ② drawTutStage —— v0.100：画布中央的「拼法示意」卡（分块着色 + 白手演拖/转/翻）
+     *   ③ drawTutTip   —— 画在板件/托盘之后：顶部一行指令 + 手势图标 + 跳过（右下角）
      * 分开画的理由和提示层一样：虚影要在玩家自己的板下面（不然糊住真实板件），
-     * 文字要在最上面（不然被板压住）。
+     * 文字与示意卡要在最上面（不然被板压住）。
      */
     var TUT_ICON = { drag: '拖', rot: '转', flip: '翻' };
 
@@ -6593,7 +7445,60 @@
       ctx.strokeStyle = COL.goldDeep;
       ctx.fillStyle = COL.goldDeep;
       ctx.lineWidth = Math.max(2.4, r * 0.16);
-      if (kind === 'rot') {
+      /* v0.106：图标按「这一步到底要干什么」选，不再一律画"方块→虚框"。
+       * 用户 12/4：「文字提示开头用到的图标是什么意思，用法不贴合实际需要换掉」——
+       * 那句「① 看中间的拼法，题目在左上角」配一个"把方块拖进虚线框"的图标，
+       * 说的是第二步的事，读起来对不上。现在 look=眼睛 / drag=小手 / tap=时钟。 */
+      if (kind === 'look') {
+        /* 眼睛：眼白 + 深金瞳孔 + 一点高光 —— "看这里" */
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.82, 0);
+        ctx.quadraticCurveTo(0, -r * 0.90, r * 0.82, 0);
+        ctx.quadraticCurveTo(0, r * 0.66, -r * 0.82, 0);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(255,252,244,0.95)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(2.2, r * 0.14);
+        ctx.strokeStyle = COL.goldDeep;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.02, r * 0.27, 0, Math.PI * 2);
+        ctx.fillStyle = COL.goldDeep;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-r * 0.10, -r * 0.12, r * 0.08, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.95)';
+        ctx.fill();
+      } else if (kind === 'hand' || kind === 'drag' || kind === 'snap') {
+        /* 拖：直接用用户给的那只卡通手（ic_hand.png），不再画纯色矢量剪影。
+         * v0.110：用户 12/5 图二「右上角文字提示使用的小手有问题，统一用我之前
+         * 发给你的图标」—— 旧版这条走了 drawHandPointer 的 solid 分支（纯金剪影），
+         * 画出来是一坨五指朝上的手掌，和画布上那只手完全不是一只。
+         * 锚点是食指指尖，按 r 把整手缩到约 1.6r、摆进图标圈中间。 */
+        ctx.restore();
+        var hk = r / 30;
+        drawHandPointer(cx - 10 * hk, cy - 21 * hk, r * 0.95, 1);
+        return;
+      } else if (kind === 'tap' || kind === 'wait') {
+        /* 停手等判定：小时钟（表盘 + 两根指针 + 顶部小钮） */
+        ctx.beginPath();
+        ctx.arc(0, r * 0.06, r * 0.74, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,252,244,0.95)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(2.2, r * 0.14);
+        ctx.strokeStyle = COL.goldDeep;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, r * 0.06); ctx.lineTo(0, -r * 0.42);
+        ctx.moveTo(0, r * 0.06); ctx.lineTo(r * 0.36, r * 0.24);
+        ctx.lineWidth = Math.max(2.4, r * 0.15);
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.16, -r * 0.82);
+        ctx.lineTo(r * 0.16, -r * 0.82);
+        ctx.stroke();
+      } else if (kind === 'rot') {
         /* 圆弧 + 箭头：转 */
         ctx.beginPath();
         ctx.arc(0, 0, r * 0.78, -0.5, 4.3);
@@ -6622,37 +7527,27 @@
         ctx.lineTo(-r * 0.24, -r * 0.04);
         ctx.closePath(); ctx.fill();
       } else {
-        /* 拖：一块实心方 + 箭头 + 一个虚线空框 —— 一眼就是"把它拖进框里"，
-         * 比画手指可靠（60px 见方时手指的细节全糊成一团）。
-         * 两个方块直接用 0.72r，撑满图标框；太小会缩成两个点。 */
-        var q = r * 0.72, gap = r * 0.30;
-        ctx.fillStyle = COL.gold;
-        ctx.strokeStyle = COL.goldDeep;
-        ctx.lineWidth = Math.max(2, r * 0.11);
-        rr(-gap - q, -q / 2, q, q, q * 0.2);
-        ctx.fill();
-        ctx.stroke();
-        /* 箭头：从左边方块右沿指向右边虚框左沿 */
-        var ax0 = -gap + r * 0.04, ax1 = gap - r * 0.04;
-        ctx.beginPath();
-        ctx.moveTo(ax0, 0); ctx.lineTo(ax1, 0);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(ax1 + r * 0.02, 0);
-        ctx.lineTo(ax1 - r * 0.26, -r * 0.22);
-        ctx.lineTo(ax1 - r * 0.26, r * 0.22);
-        ctx.closePath();
-        ctx.fillStyle = COL.goldDeep;
-        ctx.fill();
-        ctx.save();
-        ctx.setLineDash([q * 0.30, q * 0.24]);
-        ctx.lineWidth = Math.max(1.8, r * 0.10);
-        ctx.strokeStyle = COL.goldDeep;
-        rr(gap, -q / 2, q, q, q * 0.2);
-        ctx.stroke();
+        /* v0.106：其余情形一律用小手兜底 —— 旧的"方框拖进虚框"已经没人用，
+         * 留着只会再出现"图标在讲别的事"。v0.110 起与上面同一只 PNG 手。 */
         ctx.restore();
+        drawHandPointer(cx - 10 * (r / 30), cy - 21 * (r / 30), r * 0.95, 1);
+        return;
       }
       ctx.restore();
+    }
+
+    /* 小手该按在哪：多边形里最靠「右下」的那个顶点，朝质心收 38%。
+     * 指尖必须落在块**里面**（否则看着像指着隔壁那块），手身又要挂在块**外面**
+     * （否则整只手把这块盖住）；顶点朝质心收 38% 两头都满足。 */
+    function handAnchorOnPoly(pts) {
+      if (!pts || pts.length < 3) return [0, 0];
+      var i, vi = 0, best = -1e9;
+      for (i = 0; i < pts.length; i++) {
+        var sc = pts[i][0] + pts[i][1];        // 屏幕坐标 y 朝下：x+y 最大 = 最右下
+        if (sc > best) { best = sc; vi = i; }
+      }
+      var c = G.centroid(pts), k = 0.38;
+      return [pts[vi][0] + (c[0] - pts[vi][0]) * k, pts[vi][1] + (c[1] - pts[vi][1]) * k];
     }
 
     /* 把"这一步要用哪块"圈出来：托盘里圈板件、已经在台上就圈台上那块。
@@ -6662,6 +7557,28 @@
       var step = tutStep();
       if (!step) return;
       var p = pieceOf(step.id);
+      /* v0.106：白纸教学也要有一只手指在**真实的那块板**上。
+       * 用户 12/4：「小手示意玩家拖动的是底下的实际用到的板子」——
+       * 示意卡里那只手演的是"拖/转/翻"的动作，画布上这只才是"要你拖这块"。
+       * 指哪一块：和示意卡同一块（tutDemoIdx）；它已经放对了就顺延到第一块没放对的。
+       * 白纸模式的 tutStep 不带 id（它不点名），所以这里自己从 solution 里挑。 */
+      if (!p && state.free && state.tut) {
+        var lvF = LEVELS[state.levelIdx];
+        if (lvF && lvF.solution) {
+          var diF = state.tut.demoIdx;
+          if (diF == null) { diF = tutDemoIdx(lvF); state.tut.demoIdx = diF; }
+          var stF = lvF.solution[diF], candF = null;
+          if (stF) candF = pieceOf(stF.id);
+          if (candF && pieceSolved(candF, stF)) {
+            candF = null;
+            for (var fi = 0; fi < lvF.solution.length; fi++) {
+              var pf = pieceOf(lvF.solution[fi].id);
+              if (pf && !pieceSolved(pf, lvF.solution[fi])) { candF = pf; break; }
+            }
+          }
+          p = candF;
+        }
+      }
       if (!p) return;
       var pts = p.onBoard ? piecePolyDesign(p) : trayPoly(p);
       if (!pts || !pts.length) return;
@@ -6690,6 +7607,37 @@
       ctx.strokeStyle = 'rgba(255,159,28,' + a.toFixed(2) + ')';
       ctx.stroke();
 
+      /* v0.106：白纸教学在真实板件上按一只卡通小手（托盘里的 / 已在纸上的）。
+       * v0.110：两手改动 ——
+       *  ① 手跟着**玩家当前选中的那块板**走（用户 12/5 图三：亮着的是上面那块
+       *     绿三角，小手却压在下面那块橙板上，看着像指错了块）；
+       *  ② 指尖落在**块内部**靠外沿处（顶点朝质心收 38%），手身挂在块外 ——
+       *     旧版把指尖钉在包围盒右下角，正好是两块的交界，整只手就盖到隔壁那块上。 */
+      if (state.free) {
+        var hp = p, hpts = pts;
+        var sp = state.selId ? pieceOf(state.selId) : null;
+        if (sp && sp.id !== p.id) {
+          var lvS = LEVELS[state.levelIdx], stS = null, si;
+          if (lvS && lvS.solution) {
+            for (si = 0; si < lvS.solution.length; si++) {
+              if (lvS.solution[si].id === sp.id) { stS = lvS.solution[si]; break; }
+            }
+          }
+          /* 只跟「还没放对」的那块：已经拼好的块不需要再指 */
+          if (!stS || !pieceSolved(sp, stS)) {
+            var spts = sp.onBoard ? piecePolyDesign(sp) : trayPoly(sp);
+            if (spts && spts.length >= 3) { hp = sp; hpts = spts; }
+          }
+        }
+        var an = handAnchorOnPoly(hpts);
+        var hx = an[0], hy = an[1];
+        var canvasB = LAY.BOARD;
+        if (hy > canvasB.y + (canvasB.h || canvasB.size) - 30) hy = canvasB.y + (canvasB.h || canvasB.size) - 30;
+        drawHandPointer(hx, hy - Math.abs(Math.sin(state.time / 320)) * 6,
+          C.TUTORIAL.handSize || 40, 0.95);
+        ctx.restore();
+        return;
+      }
       /* 箭头只在"还在托盘里"时画：台上那块已经有白+金双圈，
        * 再压一个箭头反而挡住板件本身。 */
       if (p.onBoard) { ctx.restore(); return; }
@@ -6715,11 +7663,388 @@
       ctx.restore();
     }
 
+    /* ================= v0.100 教学演示卡 =================
+     * 用户反馈（12/4）：「现在的教学根本不知道在干嘛。应该在画布中央区域把图形
+     * 怎么拼的图案画出来，然后用一个白色的小手放在板件上，示意玩家把板件拖到
+     * 对应的位置并旋转、翻面；需要翻面时要提示双击板子或点翻面按钮。」
+     *
+     * 所以这一版不再是"顶上一句话 + 一个飘在半空的手指"，改成在画布中央摆一张卡：
+     *   · 卡里是这一关**标准解的分块着色图** —— 一眼看懂"这几块这样拼成这个形"；
+     *   · 留一块先不摆，白色小手把它从旁边拖到位（0~30%）、转正（30~52%）、
+     *     需要翻面时双击翻面（52~70%），最后停住亮一圈（70~100%），循环播放；
+     *   · 玩家摆到第 3 块（T.stageOnUntil）就收起；正在拖动时整张卡降透明让路。
+     * 全部画在 canvas 上：不挂热区、不改判定、不影响星级与计时。
+     */
+    function tutStageGeo(lv) {
+      var T = C.TUTORIAL, B = LAY.BOARD, i, j;
+      if (!lv || !lv.solution || !lv.solution.length) return null;
+      var w = T.stageW || 404, h = T.stageH || 336;
+      /* 卡片放在拼图区中偏右：左边要给白纸模式的题目卡（x ≤ 224）让位。 */
+      var R = {
+        x: B.x + B.size * 0.62 - w / 2,
+        y: B.y + B.size * 0.5 - h / 2,
+        w: w, h: h
+      };
+      var padX = 32, padT = 56, padB = 50;
+      var bx = 1e9, by = 1e9, bx2 = -1e9, by2 = -1e9;
+      for (i = 0; i < lv.solution.length; i++) {
+        var poly = G.toWorld(LOCAL[lv.solution[i].id], lv.solution[i]);
+        for (j = 0; j < poly.length; j++) {
+          if (poly[j][0] < bx) bx = poly[j][0];
+          if (poly[j][0] > bx2) bx2 = poly[j][0];
+          if (poly[j][1] < by) by = poly[j][1];
+          if (poly[j][1] > by2) by2 = poly[j][1];
+        }
+      }
+      if (!(bx2 > bx) || !(by2 > by)) return null;
+      var iw = w - padX * 2, ih = h - padT - padB;
+      var k = Math.min(iw / (bx2 - bx), ih / (by2 - by));
+      R.k = k;
+      R.ox = R.x + padX + (iw - (bx2 - bx) * k) / 2 - bx * k;
+      R.oy = R.y + padT + (ih - (by2 - by) * k) / 2 - by * k;
+      return R;
+    }
+
+    /* 演示哪一块：优先"需要翻面"的那块（四巧板第 1 关是 C），
+     * 其次"要转角度"的那块（七巧板第 1 关是 T2），都没有就演示第一块。
+     * 这样第 1 关需要哪种手势，演示里就一定会演到那种手势。 */
+    function tutDemoIdx(lv) {
+      var sol = (lv && lv.solution) || [], i;
+      for (i = 0; i < sol.length; i++) if (sol[i].flipped) return i;
+      for (i = 0; i < sol.length; i++) if (Math.abs(((sol[i].angle || 0) % 360)) > 5) return i;
+      return 0;
+    }
+
+    /* 白色卡通小手 —— v0.106.1 按用户给的参考图重画。
+     *
+     * 参考图（竖食指的卡通手）的识别点，逐条落到路径上：
+     *   · 食指细长、斜向右下伸，比其余三指高出一截 —— 一眼是"指"；
+     *   · 右侧三个**独立圆顶 + 深 V 指缝** = 蜷起的中指/无名指/小指。
+     *     上一版只有三个很浅的波浪、指缝没有凹下去，所以远看像"一团"而不是手；
+     *   · 左侧拇指张开、尖朝左上，和食指根之间有一个明确的 V 形凹口；
+     *   · 手掌宽、掌根圆，重心落在右下；
+     *   · 白→浅灰渐变填充 + 近黑色粗描边（上一版是棕色细边，在浅色卡纸上糊掉）。
+     *
+     * 一条闭合路径一次 fill、一次 stroke，内部不会出现"拼块裂缝"。
+     * 指尖落在 (0,0)，手背朝右下。col 给定时画纯色剪影（教学顶栏金色小图标用）。 */
+    function drawHandPointer(x, y, u, alpha, col) {
+      var a = alpha == null ? 1 : alpha;
+      if (a <= 0.01) return;
+      var k = (u || 40) / 40;          // 以 40px 为基准等比缩放
+      var solid = !!col;
+      /* v0.107：用户 12/4 第三次反馈给了这张卡通点击手的 PNG（ic_hand.png），
+       * 明确要「把你自己画出来的小手换掉」—— 图片优先，下面的手绘路径只作兜底：
+       * 资源没加载完 / 顶栏那颗纯色金色小图标（col 给定）仍走矢量。
+       *
+       * 锚点：图里食指指尖（含虚线外框）落在 (100,10) / 309×242，
+       * 手背朝右下 —— 和旧矢量口径一致，所以调用方（卡内 + 画布上）一个坐标都不用改。
+       * u=40 时整手高度取 66px（旧矢量约 64px），视觉大小几乎不变。
+       *
+       * v0.110：**不再有纯色剪影分支** —— 顶栏那颗小图标以前传 col 走矢量，
+       * 画出来是一坨五指朝上的手掌（用户 12/5 图二），和画布上这只不是一只。
+       * 现在只要图在就一律用这张 PNG，col 只留给资源没加载完时的兜底。 */
+      var handImg = env.images && env.images.ic_hand;
+      if (handImg) {
+        var hh = 66 * k, sc = hh / (handImg.height || 242), hw = handImg.width * sc;
+        ctx.save();
+        ctx.globalAlpha *= a;
+        try { ctx.drawImage(handImg, x - 100 * sc, y - 10 * sc, hw, hh); } catch (e) {}
+        ctx.restore();
+        return;
+      }
+      ctx.save();
+      ctx.globalAlpha *= a;
+      ctx.translate(x, y);
+      ctx.rotate(-0.07);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      function path() {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);                                                     // 指尖
+        ctx.bezierCurveTo(4.2 * k, 0.5 * k, 6.4 * k, 4 * k, 7 * k, 10 * k);    // 指尖圆头
+        ctx.lineTo(11 * k, 29 * k);                                           // 食指右壁（斜向右下）
+        ctx.quadraticCurveTo(12 * k, 33 * k, 14.5 * k, 27.5 * k);             // 食指根的 V 谷
+        ctx.quadraticCurveTo(16 * k, 17 * k, 20.5 * k, 17 * k);               // 中指圆顶
+        ctx.quadraticCurveTo(25 * k, 17 * k, 25 * k, 25 * k);
+        ctx.quadraticCurveTo(25 * k, 29 * k, 27.5 * k, 26 * k);               // 中/无名指 V 谷
+        ctx.quadraticCurveTo(29 * k, 16 * k, 33 * k, 16 * k);                 // 无名指圆顶
+        ctx.quadraticCurveTo(37.5 * k, 16 * k, 37.5 * k, 24 * k);
+        ctx.quadraticCurveTo(37.5 * k, 28 * k, 40 * k, 25 * k);               // 无名/小指 V 谷
+        ctx.quadraticCurveTo(41.5 * k, 19 * k, 44.5 * k, 19.5 * k);           // 小指圆顶
+        ctx.quadraticCurveTo(48 * k, 20.5 * k, 47.5 * k, 30 * k);
+        ctx.quadraticCurveTo(49.5 * k, 44 * k, 45 * k, 54 * k);               // 手掌右缘
+        ctx.quadraticCurveTo(41 * k, 61 * k, 32 * k, 62 * k);                 // 掌根圆角
+        ctx.quadraticCurveTo(20 * k, 64 * k, 12 * k, 58.5 * k);               // 掌根底
+        ctx.lineTo(8 * k, 47 * k);                                            // 手掌左壁
+        ctx.quadraticCurveTo(-1 * k, 46 * k, -5 * k, 41 * k);                 // 拇指下缘
+        ctx.quadraticCurveTo(-13 * k, 37 * k, -13.5 * k, 32 * k);             // 拇指尖（朝左上）
+        ctx.quadraticCurveTo(-14 * k, 27 * k, -6 * k, 26 * k);                // 拇指上缘
+        ctx.quadraticCurveTo(1 * k, 25.5 * k, 0 * k, 29.5 * k);               // 食指/拇指 V 凹口
+        ctx.quadraticCurveTo(-1 * k, 26 * k, -3.5 * k, 24 * k);               // 回到食指左壁
+        ctx.lineTo(-4.5 * k, 11 * k);
+        ctx.bezierCurveTo(-5.2 * k, 4 * k, -4 * k, 0, 0, 0);                  // 指尖圆头（左）
+        ctx.closePath();
+      }
+
+      if (solid) {
+        path();
+        ctx.fillStyle = col;
+        ctx.fill();
+      } else {
+        ctx.save();
+        ctx.shadowColor = 'rgba(40,32,20,0.26)';
+        ctx.shadowBlur = 7 * k;
+        ctx.shadowOffsetY = 3 * k;
+        path();
+        var grd = ctx.createLinearGradient(-12 * k, 0, 40 * k, 62 * k);
+        grd.addColorStop(0, '#ECEEF0');
+        grd.addColorStop(0.45, '#F7F8F9');
+        grd.addColorStop(1, '#FFFFFF');
+        ctx.fillStyle = grd;
+        ctx.fill();
+        ctx.restore();
+        path();
+        ctx.lineWidth = Math.max(2, 2.8 * k);
+        ctx.strokeStyle = 'rgba(38,38,40,0.94)';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawTutStage(lv) {
+      if (!state.tut || !lv) return;
+      var T = C.TUTORIAL;
+      /* v0.106：不再按「摆了几块」收起 —— 用户 12/4：
+       * 「拼法示意不能消失掉，需要玩家按照拼法示意拼接通关才消失，或者点击跳过教学」。
+       * 收场只剩两条路：通关（state.tut 随之清掉）或点「跳过教学」（tutSkip）。
+       * 遮挡问题用透明度解决：动手后 0.62、拖动中 0.42。 */
+      var R = state.tut.geo;
+      if (R === undefined) { R = tutStageGeo(lv); state.tut.geo = R; }
+      if (!R || !lv.solution || !lv.solution.length) return;
+      var sol = lv.solution, i, j;
+      var di = state.tut.demoIdx;
+      if (di == null) { di = tutDemoIdx(lv); state.tut.demoIdx = di; }
+      var demo = sol[di];
+      if (!demo) return;
+
+      /* 玩家开始动手后整张卡退到半透明；按下拖动时再退一档，别挡住手上的反馈 */
+      var cardA = state.steps >= 3 ? 0.5 : (state.steps >= 1 ? 0.66 : 1);
+      if (state.drag) cardA *= 0.55;
+      if (cardA <= 0.03) return;
+
+      var per = T.demoMs || 4200;
+      var ph = (state.time % per) / per;
+      var ease = G.easeOutCubic;
+      var pDrag = ease(Math.min(1, ph / 0.30));
+      var pRot = Math.min(1, Math.max(0, (ph - 0.30) / 0.22));
+      var pFlip = Math.min(1, Math.max(0, (ph - 0.52) / 0.18));
+      var done = ph >= 0.70;
+
+      ctx.save();
+      ctx.globalAlpha *= cardA;
+      /* v0.106：玩家摆起来以后卡片让路 —— 缩一档并靠到拼图区右上角。
+       * 用户要求示意卡「不能消失」，但原尺寸挂在画布正中会一直压着拼图区，
+       * 所以用「缩小 + 靠边」而不是「收起」：摆第 1 块后缩到 82%，第 3 块后 66%。 */
+      if (state.steps >= 2) {
+        var scCard = state.steps >= 3 ? 0.66 : 0.82;
+        var BC = LAY.BOARD;
+        var ccx0 = R.x + R.w * 0.5, ccy0 = R.y + R.h * 0.5;
+        var ttx = BC.x + BC.size - R.w * scCard * 0.5 - 14;
+        var tty = R.y + R.h * scCard * 0.5 + (state.steps >= 3 ? 8 : 0);
+        ctx.translate(ttx, tty);
+        ctx.scale(scCard, scCard);
+        ctx.translate(-ccx0, -ccy0);
+      }
+
+      /* ---- 卡片底 ---- */
+      ctx.save();
+      ctx.shadowColor = 'rgba(74,50,20,0.18)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      rr(R.x, R.y, R.w, R.h, 26);
+      ctx.fillStyle = state.darkUi ? 'rgba(24,30,40,0.94)' : 'rgba(255,252,244,0.96)';
+      ctx.fill();
+      ctx.restore();
+      rr(R.x, R.y, R.w, R.h, 26);
+      ctx.setLineDash([9, 7]);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(214,164,68,0.60)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      /* 标题：左边写"拼法示意"，右边挂一个小提示 */
+      text('拼法示意', R.x + 26, R.y + 32, 22, COL.textSub, 'left', '600');
+      text('照着摆', R.x + R.w - 26, R.y + 32, 20, 'rgba(150,124,78,0.9)', 'right', '500');
+
+      /* ---- 落点虚线（演示块该去的地方） ---- */
+      var slotPoly = G.toWorld(LOCAL[demo.id], demo);
+      ctx.beginPath();
+      for (j = 0; j < slotPoly.length; j++) {
+        var sx = R.ox + slotPoly[j][0] * R.k, sy = R.oy + slotPoly[j][1] * R.k;
+        if (j === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.setLineDash([8, 7]);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = 'rgba(255,159,28,0.55)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(255,196,92,0.10)';
+      ctx.fill();
+
+      /* ---- 已经摆好的块（除演示块以外，全部按标准解就位） ---- */
+      for (i = 0; i < sol.length; i++) {
+        if (i === di) continue;
+        var poly = G.toWorld(LOCAL[sol[i].id], sol[i]);
+        ctx.beginPath();
+        for (j = 0; j < poly.length; j++) {
+          var px = R.ox + poly[j][0] * R.k, py = R.oy + poly[j][1] * R.k;
+          if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = DS.pieces[sol[i].id].color;
+        ctx.globalAlpha = cardA * 0.92;
+        ctx.fill();
+        ctx.globalAlpha = cardA;
+        /* 用自身颜色再描 2.6 的边：标准解各块之间本来留着 1~2 单位的判定缝，
+         * 缩到 340 宽的卡里就是一道白线，看起来像"没拼严"。同色描边把缝吃掉，
+         * 整张图先读成"一个完整图形"，块与块的界线交给色差去分。 */
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = DS.pieces[sol[i].id].color;
+        ctx.stroke();
+      }
+
+      /* ---- 演示块：拖动 → 转正 → 翻面 ---- */
+      var ang = (demo.angle || 0) - 46 * (1 - pRot);
+      var flipOn = !!demo.flipped && pFlip >= 0.5;
+      var fx = 1;
+      if (demo.flipped && ph > 0.52) fx = Math.abs(pFlip * 2 - 1);
+      var dpts = G.toWorld(LOCAL[demo.id], {
+        x: demo.x, y: demo.y, angle: ang, flipped: flipOn
+      });
+      var cx = 0, cy = 0;
+      for (j = 0; j < dpts.length; j++) {
+        dpts[j][0] = R.ox + dpts[j][0] * R.k;
+        dpts[j][1] = R.oy + dpts[j][1] * R.k;
+        cx += dpts[j][0]; cy += dpts[j][1];
+      }
+      cx /= dpts.length; cy /= dpts.length;
+      var offX = -128 * (1 - pDrag), offY = 104 * (1 - pDrag);
+      var bMinX = 1e9, bMaxX = -1e9, bMaxY = -1e9;
+      ctx.beginPath();
+      for (j = 0; j < dpts.length; j++) {
+        var qx = cx + (dpts[j][0] - cx) * fx + offX;
+        var qy = dpts[j][1] + offY;
+        if (qx < bMinX) bMinX = qx;
+        if (qx > bMaxX) bMaxX = qx;
+        if (qy > bMaxY) bMaxY = qy;
+        if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+      }
+      ctx.closePath();
+      ctx.fillStyle = DS.pieces[demo.id].color;
+      ctx.fill();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.stroke();
+
+      /* 旋转提示：拖动结束后在块外面画一圈箭头 */
+      if (ph >= 0.30 && ph < 0.54) {
+        var rr2 = Math.max(46, R.k * 60);
+        ctx.beginPath();
+        ctx.arc(cx + offX, cy + offY, rr2, -0.6, 4.3);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(214,150,44,0.9)';
+        ctx.stroke();
+        var ax = cx + offX + Math.cos(-0.6) * rr2, ay = cy + offY + Math.sin(-0.6) * rr2;
+        ctx.beginPath();
+        ctx.moveTo(ax - 11, ay - 2);
+        ctx.lineTo(ax + 5, ay + 7);
+        ctx.lineTo(ax + 1, ay - 11);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(214,150,44,0.95)';
+        ctx.fill();
+      }
+
+      /* 翻面提示：两圈扩散涟漪 + 双向箭头，读作"双击" */
+      if (demo.flipped && ph >= 0.52 && ph < 0.72) {
+        for (var kk = 0; kk < 2; kk++) {
+          var q2 = (pFlip * 2 + kk * 0.5) % 1;
+          ctx.save();
+          ctx.globalAlpha = cardA * (1 - q2) * 0.7;
+          ctx.beginPath();
+          ctx.arc(cx + offX, cy + offY, 22 + q2 * 44, 0, Math.PI * 2);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(255,159,28,0.95)';
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.strokeStyle = 'rgba(120,96,56,0.75)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + offX - 34, cy + offY - 30); ctx.lineTo(cx + offX + 34, cy + offY - 30);
+        ctx.moveTo(cx + offX + 34, cy + offY + 30); ctx.lineTo(cx + offX - 34, cy + offY + 30);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /* 完成：块外面亮一圈金光，说明"摆到这样就对了" */
+      if (done) {
+        var pulse = 0.55 + 0.45 * Math.sin((ph - 0.70) / 0.30 * Math.PI * 2);
+        ctx.save();
+        ctx.globalAlpha = cardA * (0.35 + 0.45 * pulse);
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(30, R.k * 52), 0, Math.PI * 2);
+        ctx.lineWidth = 3.4;
+        ctx.strokeStyle = 'rgba(214,164,68,0.95)';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      /* ---- 白色小手 ---- */
+      /* v0.106：指尖压在**演示块的右下檐**，手背朝右下伸到块外。
+       * 旧版是「块质心 + (20,22)」，块大的时候手正好落在块中央，
+       * 把演示块整个盖住 —— 玩家看不到"这块长什么样"，也不像在拖。 */
+      /* 别让手压到底部那条说明药丸（它在卡底 46px 处），也别伸出卡外 */
+      var hx = Math.max(R.x + 30, Math.min(bMaxX - 6, R.x + R.w - 30));
+      var hy = Math.min(bMaxY + 4, R.y + R.h - 116);
+      var handA = 1;
+      if (ph < 0.04) handA = ph / 0.04;
+      if (ph > 0.96) handA = Math.max(0, (1 - ph) / 0.04);
+      if (ph < 0.72) drawHandPointer(hx, hy, T.handSize || 27, handA);
+
+      /* ---- 说明文字：跟着演示进度换，一句话讲清当前这一步 ---- */
+      var capL1 = '按住板子，拖到虚线处';
+      var capL2 = '拖住小圆点，把板子转正';
+      var capL3 = demo.flipped ? '要翻面：双击板子，或点下方翻面按钮' : '位置和角度对上就吸住';
+      var capL4 = '这一关就是这样拼';
+      var cap = ph < 0.30 ? capL1 : ph < 0.52 ? capL2 : ph < 0.70 ? capL3 : capL4;
+      var capW = R.w - 40;
+      var fs = 22;
+      ctx.font = font(fs, '600');
+      var cw = meas(cap);
+      while (cw > capW && fs > 16) {
+        fs -= 1;
+        ctx.font = font(fs, '600');
+        cw = meas(cap);
+      }
+      ctx.save();
+      rr(R.x + 18, R.y + R.h - 46, R.w - 36, 34, 17);
+      ctx.fillStyle = state.darkUi ? 'rgba(46,54,66,0.85)' : 'rgba(255,246,228,0.95)';
+      ctx.fill();
+      ctx.restore();
+      text(cap, R.x + R.w / 2, R.y + R.h - 29, fs, state.darkUi ? '#F6E7C8' : '#7A5A22', 'center', '600');
+
+      ctx.restore();
+    }
+
     function drawTutTip(lv) {
       var T = C.TUTORIAL, B = LAY.BOARD;
       var step = tutStep();
       var txt = step ? step.text : '拼好了，点「下一关」继续';
-      var kind = step ? step.kind : 'drag';
+      /* v0.106：图标看 step.demo（look/hand/tap/rot/flip），不再一律按 kind。 */
+      var kind = step ? (step.demo || step.kind) : 'hand';
 
       /* 指令一行：图标 + 文字整体居中，文字过长时降字号兜底。
        * v0.66：白纸模式的左上角挂着题目卡（200×230），指令条不能再按整幅居中 ——
@@ -6764,19 +8089,17 @@
       /* v0.28：教学文字压在固定浅色提示条上，深色特效下也要用深色墨，避免白字白底 */
       text(txt, gx + iconW, gy, size, inkOnCard(false), 'left', '600');
 
-      /* 跳过：一行小字（教学是一次性的，必须留出口）。
-       * v0.66：白纸模式的纸比旧版高（1132 vs 734），右下角正好是摊放带 ——
-       * 板就摊在那儿，小字会被压住。改为挂在指令条的下一行右端（同一条空当），
-       * 既跟着指令走，也永远不落在拼图区或摊放带上。 */
-      var sx, sy;
-      if (state.free) {
-        var Q3 = C.FREE.qcard || { dx: 16, w: 200 };
-        sy = gy + 46;
-        sx = B.x + B.size - 90 - T.skipW / 2;
-      } else {
-        sx = B.x + B.size - T.skipW / 2 - 12;
-        sy = B.y + B.size - 34;
-      }
+      /* 跳过：用户 12/4 明确要求「跳过教学的文字放到画布右下角」。
+       * 之前两种模式各挂各的（白纸模式挂在指令条下一行），位置飘忽、还压在题目卡边上。
+       * 现在统一钉在**卡纸右下角**（进度条下方那条空白带），离拼图区和散放带都远，
+       * 底下垫一层半透明纸色药丸，板件滑过去也读得清。 */
+      var sx = B.x + B.size - T.skipW / 2 - 26;
+      var sy = B.bottom - 40;
+      ctx.save();
+      rr(sx - T.skipW / 2 - 8, sy - 24, T.skipW + 16, 48, 24);
+      ctx.fillStyle = state.darkUi ? 'rgba(12,18,28,0.42)' : 'rgba(255,255,255,0.55)';
+      ctx.fill();
+      ctx.restore();
       text(T.skipText, sx, sy, 22, inkOnCard(true), 'center', '500');
       ctx.save();
       ctx.strokeStyle = 'rgba(122,138,156,0.55)';
@@ -6786,6 +8109,29 @@
       ctx.stroke();
       ctx.restore();
       addHit(sx, sy, T.skipW, 72, 'tut_skip');
+
+      /* v0.99 第一版：三步进度圆点。让"这是一套有顺序的玩法"看得见，
+       * 而不是一句会突变的话。画在指令条正下方，跳过在右端，互不遮挡。 */
+      if (step && step.total && step.stage) {
+        var n = step.total, gap = T.dotGap || 30, rdot = T.dotR || 7;
+        var dx0 = gx + groupW / 2 - (n - 1) * gap / 2;
+        var dy0 = gy + 33;
+        for (var di = 0; di < n; di++) {
+          var cur = (di + 1) === step.stage;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(dx0 + di * gap, dy0, cur ? rdot + 1 : rdot, 0, Math.PI * 2);
+          ctx.fillStyle = cur ? COL.goldDeep : 'rgba(122,138,156,0.30)';
+          ctx.fill();
+          ctx.restore();
+          /* v0.106：圆点可点 —— 玩家自己切到想看的那一步。
+           * 热区不能走 addHit：它有 88×88 的下限，三个点间距才 30，
+           * 三块热区会互相覆盖，点左边那颗实际打在最右那颗上（这就是"切换不到"）。
+           * 这里按间距直接开三条窄热区，宽 = 间距 - 2。 */
+          hits.push({ x: dx0 + di * gap - gap / 2 + 1, y: dy0 - 21, w: gap - 2, h: 42,
+            id: 'tut_dot_' + (di + 1), kind: 'btn' });
+        }
+      }
     }
 
     /* ---------------- 对局页 ---------------- */
@@ -6815,6 +8161,48 @@
     /* v0.70：题目剪影只走这一条绘制路径 —— 小图和大图共用同一组已查板件。
      * 旧版大图只认 state.qhint.id，点题目卡放大时 id=null，刚钉住的板就"消失"了。
      * opt.highlight = 本次浮层新查的板（脉冲圈只给它）；opt.pulse = 是否画脉冲。 */
+    /* ---- v0.106：剪影块间的缝宽 ---- */
+    /* 点到线段距离（世界坐标），只给 seamGapWorld 用 */
+    function ptSegDist(px, py, ax, ay, bx, by) {
+      var vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+      var L = vx * vx + vy * vy;
+      var t = L ? (wx * vx + wy * vy) / L : 0;
+      t = t < 0 ? 0 : (t > 1 ? 1 : t);
+      var dx = px - (ax + vx * t), dy = py - (ay + vy * t);
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    /* 标准解里「贴在一起的两块」之间最宽的那道缝（世界单位）。
+     *
+     * 为什么要量它：剪影是「7 块各自 closePath 后一次 fill」拼出来的，
+     * 题库里同一关相邻两块的坐标本来就差 4~6 个单位（不是严格共边），
+     * 缩到 200px 的挂卡上是一道 0.1~0.5px 的浅线，几乎看不见；
+     * 但题目放大浮层把图案放到 470px 宽（sc≈0.7），同一道缝就有 3.2px ——
+     * 用户 12/4 第 60 关「托盘」截图里的白线就是它。
+     * 所以同色描边的宽度不能写死 2.4px，要按「缝在屏幕上的实际像素」给。 */
+    function seamGapWorld(ps) {
+      var n = ps.length, i, j, k, m, best = 0;
+      var near = 0.15 * unitPx();          // 只有贴在一起的两块才算缝
+      for (i = 0; i < n; i++) {
+        if (!ps[i] || ps[i].length < 3) continue;
+        for (j = i + 1; j < n; j++) {
+          if (!ps[j] || ps[j].length < 3) continue;
+          var A = ps[i], B = ps[j], dmin = 1e9;
+          for (k = 0; k < A.length; k++) {
+            var a0 = A[k], a1 = A[(k + 1) % A.length];
+            for (m = 0; m < B.length; m++) {
+              var b0 = B[m], b1 = B[(m + 1) % B.length];
+              var d1 = ptSegDist(a0[0], a0[1], b0[0], b0[1], b1[0], b1[1]);
+              var d2 = ptSegDist(b0[0], b0[1], a0[0], a0[1], a1[0], a1[1]);
+              if (d1 < dmin) dmin = d1;
+              if (d2 < dmin) dmin = d2;
+            }
+          }
+          if (dmin < near && dmin > best) best = dmin;
+        }
+      }
+      return best;
+    }
+
     function paintQuestion(lv, ps, ccx, ccy, sc, mcx, mcy, opt) {
       opt = opt || {};
       var pins = pinnedIds(), hi = opt.highlight || null;
@@ -6837,6 +8225,25 @@
       }
       ctx.fillStyle = opt.base || '#D9E3F0';
       ctx.fill();
+      /* v0.102：同色描边把块缝盖掉。
+       * 剪影是「7 块各自 closePath 后一次 fill」拼出来的，块与块之间只要差 1~2 个单位，
+       * 卡纸色就会从那道缝里透出来 —— 缩到 200px 宽的挂卡上就是一条浅色细线
+       *（用户 12/3：「羊这一关题目的图案中有白色的线条，漏题了」）。
+       * 与其去逐关修 7 块之间的几何缝（103 关都可能有），不如用同一支笔沿每块边描一圈，
+       * 缝两侧各盖 1.2px，任何关都不会再露底；外沿也只胖 1.2px，肉眼无感。
+       *
+       * v0.106：宽度改成**按缝的屏幕像素**自适应。用户 12/4 第 60 关「托盘」：
+       * 放大浮层 sc≈0.72，那一关相邻块差 4.5 个单位 → 缝在屏幕上有 3.2px，
+       * 而这里写死 2.4px（两侧各 1.2px），中间还剩 0.8px 露底色 —— 就是截图里那道白线。
+       * 现在 lineWidth = 缝宽(px) + 1.6 的余量，并夹在 [2.4, 9]：
+       *   · 挂卡 sc≈0.25 → 缝 0.1~1.1px，仍走 2.4 的下限，观感与之前完全一样；
+       *   · 放大浮层 sc≈0.7 → 3.2px 的缝给 4.8px 描边，两侧各盖 2.4px，缝彻底消失。
+       * 外沿会跟着胖 2px 左右，同色、又在浅底上，看不出来（用户要的是「别露缝」）。 */
+      var gapPx = seamGapWorld(ps) * sc;
+      ctx.strokeStyle = opt.base || '#D9E3F0';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2.4, Math.min(9, gapPx + 1.6));
+      ctx.stroke();
       ctx.restore();
 
       function drawMarked(id, pulse) {
@@ -6985,8 +8392,12 @@
     }
 
     /* 差异图：红 = 你多拼出去的，蓝 = 题目有而你没盖住的。
-     * 一张图胜过全部文案 —— 文字永远说不清「哪里不对」。 */
+     * 一张图胜过全部文案 —— 文字永远说不清「哪里不对」。
+     * v0.97：默认关掉（FREE.diffOverlay = false）。用户 12/3 圈着拼图正中间那片淡蓝说
+     * 「画布中间也不要出现这种图案的印子，很影响拼图」—— 它铺在玩家正要摆的位子上，
+     * 比文案更碍事。函数与 buildDiffRects 都留着，开关拨回 true 即恢复。 */
     function drawFreeDiff() {
+      if (C.FREE.diffOverlay === false) return;
       if (!state.free || state.diffT <= 0 || !state.diffRects || !state.diffRects.length) return;
       var a = Math.min(1, state.diffT / 320);
       ctx.save();
@@ -7004,6 +8415,107 @@
         if (r.k !== 2) continue;
         ctx.fillRect(r.x, r.y, Math.max(r.w, 0.9), Math.max(r.h, 0.9));
       }
+      ctx.restore();
+    }
+
+    /* ---------- v0.97 通关红勾（v0.98 默认关闭，代码整套保留） ----------
+     * 来由：用户 12/3 要「先在画布上打一个红勾勾配上 yes 的音效再弹窗」，
+     * 同一天又改口「通关红勾去掉吧，保留音效就好了」。
+     * 所以这里是 `WIN_CHECK.on === false` 时**一进门就 return**，只关视觉不删逻辑；
+     * 把 on 拨回 true，下面这一整套（位置 / 一笔画 / 白打底）与 v0.97 逐帧一致。
+     *
+     * 拨回 true 时的三个决定（留着备忘）：
+     *   ① **一笔画**，不是两段各自淡入 —— 按两段折线总长推进取当前终点，
+     *      看起来才是「有只手在纸上打勾」。缓动用 easeOutCubic：起笔慢、收笔利落。
+     *   ② **白色打底**再压红线。作品是红/橙/紫的时候纯红勾会糊进色块里；
+     *      白描边把勾从作品上「抠」出来，剪纸感也更像作业本上的那支红笔。
+     *   ③ 位置取**已上板件的并集包围盒中心**，再夹回卡纸内。
+     *      写死画布中心的话，作品偏上时勾会飘在下面一片空白处，像盖错了章。
+     */
+    function drawWinCheck() {
+      var W = C.WIN_CHECK || {};
+      if (W.on === false || !state.win || !state.pieces) return;
+      var t = state.win.t - (W.delay || 0);
+      if (t <= 0) return;
+      var u = Math.min(1, t / (W.stroke || 340));
+      var eu = G.easeOutCubic(u);
+
+      /* 作品包围盒（设计坐标）→ 中心 → 夹回卡纸 */
+      var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, any = false;
+      for (var i = 0; i < state.pieces.length; i++) {
+        var pc = state.pieces[i];
+        if (!pc.onBoard) continue;
+        var dp = piecePolyDesign(pc);
+        for (var q = 0; q < dp.length; q++) {
+          if (dp[q][0] < bx0) bx0 = dp[q][0];
+          if (dp[q][0] > bx1) bx1 = dp[q][0];
+          if (dp[q][1] < by0) by0 = dp[q][1];
+          if (dp[q][1] > by1) by1 = dp[q][1];
+          any = true;
+        }
+      }
+      if (!any) return;
+      var S = W.size || 210;
+      var cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+      var B = LAY.BOARD, pad = S * 0.62;
+      cx = Math.max(B.x + pad, Math.min(B.x + B.size - pad, cx));
+      cy = Math.max(B.y + pad, Math.min(B.y + B.h - pad, cy));
+
+      /* 勾的三个点（相对中心，宽 = S、高 ≈ 0.72S） */
+      var ax = -0.50 * S, ay = 0.06 * S;
+      var bx = -0.14 * S, by = 0.40 * S;
+      var ex = 0.50 * S, ey = -0.36 * S;
+      var L1 = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+      var L2 = Math.sqrt((ex - bx) * (ex - bx) + (ey - by) * (ey - by));
+      var d = eu * (L1 + L2);
+      var px, py;
+      if (d <= L1) {
+        var f1 = L1 > 0 ? d / L1 : 1;
+        px = ax + (bx - ax) * f1; py = ay + (by - ay) * f1;
+      } else {
+        var f2 = L2 > 0 ? (d - L1) / L2 : 1;
+        px = bx + (ex - bx) * f2; py = by + (ey - by) * f2;
+      }
+
+      /* 落笔瞬间轻微「弹」一下：0.92 → 1.02 → 1，幅度小到不晃眼，但有手感 */
+      var pop = u < 1 ? 1 + 0.05 * Math.sin(u * Math.PI) : 1;
+
+      /* 结算面板压上来之后，勾在 220ms 内淡掉 —— 它是「打在作品上的章」，
+       * 面板盖住作品之后还留着，会在卡片下方露出一截红线，看着像没擦干净。
+       * 面板本身不透明遮挡大半，这 220ms 的收尾肉眼基本看不到跳变。 */
+      var fadeOut = 1;
+      if (state.overlay === 'result') {
+        fadeOut = Math.max(0, 1 - (state.resT || 0) / 220);
+        if (fadeOut <= 0) return;
+      }
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, t / 90) * fadeOut;
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.05);
+      ctx.scale(pop, pop);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      function strokePath() {
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        if (d > L1) ctx.lineTo(bx, by);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      }
+
+      /* ① 纸白打底（带一点投影，像笔压进纸里） */
+      shadow(16, 5, 'rgba(90,40,24,0.26)');
+      ctx.strokeStyle = W.halo || 'rgba(255,255,255,0.94)';
+      ctx.lineWidth = W.haloW || 38;
+      strokePath();
+      noShadow();
+
+      /* ② 红笔本体：上浅下深一点点，避免一整条死红 */
+      ctx.strokeStyle = W.color || '#E23B2E';
+      ctx.lineWidth = W.lineW || 24;
+      strokePath();
       ctx.restore();
     }
 
@@ -7355,22 +8867,81 @@
       }
 
       /* 提示文字（v0.9）：原来画在进度条下方，托盘上移后那里没位置了，
-       * 改成棋盘下沿的轻量 toast（深底白字），压住作品也不碍事，1.5s 自己消失。 */
+       * 改成轻量 toast（深底白字），1.5s 自己消失。
+       * v0.95：位置从「棋盘下沿（890）」提到「盘面上部（LAY.MSG.y = 520）」——
+       * 用户截图指着它说「提示挪到上面去」：它原来正好压在拼图作品的下方，
+       * 读起来像在给作品做注脚，而且挡住了作品下沿。520 是题目卡底 476 与
+       * 拼图区顶之间的空白带，既压不到题目卡，也离作品有距离。
+       * v0.93：toast 右边可以挂一条 tips（state.msgTag）—— 当时用来放
+       * 「拼错不用减3秒」；v0.95 扣时全局取消，那条小尾巴已置空，
+       * 绘制分支保留（以后挂别的小条直接填 FREE.lastStepTag 之类即可）。
+       * 两条一起居中：主条不是单独居中、tip 也不是绝对定位，这样文案长短变化时
+       * 整组不跑偏；tip 竖向比主条矮 16px、整体居中，读起来像主条拖出来的一个小尾巴。 */
       if (state.msgT > 0) {
         var alpha = Math.min(1, state.msgT / 400);
         ctx.save();
         ctx.globalAlpha = alpha;
+        var my = (LAY.MSG && LAY.MSG.y != null) ? LAY.MSG.y
+          : (LAY.BOARD.y + LAY.BOARD.size - 60);
         ctx.font = font(26, '500');
         var mw = (ctx.measureText ? meas(state.msg) : 200) + 52;
-        var my = LAY.BOARD.y + LAY.BOARD.size - 60;
-        rr(C.DESIGN.w / 2 - mw / 2, my - 27, mw, 54, 27);
+        var tag = state.msgTag || '';
+        var tw = 0, tw2 = 0, tagGap = 10, tagH = 38;
+        if (tag) {
+          ctx.font = font(19, '600');
+          tw2 = (ctx.measureText ? meas(tag) : 120);
+          tw = tw2 + 30;
+        }
+        var groupW = mw + (tag ? tagGap + tw : 0);
+        var gx = (C.DESIGN.w - groupW) / 2;
+        /* v0.95：提示条上移后与「挂式题目卡」同高（卡 246~476、提示 333~387），
+         * 硬居中会被卡右边缘切掉一角。纵向相交时就改在「卡右侧 → 纸右边」
+         * 这段里居中；文案太长、这段放不下（rx−lx < groupW）就退回居中，
+         * 宁可压一角也不能把字挤出屏幕。 */
+        if (state.free) {
+          var QH2 = C.FREE.qcard;
+          if (QH2) {
+            var qR = LAY.BOARD.x + QH2.dx + QH2.w;
+            var qT = LAY.BOARD.y + QH2.dy, qB = qT + QH2.h;
+            if (my + 27 > qT && my - 27 < qB && gx < qR + 36) {
+              /* 36 不是 12：题目卡带边框和投影，视觉占位比 qcard.w 宽一截；
+               * 而且卡片是在 toast 之后画的（它「挂在纸上」），压上来会切掉提示条左端
+               * 一两个字 —— 七巧板那种长文案实测就是这个效果，所以净空给足。
+               *
+               * 两个分支都要：
+               *   · 放得下（短文案）→ 在卡右侧这段里居中，视觉最自然；
+               *   · 放不下（v0.95 那版「三角形 不在这里，搬到它该在的位置」实测 472 > 466，
+               *     净空只有 466）→ **右对齐**，宁可右沿贴到纸边，
+               *     也不能让它退回硬居中被卡片切掉半个字（v0.95 第一版就栽在这）。
+               *     v0.97 文案砍半后这类超长句基本不会再来，但兜底分支留着：
+               *     以后再加新文案（比如带块名 + 方向的组合句）仍然受保护。 */
+              var lx0 = qR + 36, rx0 = C.DESIGN.w - 24;
+              gx = (groupW <= rx0 - lx0) ? lx0 + (rx0 - lx0 - groupW) / 2
+                : Math.max(lx0 - 20, rx0 - groupW);
+            }
+          }
+        }
+        rr(gx, my - 27, mw, 54, 27);
         ctx.fillStyle = 'rgba(96,64,32,0.82)';
         ctx.fill();
-        text(state.msg, C.DESIGN.w / 2, my, 26, '#FFFFFF', 'center', '500');
+        text(state.msg, gx + mw / 2, my, 26, '#FFFFFF', 'center', '500');
+        if (tag) {
+          /* tip：暖金底 + 深棕字（与木牌/巧币同一族），描边压住底下的作品 */
+          var tx = gx + mw + tagGap;
+          rr(tx, my - tagH / 2, tw, tagH, tagH / 2);
+          ctx.fillStyle = 'rgba(255,213,120,0.96)';
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = 'rgba(176,111,12,0.55)';
+          ctx.stroke();
+          text(tag, tx + tw / 2, my + 1, 19, '#6B3D0B', 'center', '600');
+        }
         ctx.restore();
       }
 
-      /* v0.21 教学：指令行 + 跳过（画在板件/托盘之上，不吞拖动 —— 只有「跳过」挂热区） */
+      /* v0.100 教学演示卡：画在板件之上、指令条之下 —— 不吞热区，
+       * 只把「这几块怎么拼」连同白手拖、转、翻的动作用一张卡演清楚。 */
+      if (state.tut) drawTutStage(lv);
       if (state.tut) drawTutTip(lv);
 
       /* v0.66：挂式题目卡画在最上层 —— 它物理上「挂在纸上」，
@@ -7440,6 +9011,11 @@
       if (state.flower && !state.reduceMotion) {
         drawPetalScene(state.flower.t, !!state.lowFps);
       }
+
+      /* 通关红勾（v0.98 默认关闭，见 C.WIN_CHECK.on）。
+       * 留在最后一层（花瓣之后、结算面板之前）是为了「拨回 true 就恢复原样」：
+       * 面板由 render 在 renderPlay 之后才画，顺序天然是「先看到勾、再被面板压住」。 */
+      drawWinCheck();
     }
 
     function drawPolyPiece(pts, def, opts) {
@@ -8111,12 +9687,22 @@
       cardBox(cx - w / 2, cy - h / 2, w, h, r);
     }
 
-    /* v0.8：把某关的成品按解算结果画成彩色图案（等比缩放进 maxSide 方框）
-     * 结算页不再只报「拼好了」，而是把玩家刚拼出的形状原样展示出来。 */
-    function drawSolved(lv, cx, cy, maxSide, k) {
+    /* v0.8：把成品画成彩色图案（等比缩放进 maxSide 方框）。
+     * v0.94：**画玩家自己拼的那一副**，不再画解库里的标准解。
+     *
+     * 用户 12 月 3 日：图都拼完了，弹窗里的成品图「和我拼的也不一样」——
+     * 像是游戏自己拿官方解填上去的。原来的实现确实读的是 lv.solution，
+     * 一旦判定放过了「同剪影、不同切分」的合法另一种拼法（v0.84 允许），
+     * 弹窗就会画出另一副样子，玩家读成「你在糊弄我」。
+     * 现在由 win() 当场快照每块板的 id/x/y/角度/翻面（state.result.pose），
+     * 结算图按快照重画 —— 玩家拼成什么样，结算就长什么样。
+     * 快照缺失（老存档 / 异常路径）才退回解库。 */
+    function drawSolved(lv, cx, cy, maxSide, k, pose) {
+      var src = (pose && pose.length) ? pose : lv.solution;
       var polys = [], i, j, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-      for (i = 0; i < lv.solution.length; i++) {
-        var st = lv.solution[i];
+      for (i = 0; i < src.length; i++) {
+        var st = src[i];
+        if (!st || !LOCAL[st.id]) continue;
         var wp = G.toWorld(LOCAL[st.id], st);
         polys.push({ id: st.id, pts: wp });
         for (j = 0; j < wp.length; j++) {
@@ -8137,42 +9723,67 @@
           if (j === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
         }
         ctx.closePath();
-        ctx.save();
-        shadow(10, 3, 'rgba(96,64,32,0.18)');
         ctx.fillStyle = pc.color || COL.gold;
         ctx.fill();
-        noShadow();
-        ctx.restore();
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+        /* v0.108：不再逐块打 10px 投影 + 2.5px 白描边。
+         * 用户 12/4 第 6 关截图：四块本来铺满，白缝和投影把整体切成了
+         * 「拼法和题目图案不对应」的另一副形状。改成 1px 深色细边，
+         * 只交代块与块的分界，不改变外轮廓；整体投影由卡片本身承担。 */
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = pc.stroke || 'rgba(80,52,24,0.28)';
         ctx.stroke();
       }
       return { s: s, w: bw * s, h: bh * s };
     }
 
-    /* 连胜条上的小三件：奖杯 / 宝箱 */
-    function drawTrophy(cx, cy, k) {
-      /* v0.85：奖杯与「排行榜」入口是同一个东西，统一用排行榜那枚贴图；
-       * 图没到就落回下面这套矢量奖杯（函数照原样留着）。 */
-      if (C.ICON_ART && C.ICON_ART.enabled && env.images && env.images.ic_rank) {
-        drawIcon('rank', cx, cy, '#D98A00', (k || 1) * 1.3);
-        return;
-      }
+    /* 连胜条上的小图标：皇冠（v0.93）
+     * v0.85 曾复用排行榜那枚奖杯贴图，用户明确要求「换一个，不要用排行榜的图标」——
+     * 同一个奖杯出现在两处，玩家读不出「这是连胜、那是排行」。
+     * 现在改成矢量皇冠：三峰 + 鼓腹底带 + 三颗宝石，走的是和星级/巧币同一族金色，
+     * 压在连胜条左端不会被误认成排行榜入口。
+     * 为什么不做成贴纸（ic_* 那套手绘 PNG）：一套 13 枚是美术交付的整包，
+     * 单独生成一枚风格对不齐反而更脏；矢量在 28~32px 这个尺寸足够读。
+     * 将来美术给了皇冠图，只要把这里换成 drawIcon('streak', ...) 即可（见 ICON_ART.map）。 */
+    function drawStreakCrown(cx, cy, k) {
       ctx.save();
-      ctx.translate(cx, cy); ctx.scale(k, k);
-      ctx.lineWidth = 2; ctx.strokeStyle = '#D98A00'; ctx.fillStyle = '#FFC53D';
-      // 杯身
+      ctx.translate(cx, cy); ctx.scale(k || 1, k || 1);
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      var g = grad('crown|' + Math.round(cx) + '|' + Math.round(cy), function () {
+        var lg = ctx.createLinearGradient(0, -14, 0, 12);
+        lg.addColorStop(0, '#FFE593');
+        lg.addColorStop(0.55, '#FFC945');
+        lg.addColorStop(1, '#EEA11C');
+        return lg;
+      });
+      /* 冠体：左肩 → 左峰 → 左谷 → 中峰 → 右谷 → 右峰 → 右肩 */
       ctx.beginPath();
-      ctx.moveTo(-14, -16); ctx.lineTo(14, -16);
-      ctx.quadraticCurveTo(14, 4, 0, 7);
-      ctx.quadraticCurveTo(-14, 4, -14, -16);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      // 双耳
-      ctx.beginPath(); ctx.arc(-15, -8, 6, Math.PI * 0.4, Math.PI * 1.55); ctx.stroke();
-      ctx.beginPath(); ctx.arc(15, -8, 6, Math.PI * 1.45, Math.PI * 0.6); ctx.stroke();
-      // 柱与底座
-      ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(0, 12); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-9, 15); ctx.lineTo(9, 15); ctx.stroke();
+      ctx.moveTo(-13.6, 8.6);
+      ctx.lineTo(-15.4, -8.2);
+      ctx.lineTo(-7.4, -1.4);
+      ctx.lineTo(0, -12.2);
+      ctx.lineTo(7.4, -1.4);
+      ctx.lineTo(15.4, -8.2);
+      ctx.lineTo(13.6, 8.6);
+      ctx.closePath();
+      ctx.fillStyle = g; ctx.fill();
+      ctx.lineWidth = 2.6; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+      /* 底带：把三峰和「戴在头上」的那圈分开，缩到 28px 也不会糊成一个三角 */
+      ctx.beginPath();
+      rr(-13.2, 2.4, 26.4, 6.2, 3.1);
+      ctx.fillStyle = '#F2A82B'; ctx.fill();
+      ctx.lineWidth = 2.2; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+      /* 三颗宝石：中峰一颗大的，两肩各一颗小的 */
+      var jewels = [[0, -12.2, 2.9], [-15.4, -8.2, 2.3], [15.4, -8.2, 2.3]];
+      for (var i = 0; i < jewels.length; i++) {
+        ctx.beginPath();
+        ctx.arc(jewels[i][0], jewels[i][1], jewels[i][2], 0, Math.PI * 2);
+        ctx.fillStyle = '#FFF6D2'; ctx.fill();
+        ctx.lineWidth = 1.6; ctx.strokeStyle = '#8C5510'; ctx.stroke();
+      }
+      /* 底带高光：一道短弧，和糖果按钮/圆盘用同一条「奶油高光」语言 */
+      ctx.beginPath();
+      ctx.arc(-4.6, 5.4, 3.4, Math.PI * 1.05, Math.PI * 1.75);
+      ctx.lineWidth = 1.8; ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.stroke();
       ctx.restore();
     }
     /* v0.92：drawChest 已删 —— 连胜条末尾的礼物箱换成了巧币图标
@@ -8183,7 +9794,8 @@
     /* v0.92：卡片左右两侧的悬浮圆钮（分享 / 排行榜）。
      * 奶油圆盘 + 金色细描边 + 一层柔和投影 —— 它压在 40% 的暗遮罩上，
      * 没有描边会糊进背景，看不出是能点的东西。
-     * 图标本体按 WIN.sideIconScale（1.35 → 约 42px）放大，卡宽只剩两侧 65px 的
+     * 图标本体按 WIN.sideIconScale（v0.93 起 1.65：rank 贴图 32×1.65 ≈ 53px，
+     * share 线描外接 ≈ 50px）放大，卡宽只剩两侧 65px 的
      * gutter，圆钮直径 64 正好嵌进去，与卡边各留 1px，读起来像卡侧的搭扣。
      * 热区交给 addHit：它会把 88×88 的最小热区补齐（圆钮只有 64）。 */
     function drawSideIcon(id, cx, cy, icon, color) {
@@ -8213,8 +9825,8 @@
        * 宝箱贴着右卡边，两头都顶死了；现在两端各留 51/39px，
        * 条也稍微宽一点点，数字居中位置基本没动。 */
       var x0 = 168, x1 = 596, bh = 38, by = y - bh / 2;
-      // 奖杯 + 文字
-      drawTrophy(W.streakX0, y - 8, 1.15);
+      // 皇冠（v0.93：不再是排行榜那枚奖杯）+ 文字
+      drawStreakCrown(W.streakX0, y - 8, 1.15);
       text('连胜', W.streakX0, y + 26, 17, '#B4690E', 'center', '700');
       // 槽
       rr(x0, by, x1 - x0, bh, bh / 2);
@@ -8251,6 +9863,48 @@
         ctx.restore();
       }
       drawIcon('coin', W.streakX1, y, '#B86E12', full ? 1.42 : 1.28);
+    }
+
+    /* v0.99：结算页翻倍时撒出去的一圈小金币。
+     * 9 枚沿向上的扇形抛出（中间那枚飞得最远），后半程受"重力"往下落，
+     * 同时整体淡出 —— p = 0..1，由 WIN.mulBurstMs 归一化。
+     * 纯装饰：不加 hit、不改任何状态，跳帧时最多看到它一格一格地走。 */
+    function drawCoinBurst(cx, cy, p) {
+      if (!(p < 1)) return;
+      var n = 9, i;
+      ctx.save();
+      for (i = 0; i < n; i++) {
+        var k = (i - (n - 1) / 2) / ((n - 1) / 2);          // -1 .. 1
+        /* v0.99 第一版截图反馈：0.80 的扇形太窄，9 枚金币中途挤成一串"项链"。
+         * 放宽到 1.05 并拉开距离，让它们真的像从图标里撒出去。 */
+        var ang = -Math.PI / 2 + k * 1.05;                   // 向上扇形
+        /* 中间那枚飞最远，边上的近一些；起点压在图标上，终点越过数字 */
+        var d = 24 + (56 + 30 * (1 - Math.abs(k))) * G.easeOutCubic(p);
+        var x = cx + Math.cos(ang) * d;
+        var y = cy + Math.sin(ang) * d + 34 * p * p;         // 后半程往下落
+        var r = 12 * (1 - 0.18 * p);
+        /* 金币翻面：横向半轴随进度收窄再张开，像真金币在空中转了一圈 */
+        var sq = Math.abs(Math.cos(p * Math.PI * 1.7 + i * 0.5));
+        var rx = Math.max(1.2, r * (0.34 + 0.66 * sq));
+        ctx.globalAlpha = Math.max(0, 1 - p * 0.9);
+        /* 三层：深金描边 → 饱和金饼 → 亮金内盘。
+         * 米色卡上单靠一个黄圆读不出"金币"，而中间留一块白高光又会变成珠子
+         * （前两版都栽在这），所以用"内盘比外圈亮一档"来表达币面。 */
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, r, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#F2A93B';
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#C9761A';
+        ctx.stroke();
+        if (rx > r * 0.55) {
+          ctx.beginPath();
+          ctx.ellipse(x, y - r * 0.06, rx * 0.60, r * 0.60, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFD98A';
+          ctx.fill();
+        }
+      }
+      ctx.restore();
     }
 
     function renderResult() {
@@ -8298,7 +9952,9 @@
        * 用户的感受是「屏幕里突然冒出来的光」，而庆祝感现在由顶部落下的
        * 彩带/花瓣承担（见 drawWinFx / drawPetalScene），图案本体保持干净。 */
       var pop = G.easeOutBack(Math.min(1, Math.max(0, (state.resT - 140) / 460)));
-      drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop);
+      /* v0.94：末位传 state.result.pose —— 快照是玩家那副，不是解库那副 */
+      drawSolved(lv, bx, byc, W.shapeMax, 0.84 + 0.16 * pop,
+        state.result && state.result.pose);
 
       /* ---- 星级（位置让给图案，半径 40→24） ---- */
       for (var i = 0; i < 3; i++) {
@@ -8329,7 +9985,7 @@
       var rw = W.rewardW, rh = W.rewardH, ry = W.rewardY + dy;
       var res = state.result || { first: false, gain: 0, adUsed: false };
       var mul = C.ECON.coinWinAdMul || 5;
-      var adLeft = adLvLeft();       // v0.35：本关还剩几次看视频（提示/复活/×5 共用）
+      var adLeft = adLvLeft();       // v0.99：本关还剩几次看视频（提示/×5；复活已独立计数）
       /* v0.40：条底色的判据从 first 改成「这一局到底有没有进账」——
        * 升星补差同样是真的拿到钱，用灰条会让人以为白打了一局。 */
       var hasGain = (res.gain || 0) > 0;
@@ -8337,7 +9993,14 @@
       var cAt = W.rewardAnimAt == null ? 260 : W.rewardAnimAt;
       var cDur = W.rewardAnimMs || 620;
       var cProg = Math.min(1, Math.max(0, (state.resT - cAt) / cDur));
-      var shownGain = Math.round(bigGain * G.easeOutCubic(cProg));
+      /* v0.99：看过 10 倍视频之后，数字不再是"从 0 数上来"，而是"从 N 涨到 10N"。
+       * 两套计时别混：mulFx 是点击那一刻才起的，resT 是面板出现就起的。 */
+      var mx = state.mulFx;
+      var mulMs = W.mulAnimMs || 520;
+      var mulP = mx ? Math.min(1, Math.max(0, mx.t / mulMs)) : 0;
+      var shownGain = mx
+        ? Math.round(mx.from + (mx.to - mx.from) * G.easeOutCubic(mulP))
+        : Math.round(bigGain * G.easeOutCubic(cProg));
       var numTxt = '+' + shownGain;
       var coinS = 34, coinGap = 9, numSize = 27;
       ctx.save();
@@ -8370,21 +10033,32 @@
        * 走字用 state.resT 驱动而不是另起时钟：面板淡入、星级依次亮起本来就在 resT 上，
        * 再挂一个定时器会在切后台回来时和 resT 脱节。 */
       var rx0 = C.DESIGN.w / 2 - rowW2 / 2;
+      /* v0.99：翻倍那一下，巧币图标跟着数字一起"涨"—— 0.9 倍起、1.28 倍顶、回 1.02。
+       * 只有 mulFx 存在时才有这一下，所以平时（没看视频）结算页和以前一模一样。 */
+      var coinPulse = mx ? (1.02 + 0.26 * Math.sin(Math.PI * mulP) * (1 - mulP * 0.35)) : 1.02;
       drawIcon('coin', rx0 + coinS / 2, ry, hasGain ? COL.goldDeep : COL.textSub,
-        hasGain ? 1.02 : 0.88, hasGain ? undefined : 'off');
+        hasGain ? coinPulse : 0.88, hasGain ? undefined : 'off');
+      /* 一圈小金币从图标位置向上撒开（重力回落 + 淡出），700ms 收干净。
+       * 画在数字之前：金币飞出时不会盖住"+N"这串数字。 */
+      if (mx) drawCoinBurst(rx0 + coinS / 2, ry, Math.min(1, mx.t / (W.mulBurstMs || 700)));
       text(numTxt, rx0 + coinS + coinGap, ry + 1, numSize,
         hasGain ? COL.text : COL.textSub, 'left', '700');
       if (res.adUsed) {
         var chx = rx0 + coinS + coinGap + numW + coinGap + chipW / 2;
+        /* v0.99：角标从 0.55 倍弹到 1.06 再落回 1（easeOutBack），跟数字一起"翻上去"。 */
+        var cs = mx ? G.easeOutBack(Math.min(1, mulP * 1.6)) : 1;
+        if (cs < 0.55) cs = 0.55;
         ctx.save();
-        rr(chx - chipW / 2, ry - 14, chipW, 28, 14);
+        ctx.translate(chx, ry);
+        ctx.scale(cs, cs);
+        rr(-chipW / 2, -14, chipW, 28, 14);
         ctx.fillStyle = 'rgba(255,159,28,0.92)';
         ctx.fill();
         ctx.lineWidth = 1.4;
         ctx.strokeStyle = 'rgba(196,108,10,0.55)';
         ctx.stroke();
+        text(chipTxt, 0, 1, 19, '#FFF6E4', 'center', '700');
         ctx.restore();
-        text(chipTxt, chx, ry + 1, 19, '#FFF6E4', 'center', '700');
       }
 
       /* ---- 主操作排（v0.24）：[看视频 ×5] [下一关 / 返回] 并排 ----
@@ -8431,7 +10105,10 @@
       /* v0.92：分享 / 排行榜从卡内第二排搬到卡片左右两侧的悬浮圆钮
        *（用户要求 ①：去掉按钮、改成悬浮图标、图标放大一点）。
        * 卡内空出一整排 → 第三排上提到 1040，卡高 840→780。 */
-      drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share', COL.text);
+      /* v0.93：分享图标换暖色（原来的 COL.text 压成 48px 就是一团黑）+ 两枚一起放大到
+       * sideIconScale 1.65。颜色读配置，不在这里写死色值。 */
+      drawSideIcon('share_pattern', W.sideIconL, W.sideIconY + dy, 'share',
+        W.shareIconColor || '#C17A2E');
       drawSideIcon('open_rank', W.sideIconR, W.sideIconY + dy, 'rank', '#D98A00');
 
       // 第三排：重玩 / 返回（小号文字按钮）
@@ -8507,18 +10184,21 @@
           me: !!r.me
         });
       }
-      var rows = C.RANK.list.rows || 7;
-      var top = list.slice(0, rows);
+      var rows = C.RANK.list.rows || 4;
+      /* v0.119：不再只留前 rows 行 —— 云端回了几条就整份进列表，靠拖动看。
+       * rows 只剩「一屏能摆几行」这一个用途（算「再得几星进前 N」）。 */
+      var top = list;
       var mine = null, rank = 0;
       for (i = 0; i < list.length; i++) if (list[i].me) { mine = list[i]; rank = i + 1; }
       var mc = (tab !== 1 && state.rankList) ? state.rankList.me : null;
-      var fi = state.friendRankInfo;
-      if (!mine && tab === 1 && fi) {
-        /* 好友榜：好友列表里本来不含自己，名次由开放数据域回传 */
+      if (!mine && tab === 1) {
+        /* 好友榜：好友列表里本来不含自己，名次也只有子域知道 ——
+         * 而子域不能向主域发消息（v0.120 修正），所以这里不编名次（rank=0），
+         * 常驻卡画「我」而不是「第 1 名」。星数仍是自己的真实值。 */
         var fv = myRankPair(1);
-        mine = { n: meNick(), v: num(fi.myStars != null ? fi.myStars : fv.v),
-          v2: fv.v2, v3: 0, c: COL.gold, a: meAvatarUrl(), me: true };
-        rank = fi.myRank || ((fi.total || 0) + 1);
+        mine = { n: meNick(), v: fv.v, v2: fv.v2, v3: 0,
+          c: COL.gold, a: meAvatarUrl(), me: true };
+        rank = 0;
       } else if (!mine) {
         var pv = myRankPair(tab);
         mine = {
@@ -8559,38 +10239,76 @@
         ctx.stroke();
       }
       ctx.restore();
-      // 名次
-      if (idx < 3 && !highlight) {
-        var medal = ['#F5B73D', '#C9D3DD', '#E0A276'][idx];
-        ctx.beginPath(); ctx.arc(x0 + 42, y, 21, 0, Math.PI * 2);
-        ctx.fillStyle = medal; ctx.fill();
-        /* 金银铜三色都偏亮，名次字统一用深墨色（白字在银牌上只有 1.5:1） */
-        text(String(idx + 1), x0 + 42, y + 1, 22, '#3A2A12', 'center', '700');
+      /* v0.107：行高翻倍（68→136）→ 名次/头像/文字/主值全部按新行高重排。
+       * 用户 12/4 第三次反馈：前三名不要数字、换成给的奖牌图；五角星换成统一图标；
+       * 头像改圆角方形。名次图加载失败时退回原来的数字，绝不摆一排空位。 */
+      var rankCx = x0 + 56, avaCx = x0 + 150, nameX = x0 + 196;
+      /* v0.108：自己进前三也要奖牌，不能因为高亮就退回数字。
+       * 旧条件 `idx < 3 && !highlight` 让「我」那一行永远显示 2/3，
+       * 与上下行的奖牌不一致（用户 12/4 截图圈出的第 2 名）。 */
+      if (idx < 3) {
+        var mi = env.images && env.images['ic_medal' + (idx + 1)];
+        if (mi) {
+          var mh = 96, mw = mh * (mi.width / mi.height);
+          ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
+        } else {
+          text(String(idx + 1), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+        }
       } else {
-        /* 自己那行显示真实名次；名次过百按「99+」收敛宽度 */
         var rk = idx + 1;
-        text(String(rk > 99 ? '99+' : rk), x0 + 42, y + 1, rk > 99 ? 18 : 22,
+        text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
           highlight ? valInk : rowSub, 'center', '700');
       }
-      // 头像：v0.14 起优先用微信头像，取不到图仍退回「首字 + 底色」
-      drawAvatar(x0 + 92, y, 22, item.n, item.a, item.c || COL.gold);
-      // 名字 + 副信息（两行：v0.65 行高 68，够放 22px + 18px）
-      textFit(item.n, x0 + 128, y - 11, 22, rowInk, 'left', highlight ? '700' : '500',
-        x0 + w - 120 - (x0 + 128));
-      text(rankSubText(tab, item), x0 + 128, y + 15, 18, rowSub, 'left');
-      // 主值
-      text('★' + item.v, x0 + w - 24, y - 8, 24, valInk, 'right', '700');
+      /* 头像：圆角方形（drawAvatar 已统一口径） */
+      drawAvatar(avaCx, y, 34, item.n, item.a, item.c || COL.gold);
+      /* 名字 / 副信息：两行拉开一点，配新行高 */
+      textFit(item.n, nameX, y - 18, 26, rowInk, 'left', highlight ? '700' : '500',
+        x0 + w - 200 - nameX);
+      text(rankSubText(tab, item), nameX, y + 20, 20, rowSub, 'left');
+      /* 主值：五角星美术图标 + 数字（不再用文字 ★，全站统一成同一张星）
+       * v0.119：数字按星数分四档上色（金/银/铜/低），一眼看出高低。
+       * v0.120：**图标恒金星**，四档色只落在数字上（用户 12/10 第三次说明）。
+       * drawStar 的 tint 只在美术图缺失、退回矢量画星时用到 —— 那里也必须是金色，
+       * 否则素材缺失的极端情况下又会出现「银星配铜数字」。 */
+      var vTxt = String(item.v), starR = 15;
+      var vRight = x0 + w - 24;
+      ctx.font = font(28, '700');
+      var vw = ctx.measureText ? ctx.measureText(vTxt).width : (vTxt.length * 17);
+      var vInk = starTierInk(item.v, tab);
+      drawStar(vRight - vw - starR * 2.2 - 8, y, starR, true, 1, false,
+        starTierKey(item.v, tab), COL.starOn);
+      text(vTxt, vRight, y + 1, 28, vInk || valInk, 'right', '700');
     }
 
     /* v0.18：好友榜。真机走开放数据域（离屏画布整块贴进来）；
-     * 浏览器预览没有关系链 —— 调试时用 useMock 画同一套行，正式包不会走到。 */
+     * 浏览器预览没有关系链 —— 调试时用 useMock 画同一套行，正式包不会走到。
+     *
+     * v0.120 修正了一条**一直不成立**的前提：v0.65~v0.119 都假设「子域画完会
+     * postMessage 回执，主域 wx.onMessage 收」。官方文档写得很清楚：
+     * 「开放数据域不能向主域发消息」，只有主域 → 子域这**一个方向**。
+     * 所以回执永远不来，跟着它写的三件事全是坏的：
+     *   ① 「重新读取」按钮永远不出现（要等回执里的 state='error'）；
+     *   ② 常驻卡永远停在「好友排名读取中…」；
+     *   ③ 好友榜的滚动条 / 可滚距离永远是 0（主域不知道有几行）。
+     * 现在全部下放给子域：它自己有 scrollY、自己夹取、自己画滚动条，
+     * 主域只做三件事 —— 贴画布、转发手指位移、画一枚 ↻ 强制重拉。 */
     function renderFriendRank(d, ry) {
-      var L = C.RANK.list, img = null;
-      if (friendOn() && state.friendT) {
+      var L = C.RANK.list, V = rankView(), img = null;   // L 给 useMock 分支画行用
+      /* 贴图不等回执了，只等子域把第一帧画出来（80ms 够跑完 sizeCanvas + 首帧）。
+       * 之前贴的是「上一帧/空白」是因为子域那时还没收到 show 消息。 */
+      var waited = state.friendT ? (Date.now() - state.friendT) : 0;
+      if (friendOn() && state.friendT && waited > 80) {
         try { img = env.friend.image(); } catch (e) { img = null; }
       }
       if (img) {
-        ctx.drawImage(img, L.x, ry - L.rowH / 2, L.w, L.h);
+        /* v0.121：画布左边多了一段出血（C.RANK.friend.pad），贴的时候要往左让出来，
+         * 否则整块列表会整体右移、行底与常驻卡对不齐。宽高按 1:1 贴，不缩放。 */
+        var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
+        ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
+        return;
+      }
+      if (friendOn() && !state.friendT) {
+        text('正在读取好友榜…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
         return;
       }
       if (C.RANK.useMock) {
@@ -8633,34 +10351,121 @@
       ctx.fillStyle = bg; ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.35); ctx.stroke();
 
-      /* 名次徽标：>99 收敛成 99+ */
+      /* 名次徽标：>99 收敛成 99+；v0.108 前三名改用与榜单同一枚奖牌图，
+       * 不再出现「上面是奖牌、底下自己的卡是数字」的割裂。
+       *
+       * v0.110：徽标不能按固定高度取宽 —— 三枚奖牌的长宽比差得远
+       * （medal1 1.38、medal2 1.33、medal3 0.95），固定高 64 时 1/2 号会算出
+       * 88px 宽、右缘压到头像（圆心 x0+100、半径 30 → 左缘 x0+70），
+       * 用户 12/5 截图里「排名图标和微信头像叠在一起」就是这条。
+       * 现在按**宽度**封顶 64（正好给头像留 6px 空隙）、高度封顶 58，
+       * 头像顺带右移到 x0+112，三枚奖牌视觉体量一致且都不碰头像。 */
       var rk = d.rank || 0;
-      ctx.beginPath(); ctx.arc(x0 + 42, cy - 20, 24, 0, Math.PI * 2);
-      ctx.fillStyle = COL.gold; ctx.fill();
-      text(rk > 99 ? '99+' : String(rk || '—'), x0 + 42, cy - 19, rk > 99 ? 16 : 22,
-        COL.btnText, 'center', '700');
-      /* 头像 + 昵称 */
-      drawAvatar(x0 + 100, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
-      textFit(d.mine.n, x0 + 144, cy - 20, 24, ink, 'left', '700', w - 144 - 180);
-      /* 右侧主值（副值跟在后面） */
-      var val = tab === 2 ? ('★' + d.mine.v + ' · 连胜 ' + (d.mine.v2 || 0))
-        : ('★' + d.mine.v + ' · ' + (d.mine.v2 || 0) + ' 关');
-      text(val, x0 + w - 24, cy - 20, 22, valInk, 'right', '700');
+      /* v0.120：好友榜的名次过去靠开放数据域回传（wx.postMessage + 主域 wx.onMessage）。
+       * 官方文档写明「开放数据域不能向主域发消息」，那条回执通道从来没通过 ——
+       * 所以好友榜的名次是拿不到的，这里改画「我」，不做假名次。 */
+      var medal = (rk >= 1 && rk <= 3) ? (env.images && env.images['ic_medal' + rk]) : null;
+      if (medal) {
+        var mratio = medal.width / medal.height;
+        var mw = Math.min(58 * mratio, 64), mh = mw / mratio;
+        ctx.drawImage(medal, x0 + 44 - mw / 2, cy - 20 - mh / 2, mw, mh);
+      } else {
+        ctx.beginPath(); ctx.arc(x0 + 42, cy - 20, 24, 0, Math.PI * 2);
+        ctx.fillStyle = COL.gold; ctx.fill();
+        var badge = rk > 99 ? '99+' : (rk ? String(rk) : (tab === 1 ? '我' : '—'));
+        text(badge, x0 + 42, cy - 19, rk > 99 ? 16 : 22, COL.btnText, 'center', '700');
+      }
+      /* 头像 + 昵称（v0.110：头像 x0+100 → x0+112，给左边奖牌让出 6px 空隙） */
+      drawAvatar(x0 + 112, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
+      textFit(d.mine.n, x0 + 156, cy - 20, 24, ink, 'left', '700', w - 156 - 180);
+      /* 右侧主值：v0.107 五角星换统一美术图标（和榜单行同一颗） */
+      var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
+      var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - 24, starR = 14;
+      ctx.font = font(22, '700');
+      var vw = ctx.measureText ? ctx.measureText(vTxt).width : vTxt.length * 13;
+      /* v0.119：常驻卡也按星数分档（分档只看星数，不看名次 ——
+       * 自己第 2 名是金星、上面第 3 名是铜星时才不会显得矛盾）。
+       * v0.120：只有数字分档，星图标恒金星。 */
+      var mInk = starTierInk(d.mine.v, tab);
+      drawStar(vRight - vw - starR * 2.2 - 6, cy - 20, starR, true, 1, false,
+        starTierKey(d.mine.v, tab), COL.starOn);
+      text(vTxt, vRight, cy - 19, 22, mInk || valInk, 'right', '700');
       /* 第二行：名次说明 */
       text(rankCardHint(d, tab), x0 + 24, cy + 30, 18, sub, 'left');
     }
     function rankCardHint(d, tab) {
+      var rows = (C.RANK.list && C.RANK.list.rows) || 4;
       if (tab === 1 && !C.RANK.useMock) {
         if (!friendOn()) return '邀请微信好友一起拼 · 真机上才能读关系链';
-        if (!state.friendRankInfo) return '好友排名读取中…';
-        if (!state.friendRankInfo.total) return '邀请微信好友一起拼';
-        if (d.inTop) return '已在榜上 · 好友里第 ' + d.rank + ' 名';
-        return '再得 ' + (d.need || 1) + ' 星进入好友前 7';
+        /* v0.120：子域回执通道根本不存在，主域拿不到「我第几 / 一共几人 / 为什么读不到」。
+         * 与其写「好友排名读取中…」一直转，不如把这一榜的规则说清楚 ——
+         * 规则是确定的，名次不是。读不到的原因由子域自己画在榜上（含 ↻ 指引）。 */
+        return '好友榜 · 按总星数排 · 通关的好友才会出现';
+      }
+      if (tab === 2) {
+        /* v0.120（用户 12/10 第 3 条）：本周榜到底怎么上榜，过去只写在规格文档里，
+         * 界面上一个字都没有 —— 重玩老关看不到变化，很容易以为榜坏了。 */
+        if (d.empty) return '本周通关即可上榜 · 按星数累计 · 周一 00:00 重置';
+        if (d.inTop && d.rank) return '已在榜上 · 第 ' + d.rank + ' 名 · 周一 00:00 重置';
+        if (d.need) return '再得 ' + d.need + ' 星进入前 ' + rows + ' · 周一 00:00 重置';
+        return '本周已得 ' + (d.mine.v || 0) + ' 星 · 周一 00:00 重置';
       }
       if (d.empty) return '通关一关即可上榜';
       if (d.inTop) return '已在榜上 · 第 ' + d.rank + ' 名';
-      if (d.need) return '再得 ' + d.need + ' 星进入前 7';
+      /* v0.119：这里原来写死「前 7」，而一屏只有 4 行 —— 玩家按 7 名去追，永远差 3 名 */
+      if (d.need) return '再得 ' + d.need + ' 星进入前 ' + rows;
       return '我的名次 · 第 ' + d.rank + ' 名';
+    }
+
+    /* ---------------- v0.119 榜单滚动 ----------------
+     * 用户 12/10：「全国榜排名需要做滑动，人多了看不完全」，随后补充「好友榜和本周榜
+     * 也需要滑动」。三榜都走这一套状态，区别只在数据源（云榜 vs 开放数据域画布）。
+     *
+     * 视口取 C.RANK.view（第一行上沿 → 「我的名次」卡上沿再让 6px）。列表按 scroll
+     * 平移后**必须裁剪**，否则滚出去的行会画到页签和常驻卡上（它们是后画的，
+     * 但行底是圆角矩形 + 阴影描边，压上去一眼就看出是错的）。
+     */
+    function rankView() {
+      var L = C.RANK.list, V = C.RANK.view || {};
+      var y0 = (V.top != null) ? V.top : (L.top - L.rowH / 2);
+      var y1 = (V.bottom != null) ? V.bottom : (L.top + L.step * (L.rows - 1) + L.rowH / 2);
+      return { x: L.x, y: y0, w: L.w, h: Math.max(80, y1 - y0 - (V.pad || 0)) };
+    }
+    /* n 行内容在视口里要滚多远 */
+    function rankMaxScroll(n) {
+      var L = C.RANK.list, V = rankView();
+      if (!(n > 0)) return 0;
+      var content = (n - 1) * L.step + L.rowH;
+      return Math.max(0, content - V.h);
+    }
+    function setRankScroll(v, silent) {
+      var m = state.rankScrollMax || 0;
+      var nv = Math.max(0, Math.min(m, v));
+      if (Math.abs(nv - state.rankScroll) < 0.5) return false;
+      state.rankScroll = nv;
+      state.dirty = true;                    // 静态浮层跳帧：滑动必须自己置脏
+      /* 好友榜的列表在开放数据域那张画布上，只能把位置发过去让它重画那一屏 */
+      if (state.rankTab === 1 && !silent && env.friend && env.friend.scroll) {
+        try { env.friend.scroll(nv); } catch (e) {}
+      }
+      return true;
+    }
+    /* 列表右侧的滚动条：有得滚才画，长度按「视口 / 内容」给，最短 36 免得看不见 */
+    function rankScrollBar() {
+      if (!(state.rankScrollMax > 0)) return;
+      var V = rankView(), B = C.RANK.bar || { x: 6, w: 6, pad: 4 };
+      var tx = V.x + V.w - B.w - B.x, ty = V.y + B.pad, th = V.h - B.pad * 2;
+      var n = state.rankScrollMax + V.h;      // 近似内容总高（max + 视口）
+      var bh = Math.max(36, th * (V.h / n));
+      var by = ty + (th - bh) * (state.rankScrollMax ? state.rankScroll / state.rankScrollMax : 0);
+      ctx.save();
+      rr(tx, ty, B.w, th, B.w / 2);
+      ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.10);
+      ctx.fill();
+      rr(tx, by, B.w, bh, B.w / 2);
+      ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.34);
+      ctx.fill();
+      ctx.restore();
     }
 
     function renderRank() {
@@ -8700,7 +10505,17 @@
        * 整条删掉 —— 属于解释性小字，用户要求清掉。列表跟着上移，不留一大块空。 */
       var L = R.list;
       var d = rankData();
+      /* v0.119：可滚距离按「当前实际条数」每帧校正。云榜条数 = 返回的列表长度；
+       * 好友榜条数只有子域知道（回执里的 total），子域没回时按 0 处理（不显示滚动条）。
+       * 放在这里而不是回调里，是因为云榜的条数会随刷新变（别人刚上榜）。 */
+      /* v0.120：好友榜的可滚距离归子域管（主域拿不到行数），这里恒为 0，
+       * 主域的滚动条与发丝线也就不用画了 —— 子域里有它自己的一条。 */
+      var rn = (state.rankTab === 1) ? 0 : d.top.length;
+      state.rankScrollMax = rankMaxScroll(rn);
+      if (state.rankScroll > state.rankScrollMax) setRankScroll(state.rankScrollMax, true);
       var ry = L.top + dy - 42, step = L.step;   // v0.89：信息条删了，列表上移补位
+      /* v0.119：视口几何只算一次，云榜（自己画行）和好友榜（贴子域画布）共用 */
+      var V0 = rankView();
       if (state.rankTab === 1) {
         renderFriendRank(d, ry);
       } else if (state.rankLoading && !d.top.length) {
@@ -8720,11 +10535,34 @@
         text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
       } else {
-        /* 自己进了前 7 也要高亮（旧版只高亮榜尾那条，自己排第 4 会被当成路人） */
+        /* v0.119：整份列表按 scroll 平移，视口外的一律裁掉。
+         * 自己进榜就高亮（旧版只高亮榜尾那条，自己排第 4 会被当成路人）。 */
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(V0.x, V0.y, V0.w, V0.h);
+        ctx.clip();
         for (var j = 0; j < d.top.length; j++) {
-          rankRow(d.top[j], ry + j * step, j, !!d.top[j].me);
+          rankRow(d.top[j], ry + j * step - state.rankScroll, j, !!d.top[j].me);
         }
+        ctx.restore();
       }
+      /* v0.119：滑到一半时，视口顶/底那一行是被**硬裁**的 —— 没有边界线会看成
+       * 「行被页签 / 常驻卡咬掉一块」。上下各补一条发丝线交代「这里还能滚」。
+       * 只在该方向确实还有内容时才画（滚到顶/底就不画，否则像一道多余的框）。 */
+      if (state.rankScroll > 0) {
+        ctx.save();
+        ctx.fillStyle = hexA(COL.text || '#4A3220', 0.30);
+        ctx.fillRect(V0.x, V0.y, V0.w, 1.5);
+        ctx.restore();
+      }
+      if (state.rankScroll < state.rankScrollMax) {
+        ctx.save();
+        ctx.fillStyle = hexA(COL.text || '#4A3220', 0.30);
+        ctx.fillRect(V0.x, V0.y + V0.h - 1.5, V0.w, 1.5);
+        ctx.restore();
+      }
+      /* 滚动条画在裁剪之外（它在视口右缘内侧，压着行边也不算越界） */
+      if (state.rankTab !== 1) rankScrollBar();
 
       /* 常驻「我的名次」卡 */
       renderMyRankCard(d);
@@ -8732,14 +10570,11 @@
       /* v0.89：底部那行数据来源说明属于解释性小字，用户要求全站清掉。
        * 顶部信息条已经带了「本周一重置」这类真正有用的信息，这里删掉不损失什么。 */
 
-      // 关闭（卡片外的圆形按钮，参考图同位置）
-      var cby = C.RANK.close.y;
-      ctx.beginPath(); ctx.arc(C.DESIGN.w / 2, cby, C.RANK.close.r, 0, Math.PI * 2);
-      /* v0.47：这枚钮浮在遮罩上，不再是"白卡上的一块白"，改走 COL.disc ——
-       * 深色皮肤下换成半透明白纱，里面的 × 用 COL.text（近白）才看得见。 */
-      ctx.fillStyle = COL.disc; ctx.fill();
-      drawIcon('close', C.DESIGN.w / 2, cby, COL.text, 1.0);
-      addHit(C.DESIGN.w / 2, cby, 100, 100, 'close_rank');
+      /* v0.107：关闭按钮统一成和其他浮层（在线奖励 / 邀请 / 复活…）同一枚
+       * sheetClose —— 红盘白叉。旧版排行榜是一枚白圆 + 墨色叉，既和别处不一致，
+       * 又挂在卡片外正好压住结算页的「已通关」按钮（用户圈出来的重叠）。
+       * 现在 y 挪进卡片底边内侧（1260 < 卡片底 1312），一处绘制、一个热区。 */
+      sheetClose(C.RANK.close.y, 'close_rank');
       ctx.restore();
     }
 
@@ -8748,6 +10583,12 @@
       state.rankBack = from || null;
       state.overlay = 'rank';
       state.rankT = 0;
+      state.rankScroll = 0;         // v0.119：重开一份榜从顶上开始
+      state.rankScrollMax = 0;
+      /* v0.119：好友榜读的是「微信托管数据」，只有写过的账号才会出现在别人的好友榜里。
+       * 原来只在通关和云同步合并后写，玩了很久没通关 / 刚装就来看榜的账号可能是空的。
+       * 打开榜单顺手写一次（1.2s 合并 + 值没变就不重发，几乎零成本）。 */
+      publishFriend();
       state.rankTickAt = Date.now();
       state.rankPaintSig = '';
       /* v0.18：每次打开都刷新当前页签。有缓存就先显缓存，
@@ -8755,17 +10596,204 @@
       selectRankTab(state.rankTab);
     }
 
-    /* ---------------- v0.8 分享成品图案 ---------------- */
+    /* ---------------- v0.8 分享成品图案 ----------------
+     * v0.118：文案与落地一起改（用户 12/10 分享链路改造第 2 条）。
+     *   文案：旧版「我在方寸巧拼拼出了「X」，来挑战一下？」—— 好友读完不知道
+     *   点进去会看到什么，落地又是主页，得自己在 36/103 关里翻回这一关。
+     *   现在标题直接说「点开就拼」，同时把 lv / s 带进 query，
+     *   平台层解析后由 openSharedLevel() 直接开这一关（见「分享卡直达关卡」段）。
+     *   `s` 带数据集：四巧板 36 关、七巧板 103 关，同一个 lv 在两边是不同的题。 */
     function sharePattern() {
       var lv = LEVELS[state.levelIdx];
       var name = lv.name || ('第 ' + (state.levelIdx + 1) + ' 关');
       var stars = state.result ? state.result.stars : 0;
       var starTxt = stars ? ' ' + new Array(stars + 1).join('★') : '';
-      var title = '我在方寸巧拼拼出了「' + name + '」' + starTxt + '，来挑战一下？';
+      var title = '「' + name + '」' + starTxt + (starTxt ? '，' : '') + '点开就拼';
       if (env.share) {
-        try { env.share({ title: title, text: title, capture: true }); } catch (err) { /* 静默 */ }
+        try {
+          env.share({
+            title: title, text: title, capture: true,
+            query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
+          });
+        } catch (err) { /* 静默 */ }
       }
       toast('已唤起分享');
+    }
+
+    /* ==================== v0.105 分享图：单独画一张「作品卡」 ====================
+     * 用户 12/4：「分享拼好了图案给好友，看到的图片上没有把想展示的展示在中间」。
+     *
+     * 根因不是排版歪了 —— 旧实现里 capture:true 是把**整个上屏画布**（结算页）截下来
+     * 当分享图：顶上是 HUD、中间一大块是「拼好了！」面板盖着棋盘，玩家真正想秀的那副
+     * 图案被压在卡片下沿、还只露出一半。分享图的主角应该是"我拼出来的东西"，
+     * 不是"我的界面"。
+     *
+     * 所以给分享单独画一张 5:4 的卡（微信好友卡片的推荐比例，500×400 出图）：
+     *   米色纸底 + 一圈内描金边
+     *   → 白色圆角卡纸托着**居中、放大**的图案（占卡片 8 成高度）
+     *   → 关卡名 + 星星
+     *   → 一行「点开就拼这一关」（v0.118：配合 query 直达，给好友明确预期）
+     * 图案取盘面上玩家**真正摆出来的**那七块（boardPieces）；不足三块（异常态）
+     * 才退回标准解 —— 是"我拼的"，不是"题库里的"。
+     *
+     * 参数 g 是任意 2D 上下文（小程序传的是 wx.createCanvas() 的离屏画布），
+     * W/H 是它的像素尺寸：内部只按比例算，1 倍 / 2 倍图都是同一版式。
+     * 刻意不碰模块里的全局 ctx，也不读 state.design 缩放 —— 离屏画布没有那套变换。 */
+    function paintShareCard(g, W, H) {
+      W = Math.max(200, Math.round(W || 500));
+      H = Math.max(160, Math.round(H || 400));
+      var lv = LEVELS[state.levelIdx] || { solution: [] };
+      var stars = (state.result && state.result.stars) || 0;
+      var name = lv.name || ('第 ' + (state.levelIdx + 1) + ' 关');
+      var k = W / 500;                     // 版式按 500 宽设计，其余尺寸都乘它
+
+      /* 圆角矩形：不许借全局的 rr()，那是画在上屏 ctx 上的 */
+      function box(x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2);
+        g.beginPath();
+        g.moveTo(x + r, y);
+        g.lineTo(x + w - r, y); g.arcTo(x + w, y, x + w, y + r, r);
+        g.lineTo(x + w, y + h - r); g.arcTo(x + w, y + h, x + w - r, y + h, r);
+        g.lineTo(x + r, y + h); g.arcTo(x, y + h, x, y + h - r, r);
+        g.lineTo(x, y + r); g.arcTo(x, y, x + r, y, r);
+        g.closePath();
+      }
+      function txt(str, x, y, size, color, align, weight) {
+        g.font = font(Math.round(size * k), weight || '400');
+        g.fillStyle = color;
+        g.textAlign = align || 'center';
+        g.textBaseline = 'middle';
+        g.fillText(str, x * k, y * k);
+      }
+      /* v0.118：带字距的一行（底部 CTA 设计稿是疏排）。
+       * 小游戏基础库没有 ctx.letterSpacing，所以逐字量宽再排 —— 只对一行 7 个字用，
+       * 不影响别处。track 按 500 宽设计单位给。 */
+      function txtTrack(str, cx, y, size, color, track, weight) {
+        g.font = font(Math.round(size * k), weight || '400');
+        var tr = track * k, wsum = 0, i, ws = [];
+        for (i = 0; i < str.length; i++) { ws.push(g.measureText(str.charAt(i)).width); wsum += ws[i]; }
+        wsum += tr * (str.length - 1);
+        var x = cx * k - wsum / 2;
+        g.fillStyle = color;
+        g.textAlign = 'left';
+        g.textBaseline = 'middle';
+        for (i = 0; i < str.length; i++) { g.fillText(str.charAt(i), x, y * k); x += ws[i] + tr; }
+      }
+
+
+      /* ---------- 纸底 ---------- */
+      var bg = g.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#FFF9ED');
+      bg.addColorStop(1, '#F5E1C0');
+      g.fillStyle = bg;
+      g.fillRect(0, 0, W, H);
+      g.lineWidth = 2 * k;
+      g.strokeStyle = 'rgba(198,150,86,0.38)';
+      box(10 * k, 10 * k, 480 * k, 380 * k, 16 * k); g.stroke();
+
+      /* ---------- 顶部：品名 + 第几关 ---------- */
+      /* 字号都取现有档位（24 / 17 / 30 / 19），不新造一次性字号 —— verify_v089 会拦 15/21/23/25 */
+      txt('方寸巧拼', 44, 45, 24, '#8A5A2B', 'left', '700');
+      /* v0.118：这里原来写死「七巧板」，四巧板 36 关分享出去也印「第 12 关 · 七巧板」。
+       * DS.name 就是数据集里的「四巧板 / 七巧板」，直接取，两套题各自正确。
+       * 「四巧板 · 第 36 关」@17 号字实测 129px，左边界 327 —— 与品名（结束在 140）不撞。 */
+      txt((DS.name || '七巧板') + ' · 第 ' + (state.levelIdx + 1) + ' 关', 456, 45, 17,
+        'rgba(138,90,43,0.68)', 'right');
+
+
+      /* ---------- 白色卡纸（图案的舞台）---------- */
+      g.save();
+      g.shadowColor = 'rgba(150,110,60,0.22)';
+      g.shadowBlur = 18 * k;
+      g.shadowOffsetY = 5 * k;
+      g.fillStyle = 'rgba(255,255,255,0.96)';
+      box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.fill();
+      g.restore();
+      g.lineWidth = 1.6 * k;
+      g.strokeStyle = 'rgba(214,178,124,0.55)';
+      box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.stroke();
+
+      /* ---------- 图案：玩家盘面上的七块，按包围盒等比塞进卡纸 ---------- */
+      var polys = [], i, j, p;
+      var src = boardPieces();
+      for (i = 0; i < src.length; i++) {
+        p = src[i];
+        if (!DS.pieces[p.id]) continue;
+        polys.push({ id: p.id, pts: piecePoly(p) });
+      }
+      if (polys.length < 3) {                     // 异常态兜底：用标准解
+        polys = [];
+        for (i = 0; i < (lv.solution || []).length; i++) {
+          var st = lv.solution[i];
+          if (!DS.pieces[st.id]) continue;
+          polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
+        }
+      }
+      if (polys.length) {
+        var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        for (i = 0; i < polys.length; i++) {
+          for (j = 0; j < polys[i].pts.length; j++) {
+            var v = polys[i].pts[j];
+            if (v[0] < x0) x0 = v[0];
+            if (v[0] > x1) x1 = v[0];
+            if (v[1] < y0) y0 = v[1];
+            if (v[1] > y1) y1 = v[1];
+          }
+        }
+        /* 卡纸内可画区域：四边各内缩 12（改造文档 pad=0.02）—— 旧版左右留 30、
+         * 上下留 24，图案吃不满卡纸，同尺寸下看着小一圈。 */
+        var availW = (420 - 24) * k, availH = (218 - 24) * k;
+        var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
+        var sc = Math.min(availW / spanW, availH / spanH);
+        var midX = 250 * k, midY = 181 * k;
+        var ox = midX - ((x0 + x1) / 2) * sc;
+        var oy = midY - ((y0 + y1) / 2) * sc;
+
+        for (i = 0; i < polys.length; i++) {
+          var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
+          g.beginPath();
+          for (j = 0; j < q.pts.length; j++) {
+            var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
+            if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
+          }
+          g.closePath();
+          g.fillStyle = col;
+          g.fill();
+          /* 同色再描一道：题库各块之间留着 1~2 单位的判定缝，缩到卡片里
+           * 就是一条条白线（读成"没拼严"）。同色描边把缝吃掉，
+           * 块与块的界线交给色差 —— 和题目卡、结算缩略图是同一套做法。 */
+          g.lineWidth = 2.4 * k;
+          g.strokeStyle = col;
+          g.stroke();
+        }
+      }
+
+      /* ---------- 关卡名 + 星星 ---------- */
+      var size = 30, starTxt = stars ? (new Array(stars + 1).join('★')) : '';
+      g.font = font(Math.round(size * k), '700');
+      var nameW = g.measureText ? g.measureText(name).width : 60 * k;
+      g.font = font(Math.round((size - 4) * k), '400');
+      var starW = starTxt ? (g.measureText ? g.measureText(starTxt).width : 40 * k) : 0;
+      var gap = starTxt ? 10 * k : 0;
+      var totalW = nameW + gap + starW;
+      var nx = 250 * k - totalW / 2;
+      g.textAlign = 'left';
+      g.textBaseline = 'middle';
+      g.font = font(Math.round(size * k), '700');
+      g.fillStyle = '#6B4423';
+      g.fillText(name, nx, 322 * k);
+      if (starTxt) {
+        g.font = font(Math.round((size - 4) * k), '400');
+        g.fillStyle = '#F0A22E';
+        g.fillText(starTxt, nx + nameW + gap, 322 * k + 1 * k);
+      }
+
+      /* ---------- 底部一行 ----------
+       * v0.118：文案从「来挑战一下」改成「点开就拼这一关」—— 配合 query 直达，
+       * 给好友一个明确预期（点开落到这一关，不是主页）。疏排按设计稿，字距 6。
+       * 句子里没有一个字涉及领取/奖励，过审口径不变。 */
+      txtTrack('点开就拼这一关', 250, 367, 19, 'rgba(138,90,43,0.80)', 6, '500');
+      return true;
     }
 
 
@@ -8779,7 +10807,9 @@
       var P = C.PLAYER;
       /* 授权浮层的原生按钮绝不能留在设置页上（两个浮层都在画布之上，原生层不会被遮罩盖住） */
       hideProfileButton();
-      var CH = 600, cxs = C.DESIGN.w / 2;
+      /* v0.117：多了一行「震动」，卡片随之高 100（600 → 700）。
+       * 三行间距仍是 110，第三行底边 204+44=248 距底部圆叉 296-44=252，不打架。 */
+      var CH = 700, cxs = C.DESIGN.w / 2;
       var cy = sheetBg(588, CH);
       /* v0.76：标题是压住卡顶边的木牌 */
       titlePlate('设置', cxs, cy - CH / 2, 214, 84, 40);
@@ -8797,9 +10827,12 @@
         cxs + cw / 2 - 24 - nx);
 
       /* v0.26：设置页不提供「重置进度」（不可逆操作，误触一次等于从头再来） */
+      /* v0.117：第三行「震动」（用户 12/10 第 2 条）。放在音效/音乐之后 ——
+       * 前两个已经在这个位置三年，玩家闭着眼睛都点得准，不挪。 */
       var rows = [
         { label: '音效', id: 'toggle_sfx', on: state.settingsFx },
-        { label: '音乐', id: 'toggle_bgm', on: state.settingsBgm }
+        { label: '音乐', id: 'toggle_bgm', on: state.settingsBgm },
+        { label: '震动', id: 'toggle_haptics', on: state.settingsHaptics }
       ];
       for (var i = 0; i < rows.length; i++) {
         var y = cy - 16 + i * 110;
@@ -9058,19 +11091,18 @@
       drawButton(bCoin);
       y += 104;
 
-      /* v0.35：本关看视频有次数上限（提示/复活/×5 共用 3 次），用完就置灰并改文案，
-       * 不能让玩家点了之后只弹一句 toast —— 那样每次都要多试一次才知道没额度。 */
-      var adLvOk = adLvLeft() > 0;
+      /* v0.100：这一格是「看视频免费换一次提示」，用户 12/4 要求它**只能用一次**。
+       * 旧版跟着 adPerLevel 走（面板上写着"免费一次"，却还能再点两次），
+       * 现在独立计数：用掉就把按钮置灰并写清原因，不让玩家反复试。 */
+      var adLvOk = hintAdLeft() > 0;
       var bAd = { id: 'hint_ad', x: C.DESIGN.w / 2, y: y, w: 480, h: 92,
-        label: adLvOk ? '免费一次' : '本关看视频次数已用完',
+        label: adLvOk ? '免费一次' : '本关免费机会已用完',
         variant: 'danger', size: adLvOk ? 28 : 24, icon: 'video', iconInline: true, iconScale: 1.05,
         disabled: busy || !adLvOk };
       if (!busy && adLvOk) addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'hint_ad');
       drawButton(bAd);
       if (adLvOk) {
-        /* v0.59：用户要求删掉「（含复活与 ×5）」这层内部口径，只留次数 */
-        text('本关还可看 ' + adLvLeft() + '/' + adLvLimit() + ' 次',
-          C.DESIGN.w / 2, y + 74, 20, COL.textSub, 'center');
+        text('每关只能看 1 次视频换提示', C.DESIGN.w / 2, y + 74, 20, COL.textSub, 'center');
         sheetClose(y + 130, 'close_hint');
       } else {
         sheetClose(y + 104, 'close_hint');
@@ -9198,23 +11230,30 @@
         drawCard(cx, cy, 600, 820, 32);
         sheetTitle('游戏失败', cy, 820);
         var s = state.save;
-        text('倒计时归零 · 复活可继续本关', cx, top + 66, 20, COL.textSub, 'center');
+        /* v0.102：用户要求去掉标题下的解释行「倒计时归零 · 复活可继续本关」，
+         * 面板只留标题 + 大红心 + 连胜两句，说明文字一律不写。 */
 
         if (contentA > 0) {
         ctx.save();
         ctx.globalAlpha *= contentA;
         /* v0.18：失败瞬间 streak 已经清零落盘了，这里要显示「断点前的值」，
          * 否则复活面板会写「本轮挑战结束」——而复活明明还能把连胜接回来。 */
+        /* v0.100：复活只有 1 次（视频 / 巧币共用）。用掉之后两枚按钮一起置灰，
+         * 只留「重新挑战」——用户 12/4 的口径：
+         * 「看视频复活或者巧币复活都只有一次机会，用完不能再复活」。
+         * 注意：rvOk 必须先于下面的副标题算出——var 虽提升，但此时值是 undefined，
+         * 若放到按钮前才赋值，就算还能复活也会错显示成「连胜已经清零」。 */
+        var rvLeft = reviveLeft();
+        var rvOk = rvLeft > 0;
         var showStreak = Math.max(s.streak || 0, state.streakBeforeFail || 0);
         text(showStreak > 0 ? ('已经连胜 ' + showStreak + ' 关了') : '本轮挑战结束',
           cx, top + 305, 32, COL.text, 'center', '600');
-        text(showStreak > 0 ? '复活可以保持连胜' : '下次再来，连胜从 1 重新算',
+        text(rvOk ? (showStreak > 0 ? '复活可以保持连胜' : '下次再来，连胜从 1 重新算')
+          : '连胜已经清零，重新挑战从头开始',
           cx, top + 355, 26, COL.textSub, 'center');
 
-        /* v0.23：复活不再设每关上限 —— 反复看视频复活是允许的（用户要求）。
-         * v0.35：但整个"看视频"总额度有上限（ECON.adPerLevel=3），用完置灰。 */
-        var adLvOk = adLvLeft() > 0;
-        var canAd = !state.adSim && adLvOk;
+        var canAd = !state.adSim && rvOk;
+        var adLvOk = rvOk;               // 面板里只关心"还能不能复活"，名字留着少改几处
         /* v0.65：用户要求两枚复活按钮**同尺寸同风格**，且「看视频」图标与
          * 提示面板（查找道具）那枚统一。
          *   旧版：看广告 440×108 橙红实心 + 线性小电视图标；巧币 380×84 白底
@@ -9223,30 +11262,35 @@
          *   现在：都 480×96、都走 h/2 胶囊（secondary 加 pill）、字号 32/30 一致，
          *         巧币只用「币图标 + 80 · 复活」，与提示面板的「币图标 + 30 · 买 1 次」同构。 */
         var bAd = { id: 'ad_revive', x: cx, y: top + 465, w: 480, h: 96,
-          label: adLvOk ? '看视频复活' : '本关看视频次数已用完',
-          variant: 'danger', size: adLvOk ? 32 : 25, disabled: !adLvOk,
+          label: adLvOk ? '看视频复活' : '本关复活次数已用完',
+          variant: 'danger', size: adLvOk ? 32 : 24, disabled: !adLvOk,
           icon: 'video', iconInline: true, iconScale: 1.05 };
         if (canAd && hitOK) addHit(bAd.x, bAd.y, bAd.w, bAd.h, 'ad_revive');
         drawButton(bAd);
-        /* v0.23：删掉「+90 巧币」—— 广告复活只给心。
-         * 旧版给币 → 看广告比付费复活还划算 → 最优策略变成"故意失败"。 */
-        text(adLvOk ? ('+1 心 · 继续本关 · 还可看 ' + adLvLeft() + ' 次')
-          : '+1 心 · 继续本关',
-          cx, top + 533, 24, COL.textSub, 'center', '600');
+        /* v0.102：删掉按钮下方的说明行（「+1 心 · 继续本关 · 每关仅此 1 次」/
+         * 「复活机会已用完 · 只能重新挑战」）。额度信息已由按钮自身文案承载：
+         * 还有次数时是「看视频复活」，用完后直接变「本关复活次数已用完」并置灰。 */
 
         // 巧币复活（与上面那枚同宽同高同圆角，只换配色与图标）
-        var canCoin = (s.coin || 0) >= C.ECON.coinRevive && !state.adSim;
+        /* 巧币复活同样吃那 3 次额度：次数没用完才轮到"币够不够"。
+         * 顺序很关键 —— 币不足时要说「巧币不足」，次数用完时要说「次数已用完」，
+         * 否则玩家会以为攒够币就能复活。 */
+        var coinOk = (s.coin || 0) >= C.ECON.coinRevive;
+        var canCoin = rvOk && coinOk && !state.adSim;
         var bCoin = { id: 'coin_revive', x: cx, y: top + 612, w: 480, h: 96,
-          label: canCoin ? (C.ECON.coinRevive + ' · 复活')
-            : ('巧币不足 ' + (s.coin || 0) + '/' + C.ECON.coinRevive),
+          label: !rvOk ? '复活次数已用完'
+            : (coinOk ? (C.ECON.coinRevive + ' · 复活')
+              : ('巧币不足 ' + (s.coin || 0) + '/' + C.ECON.coinRevive)),
           variant: 'secondary', size: 30, disabled: !canCoin,
           icon: 'coin', iconInline: true, iconScale: 1.06, pill: true };
         if (canCoin && hitOK) addHit(bCoin.x, bCoin.y, bCoin.w, bCoin.h, 'coin_revive');
         drawButton(bCoin);
 
-        // 忍痛放弃（按钮下方）
+        /* 退出本局：还能复活时叫「忍痛放弃」（还有选择，语气是可惜）；
+         * 3 次都用完了就只剩这一条路，改叫「重新挑战」（语气是干脆）。
+         * 同一个 hit id，行为都是 giveUp()：离开本关、连胜清零、回到选关。 */
         var gy = top + 740;
-        text('忍痛放弃', cx, gy, 30, COL.textSub, 'center', '500');
+        text(rvOk ? '忍痛放弃' : '重新挑战', cx, gy, 30, COL.textSub, 'center', '500');
         if (hitOK) addHit(cx, gy, 240, 86, 'give_up');
         ctx.restore();
         }
@@ -9320,8 +11364,13 @@
      * 每行左边「在线 N 分钟 + 奖励内容」，右边 领取/已领取/还差 mm:ss。
      * 卡片 1180 高，上下各留 222，关闭按钮压在中轴，不压安全区。 */
     function renderOnline() {
-      var cy = sheetBg(680, 1180), top = cy - 1180 / 2;
-      sheetTitle('在线奖励', cy, 1180);
+      /* v0.105：底部那行「灯泡 ×N」是按用户 12/4 要求删掉的（「页面底部的查找道具
+       * 总数统计去掉」）—— 在线奖励面板只讲这一局的六档奖励，余额在提示面板里能看到。
+       * 少一行就把卡片收 50：行区最底 top+984，关闭纽落到 top+CH-60 = top+1070，
+       * 离最后一行 46，既不拖一块空白卡纸，也不让红叉贴着卡底。 */
+      var CH = 1130;
+      var cy = sheetBg(680, CH), top = cy - CH / 2;
+      sheetTitle('在线奖励', cy, CH);
       var sec = onlineSecNow(), arr = onlineTierList();
       var i;
 
@@ -9376,31 +11425,29 @@
         drawButton(b);
       }
 
-      /* v0.89：只留「×N」余额，后面那句「关卡「提示」面板可直接使用」删掉 ——
-       * 灯泡图标就在左邊，点进去自然看到用法。 */
-      var ht = '×' + (state.save.hintItems || 0);
-      ctx.font = font(20);
-      var hw = ctx.measureText ? meas(ht) : 300;
-      var hx0 = C.DESIGN.w / 2 - (hw + 30) / 2;
-      drawIcon('hint', hx0 + 13, top + 1030, COL.textSub, 0.62);
-      text(ht, hx0 + 30, top + 1030, 20, COL.textSub, 'left');
-      sheetClose(top + 1112, 'close_sheet');
+      /* v0.105：这里的「灯泡 ×N」余额整行删除（用户 12/4 要求）。
+       * 在线奖励是「领完就走」的面板，底部再挂一个跟六档奖励无关的道具统计，
+       * 既抢视线又让人以为下面还有内容 —— 提示道具的余额在提示面板里有。 */
+      sheetClose(top + CH - 60, 'close_sheet');
       adLayer();
     }
 
     /* v0.39：一行「图标 + 数字」的奖励标签（在线奖励逐档用）。
      * 图标自带彩色徽章底（体力蓝珠 / 金币 / 灯泡），所以 color 参数只在
-     * 少数线条图标上起作用，这里传金色让线条与数字同色。 */
+     * 少数线条图标上起作用，这里传金色让线条与数字同色。
+     * v0.105：用户 12/4「获得道具的图标放大，太小了」—— 图标 0.78 → 1.18
+     * （32px 基准 → 38px），数字 22 → 24，组间距跟着放宽。行高 112 装得下
+     * （图标上沿 y+3、下沿 y+41，离行底还有 15）。 */
     function drawRewardRow(items, x, y, dim) {
       var cx = x;
       for (var i = 0; i < items.length; i++) {
         var it = items[i];
-        drawIcon(it.icon, cx + 13, y, COL.goldDeep, 0.78);
+        drawIcon(it.icon, cx + 19, y, COL.goldDeep, 1.18);
         var txt = '+' + it.n;
-        ctx.font = font(22, '600');
-        var tw = ctx.measureText ? meas(txt) : 26;
-        text(txt, cx + 30, y + 1, 22, dim ? COL.textSub : COL.goldDeep, 'left', '600');
-        cx += 30 + tw + 26;
+        ctx.font = font(24, '600');
+        var tw = ctx.measureText ? meas(txt) : 28;
+        text(txt, cx + 42, y + 1, 24, dim ? COL.textSub : COL.goldDeep, 'left', '600');
+        cx += 42 + tw + 22;
       }
     }
 
@@ -9538,15 +11585,19 @@
       var cy = ry + INV_HEAD_H + (INV_ROW_H - INV_HEAD_H) / 2;   // 内容区中线
 
       /* --- 奖励图标（最多两个，图标下写 ×数量）--- */
+      /* v0.105：用户 12/4「邀请有礼弹窗里面的图标也放大，太小了」——
+       * 42 → 54（+29%），间距 78 → 98，数量字 17 → 19。行内容区 86 高，
+       * 图标占 54、数量字 20，加起来 74，仍在一行里，不用加行高（8 档列表照样一屏滑）。
+       * 后面的进度条整体右移 16 把位置让出来，条长同步收 14，右侧按钮不动。 */
       var rw = tierRewards(t);
       for (var i = 0; i < rw.length; i++) {
-        var ix = rx + 56 + i * 78;
-        drawRewardIcon(rw[i].kind, rw[i].key, ix, cy - 7, 42);
-        text('×' + rw[i].n, ix, cy + 27, 17, done ? COL.goldDeep : COL.textSub, 'center', '700');
+        var ix = rx + 58 + i * 98;
+        drawRewardIcon(rw[i].kind, rw[i].key, ix, cy - 8, 54);
+        text('×' + rw[i].n, ix, cy + 29, 19, done ? COL.goldDeep : COL.textSub, 'center', '700');
       }
 
       /* --- 进度条（行中间）：填充比例 = 已邀请 / 需要，条形上写「已/需」--- */
-      var barX = rx + 190, barW = 190, barH = 30;
+      var barX = rx + 206, barW = 176, barH = 30;
       var pr = t.n > 0 ? Math.min(1, cnt / t.n) : 0;
       ctx.save();
       rr(barX, cy - barH / 2, barW, barH, barH / 2);
@@ -9607,14 +11658,25 @@
       var top = cy - CH / 2, cx = C.DESIGN.w / 2;
       var cnt = s.inviteCount || 0;
       var got = s.inviteGot || [];
-      var pendN = (s.invitePend || []).length;
+      /* v0.111：pendN 改读云端快照 —— 本地已经不再有「待确认队列」 */
+      var pendN = state.inviteStat ? (state.inviteStat.pending | 0) : 0;
 
       /* 顶部：规则说明（奖励才用图标，规则仍要文字讲清楚）+ 总进度 */
+      /* v0.111：多了一行「云服务 / 我被谁邀请」的状态，三行必须不挤：
+       * 规则 92 / 汇总 124 / 状态 148，列表视口仍从 162 起 —— 行盒底 154.5，留 7.5px。 */
       text('邀请的好友需完成任意 ' + V.needCleared + ' 关才计入',
-        cx, top + 96, 20, COL.textSub, 'center');
+        cx, top + 92, 20, COL.textSub, 'center');
       var sum = '已邀请 ' + cnt + ' 人 · 已完成 ' + got.length + '/' + T.length + ' 档';
       if (pendN) sum += ' · ' + pendN + ' 位在闯关中';
-      text(sum, cx, top + 130, 22, COL.goldDeep, 'center', '700');
+      text(sum, cx, top + 124, 22, COL.goldDeep, 'center', '700');
+      /* v0.111：人数只认云端，所以「连不上」必须说出来 —— 否则玩家会以为
+       * 邀请没人通过，其实是这条链路根本没跑起来。 */
+      var subIv = '';
+      if (!inviteOn()) subIv = '云服务未连接 · 邀请暂不可用';
+      else if (state.inviteErr) subIv = '云服务连接失败：' + state.inviteErr;
+      else if (state.inviteBy) subIv = '你已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + V.needCleared + ' 关后计入';
+      /* 字号只能用既有档位（v0.89 已清掉 15/21/23/25 这四个一次性值）→ 用 16 */
+      if (subIv) text(subIv, cx, top + 148, 16, COL.textSub, 'center');
 
       /* ---- 滚动视口 ---- */
       var L = { x: cx - 290, y: top + 162, w: 580, h: CH - 162 - 128 };
@@ -10196,9 +12258,13 @@
     }
 
     function init() {
+      /* v0.120：上线前清档必须在 loadSave 之前 —— 顺序反了，旧档已经被读进
+       * state.save，后面再怎么清本地存储都晚了（内存里那份会再写回去）。 */
+      state.wipeCloud = wipeEpoch();
       state.save = loadSave();
       state.settingsFx = state.save.settings.sfx !== false;
       state.settingsBgm = state.save.settings.bgm !== false;
+      state.settingsHaptics = state.save.settings.haptics !== false;   // v0.117 震动开关
       initSkin();                    // v0.5：载入存档里的皮肤配色（必须在首次渲染前）
       initQuality();                 // v0.62：按设备能力定画质档（阴影/粒子/dpr/帧率）
       /* v0.31：首次升级时把当前设置落成全局键（此后两套玩法共用一份）。
@@ -10264,7 +12330,29 @@
             var keepLocal = (state.me.src === 'custom' || state.me.src === 'wx') && remote.src === 'auto';
             if (!keepLocal) applyProfile(remote, 'local');
           }
-          if (C.CLOUD.pullOnBoot) cloudPull();
+          /* v0.120：清档要**先清云端、再拉云端** —— 顺序反了，cloudPull 一合并
+           * 就把刚抹掉的旧档又搬回本地，白清一遍。 */
+          var afterLogin = function (allowPull) {
+            if (allowPull && C.CLOUD.pullOnBoot) cloudPull();
+            /* v0.111：登录成功就把真实邀请人数拉下来（顺带补发达标档位），
+             * 并把「我已通关 ≥4 关」这件事上报一次 —— 被邀请的人换设备后也能补上报。 */
+            inviteSync();
+            maybeReportInvite();
+            if (state.inviteCodeToBind) bindInvite(state.inviteCodeToBind);
+          };
+          if (state.wipeCloud && CLOUD.reset) {
+            CLOUD.reset(function (err) {
+              if (!err) {
+                state.wipeCloud = false;
+                rawSet(WIPE_PENDING, '');
+              }
+              /* 云端没清成功就别拉（拉了等于把旧档搬回来），标记留着下次启动再补 */
+              afterLogin(!err);
+            });
+          } else {
+            if (state.wipeCloud) { state.wipeCloud = false; rawSet(WIPE_PENDING, ''); }
+            afterLogin(true);
+          }
         });
       }
       if (env.onHide) env.onHide(function () {
@@ -10303,6 +12391,15 @@
       state: state,
       /* v0.62：平台层在 wx.onMemoryWarning 时调用；quality 供验收读档位 */
       trimMemory: trimMemory,
+      /* v0.105：分享图版式由 core 画（平台层只给一块离屏画布 + 导出临时文件）。
+       * 放在顶层而不是 _debug 里 —— 这是产品路径（分享），不是验收钩子。 */
+      paintShareCard: paintShareCard,
+      /* v0.111：平台层把分享链接里的 ?iv= 码交进来（启动 / onShow 各一次），
+       * core 负责和云端建关系。放在顶层而不是 _debug 里 —— 这是产品路径。 */
+      bindInvite: bindInvite,
+      /* v0.118：分享卡直达关卡。平台层把启动参数 lv / s 交进来，
+       * core 负责切数据集 + 开这一关。同样是产品路径，不是验收钩子。 */
+      openSharedLevel: openSharedLevel,
       _debug: { judgeNow: judgeNow, setupLevel: setupLevel, useSet: useSet, win: win,
         /* v0.55：拖动链路（软吸附 / 落位反馈）验收要直接驱动指针事件 */
         onDown: onDown, onMove: onMove, onUp: onUp,
@@ -10324,21 +12421,37 @@
         fireBtn: fireBtn, syncEnergy: syncEnergy, onlineClaim: onlineClaim,
         applySkin: applySkin, grantFreeEnergy: grantFreeEnergy,
         doRevive: doRevive,
-        /* v0.35：本关看视频额度（提示/复活/×5 合计 3 次） */
+        /* v0.99：结算页「10 倍奖励」的直接入口（验收 / 截图要给翻倍动画定格） */
+        grantWinAdMul: grantWinAdMul,
+        /* v0.105：分享图由 core 自己画（5:4 作品卡）—— 平台层只提供一块离屏画布，
+         * 版式与配色都留在这里，免得两端各画一版走形。 */
+        paintShareCard: paintShareCard, sharePattern: sharePattern,
+        reviveLeft: reviveLeft, reviveMax: reviveMax,
+        /* v0.100：提示面板「免费一次」的额度（每关 1 次） */
+        hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
+        /* v0.100：教学演示卡的几何（验收要确认卡片落在画布中央、且不压题目卡） */
+        tutStageGeo: tutStageGeo, tutDemoIdx: tutDemoIdx,
+        /* v0.35：本关看视频额度（提示/结算翻倍 合计 3 次；v0.99 起复活不占此额度） */
         adLvLeft: adLvLeft, adLvLimit: adLvLimit, adStart: adStart, adFinish: adFinish,
         /* v0.27：三类视觉风格切换，供截图/验收直接驱动 */
         applyBgFx: applyBgFx, applyPieceStyle: applyPieceStyle, applySfxStyle: applySfxStyle,
         /* v0.62：画质档位（验收要按设备档位验证阴影/粒子/dpr 降级） */
         initQuality: initQuality, qualityTiers: QUALITY,
         /* v0.41：邀请有礼（累计人数 / 8 档阶梯）—— 供 verify_v041 直接驱动 */
-        doInviteShare: doInviteShare, inviteVerify: inviteVerify, inviteGrant: inviteGrant,
+        doInviteShare: doInviteShare, inviteGrant: inviteGrant,
         inviteHasNews: inviteHasNews, inviteNextTier: inviteNextTier,
-        inviteConfirmed: inviteConfirmed, inviteTiers: C.INVITE.tiers,
+        inviteSync: inviteSync, bindInvite: bindInvite, maybeReportInvite: maybeReportInvite,
+        /* v0.118：分享卡直达关卡的验收钩子（启动页待办 / 收尾落点都要能驱动） */
+        openSharedLevel: openSharedLevel, bootLanding: bootLanding,
+        inviteApplyCount: inviteApplyCount, inviteTiers: C.INVITE.tiers,
         /* v0.42：邀请面板的滑动手势 —— 验收脚本用它模拟「按住 → 拖动 → 松手」 */
         setInviteScroll: setInviteScroll,
         onDown: onDown, onMove: onMove, onUp: onUp,
         /* v0.50：磁吸/判定验收用 —— 直接驱动一次吸附，绕开「手指命中哪块板」的干扰 */
         snapPiece: snapPiece, piecePoly: piecePoly,
+        /* v0.117：近场贴合与重叠吸附分开暴露 —— 验收要分别断言
+         * 「22 单位内会吸」「22 单位外只有重叠吸附能动手」。 */
+        snapNearFree: snapNearFree, snapOnOverlap: snapOnOverlap,
         tierRewards: tierRewards,
         /* v0.39：皮肤解锁（巧币买断）—— 供 verify_v039 直接驱动与断言 */
         pickSkinItem: pickSkinItem, buySkinItem: buySkinItem,
@@ -10361,6 +12474,10 @@
         /* v0.18：页签缓存 / 好友榜 / 连胜口径，供 verify_v18 直接驱动 */
         selectRankTab: selectRankTab, rankData: rankData, myStats: myStats,
         weekStats: weekStats, recordWeekWin: recordWeekWin, rankCacheKey: rankCacheKey,
+        /* v0.119：榜单滚动与星数分档的验收钩子 */
+        rankView: rankView, rankMaxScroll: rankMaxScroll, setRankScroll: setRankScroll,
+        starTierIdx: starTierIdx, starTierInk: starTierInk, starTierKey: starTierKey,
+        weekKeyCN: weekKeyCN, dayKeyCN: dayKeyCN,
         applyFriendRankInfo: applyFriendRankInfo, rankCountdown: rankCountdown,
         friendStats: friendStats, publishFriend: publishFriend, friendOn: friendOn,
         openFriendRank: openFriendRank, failLevel: failLevel,
@@ -10394,7 +12511,10 @@
         /* v0.31：homeLayout 由「设计基准对象」改成「运行时坐标函数」——
          * 底部锚定后位置随屏高变化，旧的固定值会点到空气（见上方 homeLayout）。 */
         /* v0.92：flowerStream / drawWinStreamAt 已随「持续花流」一起删除 */
-        petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; } }
+        petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; },
+        /* v0.105：分享图版式由 core 画（平台层只给一块离屏画布）。
+         * 放在顶层而不是 _debug 里 —— 这是产品路径（分享），不是验收钩子。 */
+        paintShareCard: paintShareCard, sharePattern: sharePattern }
     };
   };
 });

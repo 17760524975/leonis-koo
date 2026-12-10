@@ -67,7 +67,7 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {},
     setSfxStyle() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {},
@@ -192,6 +192,9 @@ check('有进账时仍有「' + E.coinWinAdMul + '倍奖励」入口',
 setLv(0, 1, 2);
 playWin(0, 2);
 D.fireBtn('win_ad5');
+/* v0.99：翻倍后数字从 N 滚到 10N（520ms），不再是瞬间跳到终值。
+ * 这里把动画时钟直接拨到结束帧，验的仍是"最终显示总额"这条老口径。 */
+if (S.mulFx) S.mulFx.t = CFG.WIN.mulAnimMs;
 tx = resultTexts();
 check('翻倍后数字 = 补差 ' + 1 + ' × ' + E.coinWinAdMul,
   tx.some(s => s === '+' + (1 * E.coinWinAdMul)),

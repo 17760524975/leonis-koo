@@ -59,7 +59,7 @@ function makeGame() {
     size: () => ({ w: 375, h: 812 }), dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput() {},
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
   };
@@ -180,9 +180,9 @@ section('D. 三端逐字节一致');
     check(`${pkg}/js/${f} ≡ js/${f}（语义）`, a === b, a.length + ' bytes');
   });
 });
-const verNum = parseFloat((fs.readFileSync(path.join(ROOT, 'js/config.js'), 'utf8')
+const verNum = require('./vercmp')((fs.readFileSync(path.join(ROOT, 'js/config.js'), 'utf8')
   .match(/version:\s*'v([\d.]+)'/) || [0, 0])[1]);
-check('版本号 ≥ v0.87', verNum >= 0.87, 'v' + verNum);
+check('版本号 ≥ v0.87', verNum >= require('./vercmp')('v0.87'), CFG.version);
 
 console.log('\n' + (fail === 0
   ? `v0.87 验收全部通过（${total} 项）`

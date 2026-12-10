@@ -64,10 +64,18 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {},
     setSfxStyle() {} },
-  vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
+  vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {},
+  /* v0.111：邀请改成真邀请，分享前要先拿到邀请码 —— 这里给一个最小桩，
+   * 只为了让「点邀请按钮 → 发出带码的链接」这条路能跑通。 */
+  invite: {
+    code: function (cb) { cb(null, { code: 'AB12CD', count: 0 }); },
+    bind: function (c, cb) { cb(null, { inviter: '巧友', need: 4 }); },
+    report: function (cb) { cb(null, { counted: false }); },
+    stat: function (cb) { cb(null, { count: env.__ivCount || 0, pending: 0, need: 4 }); }
+  }
 };
 
 const game = CORE(env);
@@ -172,7 +180,9 @@ check('往下拖 60px → 往回滚 60px', Math.abs((sc0 - S.inviteScroll) - 60)
 section('4. 手势不打架：拖过按钮 != 点按钮');
 D.setInviteScroll(0);
 step(16);
-const pend0 = S.save.invitePend.length;
+/* v0.111：不再有本地「邀请券队列」，改数「发出去几次分享」 */
+let shared0 = 0;
+env.share = function () { shared0++; };
 const btnHit = D.hitList().filter(h => h.id === 'invite_share')[0];
 check('列表里拿得到「邀请」按钮热区', !!btnHit,
   D.hitList().filter(h => /invite_/.test(h.id)).map(h => h.id).join(','));
@@ -183,8 +193,8 @@ if (btnHit) {
   D.onMove(bx, by - 90);
   D.onUp(bx, by - 90);
   check('从按钮上起手拖动：只滚动，不误触发分享',
-    S.save.invitePend.length === pend0 && S.inviteScroll > 0,
-    'pend=' + S.save.invitePend.length + ' scroll=' + S.inviteScroll);
+    shared0 === 0 && S.inviteScroll > 0,
+    'shared=' + shared0 + ' scroll=' + S.inviteScroll);
 
   /* 干净点一下同一个按钮 */
   D.setInviteScroll(0);
@@ -194,7 +204,7 @@ if (btnHit) {
   const cx2 = h2.x + h2.w / 2, cy2 = h2.y + h2.h / 2;
   D.onDown(cx2, cy2);
   D.onUp(cx2, cy2);
-  check('干净点「邀请」→ 发一张邀请券', S.save.invitePend.length === pend0 + 1,
+  check('干净点「邀请」→ 发出带邀请码的分享', shared0 === 1,
     'pend=' + S.save.invitePend.length);
 }
 

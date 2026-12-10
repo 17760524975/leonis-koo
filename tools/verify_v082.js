@@ -74,7 +74,7 @@ function mkEnv(images) {
     size: () => ({ w: 375, h: 812 }),
     dpr: () => 2,
     safeInsets: () => ({ top: 0, bottom: 0 }),
-    storage: { get: (k) => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: (k) => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     bindInput: () => {},
     audio: {
       play() {}, setEnabled() {}, unlock() {},

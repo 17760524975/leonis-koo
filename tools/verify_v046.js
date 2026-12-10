@@ -91,7 +91,7 @@ const env = {
   ctx: makeCtx(), tutorial: false,
   size: () => ({ w: VW, h: VH }), dpr: () => 3,
   safeInsets: () => ({ top: VST, bottom: VSB }),
-  bindInput() {}, storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  bindInput() {}, storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
 };
@@ -109,7 +109,7 @@ const D = game._debug, S = game.state;
 
 /* ================= A. 配置 ================= */
 section('A. 配置：胶囊放大一档 + 卡纸顶回落到 216');
-check('版本 ≥ v0.46', /^v0\.(4[6-9]|[5-9]\d)/.test(CFG.version), CFG.version);
+check('版本 ≥ v0.46', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.46'), CFG.version);
 check('胶囊高 36 → 42', M.pillH === 42, 'pillH=' + M.pillH);
 check('两行中心距 44 → 50（两枚之间 8px 缝）', M.rowGap === 50 && M.rowGap - M.pillH === 8,
   `rowGap=${M.rowGap} 缝=${M.rowGap - M.pillH}`);

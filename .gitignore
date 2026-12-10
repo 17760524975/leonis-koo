@@ -46,3 +46,6 @@ tools/dancer/z*.png
 
 # 工作区数据（截图/记忆/临时状态），不入库
 .workbuddy/
+
+# v0.121：各版本验收截图总量 116MB，且都能用 tools/shot_v*.js 重新生成 —— 不入库
+docs/shots/

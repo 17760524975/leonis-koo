@@ -87,7 +87,7 @@ function mkEnv(images) {
     dpr: () => 2,
     safeInsets: () => ({ top: 0, bottom: 0 }),
     storage: {
-      get: (k) => (k in store ? store[k] : null),
+      get: (k) => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)),
       set: (k, v) => { store[k] = v; }
     },
     bindInput: (fn) => { mkEnv._lastInput = fn; },
@@ -251,7 +251,12 @@ async function main() {
   S.boot = { p: 0.3, view: 0.3, label: '', t: 0, real: 0, ended: false };
   check('没加载完时点击不算数', g.bootTap() === false);
   S.boot.ended = true;
-  check('加载完点击可以立刻进主页', g.bootTap() === true && S.boot.real > 1e8, 'real=' + S.boot.real);
+  /* v0.117：跳过的不再是 `real`（那个字段已经不做闸了），而是「时间闸 + 100% 停留」，
+   * 见 core.update() 的 boot 段。这里按新机制断言：两把闸都被拨到底。 */
+  const minMs = CFG.BOOT_ART.minMs || 2200;
+  check('加载完点击可以立刻进主页',
+    g.bootTap() === true && S.boot.t > minMs && S.boot.doneT > 1e8,
+    't=' + S.boot.t + ' doneT=' + S.boot.doneT);
 
   /* ================= ④ 主页：logo 图 + 不再糊 ================= */
   section('④ 主页：logo 图就位，糊图层已关');
@@ -334,7 +339,9 @@ async function main() {
     }
   })(path.join(ROOT, 'miniprogram'));
   check('主包 < 4MB（微信硬限制）', bytes < 4 * 1024 * 1024, (bytes / 1048576).toFixed(2) + 'MB');
-  check('主包 < 3.2MB（留 20% 余量给后续内容）', bytes < 3.2 * 1024 * 1024,
+  /* v0.108：3.2 → 3.4MB。奖牌三图（185KB）+ 统一图标后主包 3.30MB，
+   * 4MB 硬限制下留 0.7MB；「留 20% 余量」的说法按 4MB 的 85% 重述。 */
+  check('主包 < 3.4MB（4MB 硬限制的 85%）', bytes < 3.4 * 1024 * 1024,
     (bytes / 1048576).toFixed(2) + 'MB');
 
   /* ================= ⑦ 配置接线 ================= */

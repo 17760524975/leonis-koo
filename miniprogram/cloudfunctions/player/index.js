@@ -36,6 +36,7 @@ const _ = db.command;
 const PLAYERS = 'players';
 const SAVES = 'saves';
 const SEVENTS = 'starEvents';
+const INVITES = 'invites';           // v0.111：邀请关系表（_id = 被邀请人 openid）
 const MAX_SETS_BYTES = 200 * 1024;
 const MAX_NICK = 12;                 // 与 config.js PLAYER.nickMax 一致
 const MAX_STARS = 300;               // 100 关 × 3 的余量（当前 67 关 = 201）
@@ -43,8 +44,7 @@ const MAX_CLEARED = 120;
 const WEEK_DAY_MAX = 60;             // 单日周星增量上限（防刷）
 const TZ = 8 * 3600 * 1000;          // 北京时间
 
-function nickOf(openid) {
-  /* 稳定化名：openid 做个简单的字符串哈希 → 巧手 + 4 位。
+function nickOf(openid) {  /* 稳定化名：openid 做个简单的字符串哈希 → 巧手 + 4 位。
    * 这是「没授权微信资料」时的默认身份：稳定、唯一、零权限、不打扰玩家。 */
   let h = 5381;
   for (let i = 0; i < openid.length; i++) h = ((h * 33) ^ openid.charCodeAt(i)) >>> 0;
@@ -63,6 +63,47 @@ function cleanAvatar(s) {
 function cleanSrc(s) {
   return ['wx', 'custom', 'auto'].indexOf(s) >= 0 ? s : 'auto';
 }
+
+/* ---------------- v0.111 邀请有礼（真邀请） ----------------
+ * 之前的「好友通关 4 关」是客户端本地 60 秒模拟（用户 12/8 指出是假的）。
+ * 真口径的三条不变量：
+ *   ① 一人只能被绑一次（invites._id = 被邀请人 openid，天然唯一）；
+ *   ② 计数只能 0→1（条件更新 counted:0 → 1，更新到 0 条就不加人数）；
+ *   ③ 判定用**服务端**的进程内成绩（players.cleared），不信客户端传的值。
+ * 码是 openid 派生的 6 位串，不含 openid 本身；撞码就加盐重派生。 */
+const NEED_CLEARED = 4;
+const IV_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // 去掉 I/O/0/1 这些易混字符
+
+function ivCodeOf(seed) {
+  let h1 = 5381, h2 = 52711;
+  for (let i = 0; i < seed.length; i++) {
+    const c = seed.charCodeAt(i);
+    h1 = ((h1 * 33) ^ c) >>> 0;
+    h2 = ((h2 * 31) + c * 7) >>> 0;
+  }
+  let out = '';
+  let x = (h1 ^ (h2 << 1)) >>> 0;
+  for (let i = 0; i < 6; i++) {
+    out += IV_ALPHABET[x % IV_ALPHABET.length];
+    x = Math.floor(x / IV_ALPHABET.length) ^ ((h2 >>> (i * 3)) & 0xff);
+  }
+  return out;
+}
+
+/* 取（没有就生成）我的邀请码。撞码最多重试 4 次，每次加盐。 */
+async function ensureIvCode(p) {
+  if (p.ivCode) return p.ivCode;
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    const c = ivCodeOf(p.openid + (i ? '#' + i : ''));
+    const dup = await db.collection(PLAYERS).where({ ivCode: c }).limit(1).get();
+    if (!dup.data.length) { code = c; break; }
+  }
+  if (!code) code = ivCodeOf(p.openid + '#x');
+  await db.collection(PLAYERS).doc(p._id).update({ data: { ivCode: code } });
+  return code;
+}
+
 
 /* ---------------- v0.65 周口径 ---------------- */
 /* ISO 周（UTC+8）。必须与客户端 core.weekKeyCN 同算法，否则跨周判定会差一周。 */
@@ -99,6 +140,7 @@ async function ensurePlayer(openid) {
   const doc = {
     openid, nick: nickOf(openid), avatar: '', src: 'auto', auth: false,
     stars: 0, cleared: 0, streak: 0,
+    invites: 0, ivCode: '',          // v0.111：有效邀请人数 / 我的邀请码（首取时生成）
     weekStars: 0, weekCleared: 0, weekKey: weekKeyOf(now), weekUids: [],
     starsV: 1, streakV: 2, updatedAt: now
   };
@@ -119,38 +161,64 @@ async function rollWeek(p, now) {
 
 /* v0.65：结算一条周星事件。
  * 去重键 openid|uid|rev|day —— 同一关（同版本）同一天只记最高星级一次。
- * 返回 { delta, fresh }：delta = 本次新增的星数，fresh = 这一关版本本周第一次计。
- * 重复上报是幂等的（客户端上行失败会重发，靠这个兜住）。 */
+ * 返回 { delta, fresh, known }：
+ *   delta = 本次新增的星数
+ *   fresh = 这一关版本本周第一次计
+ *   known = 这条事件**已经入账**（本次新写 or 之前就有同分/更高分的记录）
+ *          —— v0.120 加。客户端拿它按回执清上报队列：之前只有 delta>0 才算
+ *          「可清」，于是「重复上报 / 当天同星再打一次」的事件永远清不掉，
+ *          每次同步都白带 40 条上去。 */
 async function applyWeekEvent(openid, ev, wk) {
   const uid = String(ev.uid == null ? '' : ev.uid).slice(0, 40);
   const rev = Math.max(0, Math.min(999, ev.rev | 0));
   const day = String(ev.day == null ? '' : ev.day).slice(0, 10);
   const stars = ev.stars | 0;
-  if (!uid || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { delta: 0, fresh: false };
-  if (stars < 1 || stars > 3) return { delta: 0, fresh: false };
-  if (day !== dayKeyCN(Date.now())) return { delta: 0, fresh: false };   // 只认今天，防补刷历史
+  if (!uid || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return { delta: 0, fresh: false, known: false };
+  if (stars < 1 || stars > 3) return { delta: 0, fresh: false, known: false };
+  /* v0.107：原写法 `day !== dayKeyCN(Date.now())` 只认**当天**事件。
+   * 玩家通关后云同步有 3.5s 节流 + 弱网重试，事件经常隔天才到；
+   * 一到第二天，weekQ 里所有旧事件全被这里丢弃 → weekStars 永远 0
+   * → 本周榜 `where({weekStars:_.gt(0)})` 一条都查不到（用户说的「数据一直出不来」）。
+   * 改成「事件日期必须落在这同一个 ISO 周内」：
+   *   · 本周内任意一天补报都算（跨天/弱网/重试都能上榜）；
+   *   · 上周的事件仍一律拒绝（weekKey 由事件日期算，和当前 wk 比对）；
+   *   · 去重键仍是 openid|uid|rev|day，重复上报幂等，刷不出额外星。 */
+  if (weekKeyOf(Date.parse(day + 'T12:00:00+08:00')) !== wk) return { delta: 0, fresh: false, known: false };
 
   const _id = openid + '|' + uid + '|' + rev + '|' + day;
-  let prev = 0, existed = false;
+  const row = { _id, openid, uid, rev, day, stars, weekKey: wk, ts: Date.now() };
+  let prev = 0;
   try {
     const cur = await db.collection(SEVENTS).doc(_id).get();
-    prev = (cur.data && cur.data.stars) || 0;
-    existed = true;
+    /* v0.119 真 bug：这里原来是「get 没抛错就当文档存在」。
+     * 服务端 SDK 查不存在的记录不抛错，返回 data 为 null —— 于是 existed=true，
+     * 下面走 update，而 update 一条不存在的记录必然失败，又被 catch 吞成 delta 0。
+     * 结果每条周星事件的第一次写入都失败，weekStars 永远是 0，
+     * 本周榜 `where({ weekStars: _.gt(0) })` 一条都查不到
+     *（用户 12/10：「本周榜刷过了一直没有人上榜」）。这就是根因 ——
+     * 与跨周无关，与去重无关，与客户端上报也无关。 */
+    prev = (cur && cur.data && cur.data.stars) || 0;
   } catch (e) { prev = 0; }
-  if (stars <= prev) return { delta: 0, fresh: false };
+  /* 这一条已经有同分或更高分的记录了 —— 对客户端来说是「已入账」，可以清队列 */
+  if (stars <= prev) return { delta: 0, fresh: false, known: prev > 0 };
   const delta = stars - prev;
+
+  /* doc().set() 就是 upsert：有则覆盖、无则创建。一条语句替掉 add/update 两个分支，
+   * 不存在的记录再也不会掉进 update。 */
   try {
-    if (!existed) {
-      await db.collection(SEVENTS).add({
-        data: { _id, openid, uid, rev, day, stars, weekKey: wk, ts: Date.now() }
-      });
-    } else {
-      await db.collection(SEVENTS).doc(_id).update({ data: { stars, weekKey: wk, ts: Date.now() } });
-    }
+    await db.collection(SEVENTS).doc(_id).set({ data: row });
   } catch (e) {
-    return { delta: 0, fresh: false };      // 写不进去就不加星（宁可少算，不能多算）
+    /* 集合没建过（云开发的集合要在控制台建，SDK 不会自动建）：
+     * 建一次再写，别让整周的周星全部丢掉。建失败就当这次没写成，
+     * 客户端按回执把事件留着，下次上行再补（幂等）。 */
+    try {
+      await db.createCollection(SEVENTS);
+      await db.collection(SEVENTS).doc(_id).set({ data: row });
+    } catch (e2) {
+      return { delta: 0, fresh: false, known: false };   // 写不进去就不加星（宁可少算，不能多算）
+    }
   }
-  return { delta, fresh: prev === 0 };
+  return { delta, fresh: prev === 0, known: true };
 }
 
 /* ---------------- 榜单 ---------------- */
@@ -269,6 +337,33 @@ exports.main = async (event, context) => {
       }
     }
 
+    /* ---------------- v0.120 上线前清档（只清自己这一侧） ----------------
+     * 客户端在新数据纪元第一次启动时调它（config.DATA.epoch）。
+     * 清的是：saves（存档）/ starEvents（周星去重表）/ invites（邀请关系）
+     *        + players 里的进度字段归零（榜单立刻不再显示测试期的成绩）。
+     * 幂等：重复调用没有副作用（删不存在的文档不报错，字段本来就是 0）。
+     * 只清本账号 —— 全库清空是运营动作，在云开发控制台点一下更快，
+     * 也避免一个客户端就能抹掉所有人的档案。 */
+    if (action === 'reset') {
+      const p = await ensurePlayer(OPENID);
+      let cleaned = 0;
+      try { await db.collection(SAVES).doc(OPENID).remove(); cleaned++; } catch (e) { /* 没有档 */ }
+      try { await db.collection(SEVENTS).where({ openid: OPENID }).remove(); cleaned++; } catch (e) { /* 没有事件 / 集合没建 */ }
+      try { await db.collection(INVITES).doc(OPENID).remove(); cleaned++; } catch (e) { /* 没有邀请关系 */ }
+      try {
+        await db.collection(PLAYERS).doc(p._id).update({
+          data: {
+            stars: 0, cleared: 0, streak: 0, starsV: 1, streakV: 2,
+            weekStars: 0, weekCleared: 0, weekKey: weekKeyOf(now), weekUids: [],
+            invites: 0, ivBy: '', ivBoundAt: 0, updatedAt: now
+          }
+        });
+      } catch (e) {
+        return { ok: false, msg: String((e && e.message) || e).slice(0, 80) };
+      }
+      return { ok: true, cleaned };
+    }
+
     if (action === 'sync') {
       const sets = event.sets || {};
       const stats = event.stats || {};
@@ -296,10 +391,14 @@ exports.main = async (event, context) => {
       let weekCleared = p.weekCleared | 0;
       const weekUids = Array.isArray(p.weekUids) ? p.weekUids.slice(0, 200) : [];
       let dayGain = 0;
-      const evs = Array.isArray(stats.weekEvents) ? stats.weekEvents.slice(0, 12) : [];
+      const weekApplied = [];                       // v0.107：回执给客户端，按实际入账清队列
+      const evs = Array.isArray(stats.weekEvents) ? stats.weekEvents.slice(0, 40) : [];
       for (let i = 0; i < evs.length; i++) {
         const ev = evs[i] || {};
         const r = await applyWeekEvent(OPENID, ev, wk);
+        /* v0.120：known 也算入账 —— 回执要覆盖「这次新写」和「早就写过」两种，
+         * 否则重复上报的事件永远清不掉（客户端每次同步都白带 40 条）。 */
+        if (r.known) weekApplied.push(String(ev.uid) + '|' + (ev.rev | 0) + '|' + String(ev.day));
         if (r.delta > 0) {
           weekStars += r.delta;
           dayGain += r.delta;
@@ -352,7 +451,7 @@ exports.main = async (event, context) => {
         ok: true, nick, avatar, src, auth,
         me: { nick, avatar, v: stars, v2: cleared, rank: rk.me.rank },
         week: { weekStars, weekCleared, weekKey: wk, nextResetAt: nextResetAt(now) },
-        weekResetAt: nextResetAt(now)
+        weekResetAt: nextResetAt(now), weekApplied
       };
     }
 
@@ -372,6 +471,80 @@ exports.main = async (event, context) => {
         totalPlayers: rk.totalPlayers,
         nextResetAt: nextResetAt(now), weekKey: weekKeyOf(now)
       };
+    }
+
+    /* ---------------- v0.111 邀请有礼（四个 action） ---------------- */
+
+    /* 我的邀请码 + 我邀请到的人数（分享前要先拿到码） */
+    if (action === 'ivcode') {
+      const p = await ensurePlayer(OPENID);
+      const code = await ensureIvCode(p);
+      return { ok: true, code, count: p.invites | 0 };
+    }
+
+    /* 我被邀请了：用好友的码建关系。幂等、防自邀、不许重复绑到别人名下。 */
+    if (action === 'ivbind') {
+      const code = String(event.code || '').trim().toUpperCase().slice(0, 12);
+      if (!/^[0-9A-Z]{4,12}$/.test(code)) return { ok: false, msg: '邀请码格式不对' };
+      const me = await ensurePlayer(OPENID);
+      /* 已绑过就原样返回（不允许换绑 —— 否则可以反复刷别人的邀请） */
+      try {
+        const old = await db.collection(INVITES).doc(OPENID).get();
+        if (old && old.data) {
+          return { ok: true, already: true, counted: !!old.data.counted };
+        }
+      } catch (e) { /* 不存在，继续 */ }
+      if (me.ivCode === code) return { ok: false, msg: '不能邀请自己' };
+      const q = await db.collection(PLAYERS).where({ ivCode: code }).limit(1).get();
+      if (!q.data.length) return { ok: false, msg: '邀请码已失效' };
+      const inviter = q.data[0];
+      if (inviter.openid === OPENID) return { ok: false, msg: '不能邀请自己' };
+      try {
+        await db.collection(INVITES).add({
+          data: { _id: OPENID, inviter: inviter.openid, code, ts: now, counted: 0 }
+        });
+      } catch (e) {
+        /* 并发两次绑定：_id 冲突 = 已经有关系了，按成功返回即可 */
+        return { ok: true, already: true };
+      }
+      await db.collection(PLAYERS).doc(me._id).update({
+        data: { ivBy: inviter.openid, ivBoundAt: now, updatedAt: now }
+      });
+      return { ok: true, inviter: inviter.nick || '', need: NEED_CLEARED };
+    }
+
+    /* 我（被邀请人）通关够了：把自己的这一票计入邀请者。幂等。 */
+    if (action === 'ivreport') {
+      const me = await ensurePlayer(OPENID);
+      let inv = null;
+      try { inv = (await db.collection(INVITES).doc(OPENID).get()).data; } catch (e) { inv = null; }
+      if (!inv) return { ok: true, counted: 0, msg: '没有邀请关系' };
+      if (inv.counted) return { ok: true, counted: 1, msg: '已计入' };
+      /* 判定用服务端的 cleared（sync 时 max 上来的那个值），客户端说什么都不算 */
+      if ((me.cleared | 0) < NEED_CLEARED) {
+        return { ok: true, counted: 0, need: NEED_CLEARED, have: me.cleared | 0 };
+      }
+      /* 条件更新：只有 counted 还是 0 才置 1 —— 并发两次只有一次能拿到 updated=1 */
+      const up = await db.collection(INVITES)
+        .where({ _id: OPENID, counted: 0 })
+        .update({ data: { counted: 1, countedAt: now } });
+      const hit = (up && up.stats && up.stats.updated) | 0;
+      if (!hit) return { ok: true, counted: 1, msg: '已计入' };
+      await db.collection(PLAYERS).where({ openid: inv.inviter }).update({
+        data: { invites: _.inc(1), updatedAt: now }
+      });
+      return { ok: true, counted: 1 };
+    }
+
+    /* 我的邀请战果：真实人数 + 还在闯关的人数 */
+    if (action === 'ivstat') {
+      const p = await ensurePlayer(OPENID);
+      let pending = 0;
+      try {
+        pending = (await db.collection(INVITES)
+          .where({ inviter: OPENID, counted: 0 }).count()).total | 0;
+      } catch (e) { pending = 0; }
+      return { ok: true, count: p.invites | 0, pending, need: NEED_CLEARED };
     }
 
     return { ok: false, msg: '未知 action: ' + action };

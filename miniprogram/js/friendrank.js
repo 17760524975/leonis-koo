@@ -80,13 +80,48 @@ function createFriend() {
           w: Math.round(opt.w || 566),
           h: Math.round(opt.h || 532),
           k: Math.max(1, Math.min(3, opt.k || 2)),
+          /* v0.121：画布左侧出血（装 1 号奖牌的外沿）。不传时子域按 16 兜底，
+           * 两边必须同一个数，否则整个列表会横移。 */
+          pad: Math.max(0, Math.min(40, Math.round(opt.pad || 0))),
           /* v0.47：主域当前的配色（开放数据域读不到 config，只能随消息带过去）。
            * 不带时那边用内置的浅色默认值，行为与旧版一致。 */
           pal: opt.pal || null,
-          me: opt.me || null
+          me: opt.me || null,
+          /* v0.119：打开时从第几行开始（好友榜也要能滑，位置跟着当前页签走） */
+          scrollY: Math.max(0, Math.round(opt.scrollY || 0))
         });
         return true;
       } catch (e) { return false; }
+    },
+
+    /* v0.119：拖动时只发滚动位置。开放数据域收到 'scroll' 只平移重画，
+     * 不重新 getFriendCloudStorage —— 拖一帧发一次请求既会被频控，
+     * 也会让列表在「加载中」和「结果」之间闪。 */
+    scroll: function (y) {
+      if (!ensure()) return false;
+      try {
+        odc.postMessage({ type: 'scroll', y: Math.max(0, Math.round(y || 0)) });
+        return true;
+      } catch (e) { return false; }
+    },
+
+    /* v0.120：**增量**拖动。官方文档写明「开放数据域不能向主域发消息」，
+     * 所以主域永远拿不到「一共几行、能滚多远」—— 夹取和滑块只能留在子域，
+     * 主域只把自己这一帧的手指位移转发过去（正的 = 手指往上 / 看下面）。 */
+    drag: function (dy) {
+      if (!ensure()) return false;
+      var d = Math.round(dy || 0);
+      if (!d) return true;
+      try {
+        odc.postMessage({ type: 'ndrag', dy: d });
+        return true;
+      } catch (e) { return false; }
+    },
+
+    /* v0.120：主域右上角那颗 ↻ —— 跳过子域 1.5s 冷却，强制重拉一次 */
+    reload: function () {
+      if (!ensure()) return false;
+      try { odc.postMessage({ type: 'reload' }); return true; } catch (e) { return false; }
     },
 
     /* 写微信托管数据。合并 1.2s 内的多次调用（通关 + 云端合并常常挨在一起），

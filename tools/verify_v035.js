@@ -56,7 +56,7 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
 };
@@ -127,8 +127,8 @@ check('查找道具图标是灯泡（黄色玻璃球 + 螺纹底座的两道横�
   rec.strokes.filter(s => String(s.c).toUpperCase() === '#C57C16').length >= 2,
   'strokes=' + rec.strokes.filter(s => String(s.c).toUpperCase() === '#C57C16').length);
 
-/* ================= 3. 每关看视频上限 3 次 ================= */
-section('3. 每关看视频上限 3 次（提示 / 复活 / ×5 共用）');
+/* ================= 3. 看视频额度（v0.100：三类各自独立） ================= */
+section('3. 看视频额度：翻倍 3 次 / 提示 1 次 / 复活 1 次');
 check('ECON.adPerLevel = 3', CFG.ECON.adPerLevel === 3, String(CFG.ECON.adPerLevel));
 check('新关卡额度是满的（3/3）', D.adLvLeft() === 3, String(D.adLvLeft()));
 
@@ -138,11 +138,22 @@ function watchOnce(kind) {
   if (started) D.adFinish();
   return started;
 }
-check('第 1 次看视频成功', watchOnce('hint') && D.adLvLeft() === 2, 'left=' + D.adLvLeft());
-check('第 2 次看视频成功', watchOnce('revive') && D.adLvLeft() === 1, 'left=' + D.adLvLeft());
-check('第 3 次看视频成功', watchOnce('coin5') && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
-check('第 4 次被拦下（不启动广告、不发奖）',
-  watchOnce('hint') === false && !S.adSim && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
+/* v0.100：用户要求「查找道具看视频免费一次改为也只能用一次」——
+ * 提示那条从 adPerLevel 里摘出来，单独 1 次；这里先把翻倍的 3 次跑完，
+ * 再验提示的 1 次与复活的 1 次互不串台。 */
+check('第 1 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 2, 'left=' + D.adLvLeft());
+check('第 2 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 1, 'left=' + D.adLvLeft());
+check('第 3 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
+check('第 4 次翻倍被拦下（不启动广告、不发奖）',
+  watchOnce('coin5') === false && !S.adSim && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
+check('提示看视频只有 1 次（v0.100）',
+  D.hintAdLeft() === 1 && watchOnce('hint') === true && D.hintAdLeft() === 0,
+  'hintLeft=' + D.hintAdLeft());
+check('第 2 次提示看视频被拦下（用完不能再用）',
+  watchOnce('hint') === false && !S.adSim, 'hintLeft=' + D.hintAdLeft());
+check('复活额度独立且只有 1 次',
+  D.reviveLeft() === 1 && watchOnce('revive') === true && D.reviveLeft() === 0,
+  'reviveLeft=' + D.reviveLeft() + ' adLvLeft=' + D.adLvLeft());
 
 /* 体力面板的看视频不占关内额度 */
 S.adLv = 0;

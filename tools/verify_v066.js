@@ -10,9 +10,11 @@
  *      也不占用判定冷却（否则刚搬完最后一块会被上一轮的冷却挡住）。
  *   B. **同一个结论、且没有实质进展的重复失败 → 静默**：只有换了结论，
  *      或差异至少收窄 4 个百分点，才值得再报到一次。
- *   C. 真正报到的那一次**该给的都要给**：文字 + 差异图 + 扣 3 秒 + 音效。
+ *   C. 真正报到的那一次**要说清理由**：文字 + 音效（差异图在 v0.97 已按用户要求去掉，
+ *      扣时在 v0.95 已经归零 —— 这两条都属于「后来被用户推翻的旧口径」，见对应版本说明）。
  *
- * 另守两条不能退让的：判定通过就直接结算（不留差异图）；差异图 1.35s 自动淡出。
+ * 另守两条不能退让的：判定通过就直接结算（不留差异图）；diffHold 仍是 1.35s 这个配置
+ * （v0.97 只是把 diffOverlay 关掉，开关拨回来行为与 v0.66 一致）。
  */
 const fs = require('fs');
 const path = require('path');
@@ -62,7 +64,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   cloud: { enabled: () => false, init(cb) { setTimeout(() => cb('no-cloud'), 0); },
@@ -105,7 +107,10 @@ function putAt(S, id, x, y, angle) {
   section('1. 配置口径');
   check('判定冷却存在（防"微调一下看一次答案"）', F.cooldown > 0, F.cooldown + 'ms');
   check('差异图不常驻（1~2 秒内淡出）', F.diffHold > 0 && F.diffHold <= 2000, F.diffHold + 'ms');
-  check('判定失败要扣时（真拼错才有代价）', F.failPenaltySec > 0, F.failPenaltySec + 's');
+  /* v0.95：用户要求「拼错一律不扣时」，惩罚在配置层就归零了（3 → 0）。
+ * 这条从「必须 > 0」翻成「必须 = 0」—— 本脚本其余边界（静默、不重复报到、
+ * 不占冷却）与扣时无关，一条都不动。 */
+check('v0.95：拼错不再扣时（failPenaltySec = 0）', F.failPenaltySec === 0, F.failPenaltySec + 's');
 
   /* ---------------- A. 还有板在摊放区 → 完全静默 ---------------- */
   section('2. 板还摊在下面 → 一个字都不该弹');
@@ -148,10 +153,15 @@ function putAt(S, id, x, y, angle) {
   const r2 = S.fres;
   check('板全上来且摆错 → 判定码不是"还没动手"', r2 && r2.code !== 'NOT_STARTED' && r2.code !== 'SPREAD', r2 && r2.code);
   check('★ 首次失败必须给文字理由（不能一声不吭）', !!S.msg, JSON.stringify(S.msg));
-  check('★ 首次失败要画差异图', !!S.diffRects && S.diffRects.length > 0,
-    '条数=' + (S.diffRects ? S.diffRects.length : 0));
-  check('差异图开始计时淡出', S.diffT > 0, S.diffT + 'ms');
-  check('真拼错要扣时', S.timeLeft < tl2 - 0.5, `${tl2.toFixed(1)}→${S.timeLeft.toFixed(1)}`);
+  /* v0.97：**首次失败也不画差异图了**。用户 12/3 圈着拼图正中间那片淡蓝说
+   * 「画布中间也不要出现这种图案的印子，很影响拼图」—— 反馈只留一句文字。
+   * v0.66 当时的口径是「真报到的这一次要给全（文字 + 差异图）」，这里按新口径反转。 */
+  check('★ 首次失败只给文字，不画差异图（v0.97 口径）', !S.diffRects && S.diffT === 0,
+    `rects=${S.diffRects ? S.diffRects.length : 0} diffT=${S.diffT}`);
+  check('差异图计时不会启动', S.diffT === 0, S.diffT + 'ms');
+  /* v0.95：同上 —— 真拼错也不再扣秒数（v0.66 当时的口径是「真拼错才有代价」）。 */
+check('真拼错也不扣时（v0.95 口径）', Math.abs(S.timeLeft - tl2) < 0.02,
+  `${tl2.toFixed(1)}→${S.timeLeft.toFixed(1)}`);
   check('报到过一次 → 记下这次的结论', !!S.lastReport && S.lastReport.code === r2.code,
     JSON.stringify(S.lastReport));
 
@@ -177,14 +187,22 @@ function putAt(S, id, x, y, angle) {
   const offId = ids[0];
   const offSt = lv.solution.filter(s => s.id === offId)[0];
   const offP = S.pieces.filter(p => p.id === offId)[0];
-  offP.x = offSt.x + 192;            // 偏 2u（96 单位 = 1u）
+  /* v0.108 修订：本脚本原来用「偏 2u → 收到偏 1u」，并把 96 当成 1u
+   * （那是七巧板的 unitScale）。D.LEVELS[1] 实际属于四巧板，unitScale = 130，
+   * 于是 192px 只是 1.48u、96px 只是 0.74u —— 而 v0.104 取消吸附后引入的
+   * 槽位松弛（judgeFlex / slotTolU 0.45）恰好把这个 0.74u 的偏位接住直接判过，
+   * 「再报一次」就变成「直接通关」，断言失效。
+   * 这里把两档都留在松弛半径之外（实测 1.48u / 1.11u 均为 PIECE_FAR），
+   * 才测得到本条真正要守的东西：差异收窄 4 个点就必须再报一次。
+   * 关于「单片偏 0.74u 也被判过」这件事，是 v0.104 起的独立口径问题，另记。 */
+  offP.x = offSt.x + 192;            // 1.48u（四巧板 1u = 130）
   S.lastJudgeAt = 0; S.msg = ''; S.msgT = 0;
   D.autoJudge();
   const dA = S.lastReport.diff, codeA = S.lastReport.code;
-  check('偏 2u → 报到一次，差异很大', !!S.msg && dA > 0.2,
+  check('偏 1.48u → 报到一次，差异很大', !!S.msg && dA > 0.2,
     `${codeA} ${(dA * 100).toFixed(1)}% ${JSON.stringify(S.msg)}`);
 
-  offP.x = offSt.x + 96;             // 收到偏 1u：差异应大幅收窄
+  offP.x = offSt.x + 144;            // 收到 1.11u：差异应大幅收窄
   S.lastJudgeAt = 0; S.msg = ''; S.msgT = 0; S.diffRects = null; S.diffT = 0;
   D.autoJudge();
   const dB = S.lastReport.diff;

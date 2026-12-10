@@ -46,7 +46,7 @@ function makeEnv() {
     size: () => ({ w: W, h: H }), dpr: () => DPR,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput: fn => { inputFn = fn; },
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene(k) { sceneLog.push(k); } },
     vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
   };
@@ -126,24 +126,28 @@ check('广告复活：巧币不变', S.save.coin === coinBefore, coinBefore + '�
 check('复活后关闭弹窗并继续', S.overlay === null && S.running === true);
 check('复活次数 +1', S.reviveUsed === usedBefore + 1);
 
-console.log('\n==== 4. 巧币复活 + 不设次数上限 ====');
+console.log('\n==== 4. 巧币复活（每关仅 1 次） ====');
+/* v0.100：每关只有 1 次复活，视频用掉之后巧币就点不动了 —— 钱不能扣。 */
 S.timeLeft = 0.004; step(20);
-S.save.coin = 400;                           // v0.23：初始只有 50，不够一次 80
+S.save.coin = 400;
+const cBlocked = S.save.coin;
+D.doRevive(false);
+check('视频复活用掉后，巧币复活被拦下（钱不扣）',
+  S.reviveUsed === 1 && S.overlay === 'fail' && S.save.coin === cBlocked,
+  'used=' + S.reviveUsed + ' overlay=' + S.overlay + ' coin=' + S.save.coin);
+
+/* 换一关：巧币这条路本身要能走通，扣 80、次数记 1 */
+D.setupLevel(1);
+S.timeLeft = 0.004; step(20);
+S.save.coin = 400;
 const cb2 = S.save.coin;
 D.doRevive(false);                           // 花 80 巧币
 check('巧币复活：-' + C.ECON.coinRevive + ' 巧币',
   S.save.coin === cb2 - C.ECON.coinRevive, cb2 + '→' + S.save.coin);
-check('复活次数累加到 2', S.reviveUsed === 2, 'used=' + S.reviveUsed);
-/* v0.23：取消每关 2 次上限 —— 想连着复活就一直复活得下去 */
-for (let ri = 0; ri < 3; ri++) {
-  S.timeLeft = 0.004; step(20);
-  D.doRevive(true);
-}
-check('第 3~5 次复活仍然成功（不再有"次数已用完"）',
-  S.reviveUsed === 5 && S.overlay === null && S.running === true,
-  'used=' + S.reviveUsed + ' overlay=' + S.overlay);
-check('复活上限字段已从配置移除', C.ECON.reviveMaxPerLevel === undefined,
-  String(C.ECON.reviveMaxPerLevel));
+check('复活次数记为 1（每关上限 1）', S.reviveUsed === 1, 'used=' + S.reviveUsed);
+check('复活上限字段是 reviveMax = 1（旧的 reviveMaxPerLevel 不再用）',
+  C.ECON.reviveMax === 1 && C.ECON.reviveMaxPerLevel === undefined,
+  String(C.ECON.reviveMax));
 
 console.log('\n==== 5. 体力不足 → 免费体力弹窗 ====');
 S.overlay = null; S.page = 'home';

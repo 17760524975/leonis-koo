@@ -120,7 +120,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {},
   share() {}, onHide() {}, onShow() {},
@@ -156,14 +156,15 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   check('老存档没有 streakSeen → 迁移为空数组', Array.isArray(S.save.streakSeen) && S.save.streakSeen.length === 0,
     JSON.stringify(S.save.streakSeen));
 
-  /* v0.19：新的一段里重打已通关的关也计入（这正是用户报的「没算」）。
-   * 旧版按 wasCleared 判定，这里会被当成重玩而不涨。 */
+  /* v0.97：连胜只认**首通**。v0.19 曾把「新段里重打旧关」也算 +1，
+   * 玩家断段后回头刷已通关的图就能把连胜（和奖励）无限刷回来，故改成首通口径。
+   * 这里按新口径断言：重打不涨，下面换到没通过的关才 +1。 */
   S.save.streak = 2; S.save.bestStreak = 2; S.save.streakSeen = [];
   D.setupLevel(0);
   S.elapsed = 30; S.steps = 5; S.hintUsed = false;
   const coinReplay = S.save.coin;
   D.win();
-  check('已通关的关在新的一段里重打：连胜 +1（v0.19 核心修复）', S.save.streak === 3, 'streak=' + S.save.streak);
+  check('已通关的关重打不涨连胜（v0.97 首通口径）', S.save.streak === 2, 'streak=' + S.save.streak);
   /* v0.23 的口径是「重打一律 0 巧币」。v0.40 改成「升星补差价」：
    * 这一局把第 1 关从旧星级提到 3★，拿的是 53 - 已发额 的差额，
    * 所以这里断言的重点变成「落账 = result.gain、且不算首通」，
@@ -176,14 +177,14 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   D.setupLevel(0);
   S.elapsed = 30; S.steps = 5; S.hintUsed = false;
   D.win();
-  check('同一段内第二次重打同一关：连胜不涨', S.save.streak === 3, 'streak=' + S.save.streak);
+  check('同一段内第二次重打同一关：连胜不涨', S.save.streak === 2, 'streak=' + S.save.streak);
 
-  /* 段内换关通关：+1 并刷新最高 */
+  /* 段内换到未通关的关：+1 并刷新最高 */
   D.setupLevel(2);
   S.elapsed = 30; S.steps = 5; S.hintUsed = false;
   D.win();
-  check('段内换一关通关：连胜 +1', S.save.streak === 4, 'streak=' + S.save.streak);
-  check('历史最高同步刷新', S.save.bestStreak === 4, 'best=' + S.save.bestStreak);
+  check('段内换到未通关的关：连胜 +1', S.save.streak === 3, 'streak=' + S.save.streak);
+  check('历史最高同步刷新', S.save.bestStreak === 3, 'best=' + S.save.bestStreak);
 
   /* 计时归零：失败立即清零并落盘 */
   S.page = 'play'; S.fade = 1; S.overlay = null; S.win = null; S.running = true;
@@ -196,7 +197,7 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   check('清零当场落盘（强杀进程也不会留下旧连胜）', persisted.streak === 0, 'disk=' + persisted.streak);
   check('断点集合也落盘为空', Array.isArray(persisted.streakSeen) && persisted.streakSeen.length === 0,
     JSON.stringify(persisted.streakSeen));
-  check('历史最高不被失败抹掉', S.save.bestStreak === 4, 'best=' + S.save.bestStreak);
+  check('历史最高不被失败抹掉', S.save.bestStreak === 3, 'best=' + S.save.bestStreak);
 
   clearRec();
   S.rankT = 999;
@@ -204,13 +205,15 @@ store[CFG.SAVE_KEY] = JSON.stringify({
    * 才淡入。这里等动画走完再取帧，验的是玩家最终看到的那一版文案。 */
   S.failT = 1300;
   step(16);
-  check('复活页仍显示断点前的连胜数', rec.texts.some(t => t.s === '已经连胜 4 关了'),
+  check('复活页仍显示断点前的连胜数', rec.texts.some(t => t.s === '已经连胜 3 关了'),
     textsOf(rec.texts.filter(t => /连胜|挑战结束/.test(t.s))));
 
   /* 复活：把连胜接回来（数值 + 本段集合一起） */
   D.doRevive(false);
-  check('复活后连胜恢复', S.save.streak === 4, 'streak=' + S.save.streak);
-  check('复活后本段集合恢复', S.save.streakSeen.join(',') === '1,3', JSON.stringify(S.save.streakSeen));
+  check('复活后连胜恢复', S.save.streak === 3, 'streak=' + S.save.streak);
+  /* v0.97：本段只有首通的第 3 关（索引 2）；第 1 关是重打，不进集合 */
+  check('复活后本段集合恢复（只含首通关）', S.save.streakSeen.join(',') === '3',
+    JSON.stringify(S.save.streakSeen));
   check('复活后回到对局', S.overlay === null && S.running === true);
 
   /* 再次失败 + 放弃 */
@@ -259,8 +262,9 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   await sleep(8);
   check('打开榜单 → 拉主线榜', cloudLog.rankCalls.join(',') === '0', JSON.stringify(cloudLog.rankCalls));
   clearRec(); S.rankT = 999; step(16);
-  check('全服榜两行都画出来', rec.texts.some(t => t.s === '巧手0001') && rec.texts.some(t => t.s === '★26'),
-    textsOf(rec.texts.filter(t => /巧手|★/.test(t.s))));
+  /* v0.107：主值的「★」换成美术图标，文字只剩数字 26。 */
+  check('全服榜两行都画出来', rec.texts.some(t => t.s === '巧手0001') && rec.texts.some(t => t.s === '26'),
+    textsOf(rec.texts.filter(t => /巧手|^\d+$/.test(t.s))));
   const cached0 = S.rankCache[0];
   check('主线榜结果进缓存', !!cached0 && cached0.list.length === 2, 'n=' + (cached0 && cached0.list.length));
 
@@ -270,18 +274,29 @@ store[CFG.SAVE_KEY] = JSON.stringify({
     'listSame=' + (S.rankList === cached0));
   check('切好友榜：向开放数据域要内容', friendLog.shows.length === 1, 'shows=' + friendLog.shows.length);
 
+  /* v0.120：**回执通道不存在** —— 官方文档写明「开放数据域不能向主域发消息」，
+   * 所以不再等 friendRankInfo，只要子域收到 show 画出首帧（80ms）就贴图。
+   * 这条用例原来验「回执到了才贴」，现在验「不给回执也照样贴」。 */
+  S.friendRankInfo = null;
+  S.friendT = Date.now() - 200;
   clearRec(); S.rankT = 999; step(16);
-  check('好友榜把 sharedCanvas 贴进榜单区',
-    rec.drawImages.length === 1 && rec.drawImages[0].x === CFG.RANK.list.x &&
-    /* v0.65：画布高度从 588 收到 532，贴图起点是「首行中心 - 行高/2」 */
-    rec.drawImages[0].y === CFG.RANK.list.top - CFG.RANK.list.rowH / 2 &&
-    rec.drawImages[0].w === CFG.RANK.list.w,
+  check('好友榜把 sharedCanvas 贴进榜单区（不等回执，画完就贴）',
+    rec.drawImages.length === 1 &&
+    /* v0.121：画布左边留 RANK.friend.pad 的出血（1 号奖牌外沿），贴图时往左让出同样的宽度 */
+    rec.drawImages[0].x === CFG.RANK.list.x - ((CFG.RANK.friend && CFG.RANK.friend.pad) || 0) &&
+    /* v0.65：画布高度从 588 收到 532，贴图起点是「首行中心 - 行高/2」。
+     * v0.89：页签下的信息条整条删掉，列表跟着上移 42（渲染里 ry = L.top - 42）。 */
+    rec.drawImages[0].y === CFG.RANK.list.top - 42 - CFG.RANK.list.rowH / 2 &&
+    rec.drawImages[0].w === CFG.RANK.list.w + ((CFG.RANK.friend && CFG.RANK.friend.pad) || 0),
     JSON.stringify(rec.drawImages.map(d => [d.x, d.y, d.w, d.h])));
   check('好友榜带自己的资料（好友列表里没有自己）',
     friendLog.shows[0].me && friendLog.shows[0].me.nick === D.meNick(),
     JSON.stringify(friendLog.shows[0].me));
-  check('开放数据域画布尺寸按设计宽高', friendLog.shows[0].w === CFG.RANK.list.w && friendLog.shows[0].h === CFG.RANK.list.h,
-    `${friendLog.shows[0].w}×${friendLog.shows[0].h}`);
+  /* v0.119：画布高度改成榜单视口高度（= 首行上沿 → 常驻卡上沿）。
+   * 写死 608 时最后 45px 一直被「我的名次」卡盖着，那一截行永远是半截的。 */
+  check('开放数据域画布尺寸按视口', friendLog.shows[0].w === CFG.RANK.list.w &&
+    friendLog.shows[0].h === D.rankView().h,
+    `${friendLog.shows[0].w}×${friendLog.shows[0].h} 视口=${D.rankView().h}`);
 
   /* 切回主线：立即可用（不等网络） */
   cloudLog.rankCalls.length = 0;
@@ -302,7 +317,8 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   clearRec(); S.rankT = 999; step(16);
   check('失败但仍有缓存：列表继续显示', rec.texts.some(t => t.s === '巧手0001'));
   check('失败但仍有缓存：不弹「榜单加载失败」', !rec.texts.some(t => /榜单加载失败/.test(t.s)));
-  check('失败但仍有缓存：脚注说明是上次的榜', rec.texts.some(t => /上次的榜单/.test(t.s)),
+  /* v0.89：底部「上次的榜单」脚注属解释性小字，用户要求清掉 */
+  check('失败但仍有缓存：底部脚注已清掉（v0.89）', !rec.texts.some(t => /上次的榜单/.test(t.s)),
     textsOf(rec.texts.filter(t => /网络|上次/.test(t.s))));
   delete cloudCtl.failTabs[0];
 
@@ -321,7 +337,7 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   await sleep(8);
   check('点重试会重新请求当前页签', cloudLog.rankCalls.join(',') === '2', JSON.stringify(cloudLog.rankCalls));
   clearRec(); S.rankT = 999; step(16);
-  check('重试成功后画出本周榜', rec.texts.some(t => t.s === '连击王阿哲') && rec.texts.some(t => t.s === '★9'),
+  check('重试成功后画出本周榜', rec.texts.some(t => t.s === '连击王阿哲') && rec.texts.some(t => t.s === '9'),
     textsOf(rec.texts.filter(t => /连击|★/.test(t.s))));
 
   /* 乱序响应：切走以后旧页签的回调不许改界面 */
@@ -408,8 +424,12 @@ store[CFG.SAVE_KEY] = JSON.stringify({
       measureText(s) { return { width: String(s).length * 12 }; },
       setTransform() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
       arcTo() {}, closePath() {}, arc() {}, save() {}, restore() {}, clip() {},
+      /* v0.121：星图标降级改成矢量星（vstar）会用到 translate */
+      translate() {}, scale() {}, rotate() {},
       fill() { r.fills.push(this.fillStyle); },
       stroke() { r.strokes.push(this.strokeStyle); },
+      /* v0.119：好友榜改成「按 scrollY 取可见行 + 视口裁剪」，要用 rect + clip */
+      rect() {}, clip() {},
       drawImage() {},
       fillText(s, x, y) {
         r.texts.push({ s: String(s), x, y, color: this.fillStyle, size: this.font, align: this.textAlign });
@@ -448,24 +468,35 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   const f8 = [mkFriend('泡泡', 120, 1), mkFriend('刘晓飞二大爷', 96, 1), mkFriend('尼西26G', 74, 1),
     mkFriend('小满', 52, 1), mkFriend('wayne wong', 41, 1), mkFriend('木木不吃鱼', 28, 1),
     mkFriend('阿树', 19, 1), mkFriend('吊车尾', 3, 0)];
-  /* 我 15 星 → 排第 8，正好在 7 行之外 */
+  /* 我 15 星 → 排第 8，正好在可见 4 行之外（v0.107 行高 68→136，一屏只放 4 行） */
   const od = runOdc(f8, { nick: '古月三金', avatar: '', cleared: 5, stars: 15, streak: 0 });
 
-  check('离屏画布按 设计宽高 × k 开（566×532×2）', od.canvas.width === 1132 && od.canvas.height === 1064,
+  /* v0.121：宽度多了左侧出血 C.RANK.friend.pad（装 1 号奖牌外沿）→ (566+16)×2 */
+  check('离屏画布按 (设计宽 + 出血) × k 开（582×532×2）',
+    od.canvas.width === (566 + ((CFG.RANK.friend && CFG.RANK.friend.pad) || 0)) * 2 &&
+    od.canvas.height === 1064,
     od.canvas.width + '×' + od.canvas.height);
   const names = od.texts.filter(t => t.align === 'left' && !/关$/.test(t.s)).map(t => t.s);
   check('好友按星数从高到低排', names[0] === '泡泡' && names[1] === '刘晓飞二大爷',
     names.join('|'));
-  check('最多 7 行，自己不在前 7 时不顶掉第 7 名',
-    od.texts.some(t => t.s === '阿树') && !od.texts.some(t => t.s === '古月三金'),
+  check('最多 4 行，自己不在前 4 时不顶掉第 4 名',
+    names.length === 4 && names[3] === '小满' && !od.texts.some(t => t.s === '古月三金'),
     names.join('|'));
-  check('主值带星号单位（★N）',
-    od.texts.some(t => t.s === '★120') && od.texts.some(t => t.s === '★19'),
-    od.texts.filter(t => /★/.test(t.s)).map(t => t.s).join('|'));
+  /* v0.107：拿到 ic_star 图标时画图标 + 纯数字；拿不到（本例就是这种降级）
+   * 才退回「★N」字符。这里验降级不留空位，且值对得上可见行。 */
+  /* v0.120：降级时星与数字分开画（★ 用金色、数字用档位色），
+   * 原来是拼成一个「★120」字符串，这样才能各自上色。 */
+  /* v0.121：降级不再用文字 '★'（缺这个字形的机型上会画成空白），改成矢量星 ——
+   * 所以这里验「没有 ★ 文字，但每行的数字都在」，形状由 verify_v121 的沙箱兜住。 */
+  check('没有星图标时画矢量星 + 数字（不退回缺字形的 ★ 文字）',
+    od.texts.filter(t => t.s === '★').length === 0 &&
+    od.texts.some(t => t.s === '120') && od.texts.some(t => t.s === '52'),
+    od.texts.filter(t => /★|^120$|^52$/.test(t.s)).map(t => t.s).join('|'));
   check('副信息是「通关 M 关」',
     od.texts.some(t => t.s === '通关 40 关'),
     od.texts.filter(t => /^通关/.test(t.s)).map(t => t.s).join('|'));
-  check('有头像的好友会去加载图片（共 7 张）', od.imgs === 7, 'imgs=' + od.imgs);
+  /* 每行头像各加载一次，再加图标资源 —— 行数变了这条不能钉死，验「至少每行一张」。 */
+  check('有头像的好友会去加载图片（每行至少一张）', od.imgs >= names.length, 'imgs=' + od.imgs);
   check('画完把名次回传主域（我第 8 / 共 9 人）',
     od.posts.length === 1 && od.posts[0].type === 'friendRank' &&
     od.posts[0].myRank === 8 && od.posts[0].total === 9 && od.posts[0].myStars === 15,

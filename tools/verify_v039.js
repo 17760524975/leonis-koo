@@ -66,7 +66,7 @@ const env = {
   size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {},
     setSfxStyle() {} },
   vibrate() {}, images: {}, onHide() {}, onShow() {}, share() {}
@@ -202,10 +202,11 @@ check('奖励行不再出现「体力 / 巧币 / 查找道具」', badWords.leng
 check('奖励数量仍以 +数字 呈现',
   onlineTexts.filter(s => /^\+\d+$/.test(s)).length >= 6,
   onlineTexts.filter(s => /^\+\d+$/.test(s)).join(','));
-check('底部道具余量行改成「×N」口径',
-  onlineTexts.some(s => s.indexOf('×') === 0) &&
-  !onlineTexts.some(s => s.indexOf('查找道具 ×') === 0),
-  (onlineTexts.find(s => s.indexOf('×') === 0) || ''));
+/* v0.105：这一行整行删掉了（用户 12/4「页面底部的查找道具总数统计去掉」），
+ * 断言从「必须是 ×N 口径」改成「不许再有任何 ×N」。 */
+check('底部道具余量行已删（v0.105）',
+  !onlineTexts.some(s => s.indexOf('×') === 0),
+  (onlineTexts.find(s => s.indexOf('×') === 0) || 'clean'));
 
 /* ================= 10. 三端一致 ================= */
 section('10. 三端逐字节一致');

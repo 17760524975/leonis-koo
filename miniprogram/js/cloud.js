@@ -112,7 +112,9 @@ function createCloud() {
         if (res.avatar !== undefined) avatar = res.avatar || '';
         if (res.src) pSrc = res.src;
         if (res.auth !== undefined) pAuth = !!res.auth;
-        cb(null, { nick: nick, avatar: avatar, src: pSrc, auth: pAuth, me: res.me || null });
+        cb(null, { nick: nick, avatar: avatar, src: pSrc, auth: pAuth,
+          me: res.me || null, nextResetAt: res.nextResetAt || 0,
+          weekApplied: res.weekApplied || [] });
       });
     },
 
@@ -120,6 +122,17 @@ function createCloud() {
      *   0 全服榜（stars 为主，cleared 为次）  1 好友榜（走开放数据域，这里只回 note）
      *   2 本周榜（weekStars 为主）
      * nextResetAt / weekKey 原样透传给核心层：倒计时与「本周榜缓存分桶」都要用。 */
+    /* v0.120：上线前清一次本账号的云端进度（config.DATA.epoch 变化时由 core 调）。
+     * 失败不阻断启动 —— core 会把待办标记留着，下次启动再补。 */
+    reset: function (cb) {
+      cb = cb || function () {};
+      if (!enabled()) { cb(null); return; }      // 没有云能力 = 本来就没有云端档
+      call('reset', {}, function (err, res) {
+        if (err) { cb({ msg: (err && err.msg) || '清档失败' }); return; }
+        cb(null, res || {});
+      });
+    },
+
     rank: function (tab, cb) {
       cb = cb || function () {};
       if (tab === 1) {
@@ -133,6 +146,39 @@ function createCloud() {
           nextResetAt: res.nextResetAt || 0, weekKey: res.weekKey || '',
           totalPlayers: res.totalPlayers || 0
         });
+      });
+    },
+
+    /* ---------------- v0.111 邀请有礼（真邀请） ----------------
+     * 四个薄封装，只做「云函数 action ↔ 回调」的翻译：
+     *   inviteCode(cb)      我的邀请码 → cb(err, {code, count})
+     *   inviteBind(code,cb) 我被好友邀请 → cb(err, {already, inviter, counted})
+     *   inviteReport(cb)    我通关够了 → cb(err, {counted, need, have})
+     *   inviteStat(cb)      我的战果     → cb(err, {count, pending, need})
+     * 全部走 call()，失败只是 err —— core 那边据此显示「云服务未连接」而不是崩。 */
+    inviteCode: function (cb) {
+      call('ivcode', {}, function (err, res) {
+        if (err) { cb && cb(err); return; }
+        cb && cb(null, { code: res.code || '', count: res.count | 0 });
+      });
+    },
+    inviteBind: function (code, cb) {
+      call('ivbind', { code: code }, function (err, res) {
+        if (err) { cb && cb(err); return; }
+        cb && cb(null, { already: !!res.already, inviter: res.inviter || '',
+          counted: !!res.counted, need: res.need | 0 });
+      });
+    },
+    inviteReport: function (cb) {
+      call('ivreport', {}, function (err, res) {
+        if (err) { cb && cb(err); return; }
+        cb && cb(null, { counted: !!res.counted, need: res.need | 0, have: res.have | 0 });
+      });
+    },
+    inviteStat: function (cb) {
+      call('ivstat', {}, function (err, res) {
+        if (err) { cb && cb(err); return; }
+        cb && cb(null, { count: res.count | 0, pending: res.pending | 0, need: res.need | 0 });
       });
     },
 

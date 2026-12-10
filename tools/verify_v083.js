@@ -131,7 +131,7 @@ function mkEnv(images) {
     size: () => ({ w: 375, h: 812 }),
     dpr: () => 2,
     safeInsets: () => ({ top: 0, bottom: 0 }),
-    storage: { get: (k) => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: (k) => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     bindInput: () => {},
     audio: { play() {}, setEnabled() {}, unlock() {}, setScene() {}, bgmInfo: () => ({}), bgmPlay() {}, bgmSetScene() {} },
     vibrate() {}, images: images || {}, onHide() {}, onShow() {},
@@ -287,8 +287,8 @@ async function main() {
   section('⑤ 版本 / 主包体积');
   /* 只锁「不低于 v0.83」。这张脚本守的是墙图与卡纸渐隐，与具体版本号无关；
    * 写死版本号会让每次升版都假红一次（v0.84 就撞上了）。 */
-  const verNum = v => +String(v).replace(/^v/, '');
-  check('版本 ≥ v0.83', verNum(CFG.version) >= 0.83, CFG.version);
+  const verNum = require('./vercmp');   // v0.100 起不能 +String(v).slice(1)
+  check('版本 ≥ v0.83', verNum(CFG.version) >= verNum('v0.83'), CFG.version);
   const sync = execFileSync('node', [path.join(ROOT, 'tools/sync.js'), '--check'], { encoding: 'utf8' });
   check('sync --check 一致（js/ 与两个包没跑偏）', /一致|全部一致|OK/.test(sync) || sync.trim() === '',
     sync.trim().split('\n').pop());

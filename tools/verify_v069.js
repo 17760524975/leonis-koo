@@ -10,7 +10,7 @@
  * 断言口径：
  *  A. 花道具 → 确认 → qpin 钉住；小图实画里出现那块板件自己的颜色；快进仍在；
  *     「只放大看题目」不覆盖；换关/重开清掉。
- *  B. 时限 240s（103 关全覆盖）、HUD 04:00、复活固定 +120s 且心数按新时限算。
+ *  B. 时限 180s（v0.93：3 分钟，103 关全覆盖）、HUD 03:00、复活固定 +120s 且心数按新时限算。
  *  C. 放大镜圆心挪到题目卡底部关名行，整枚圆都不进入剪影绘制区。
  *  D. 三端 js 逐字节一致。
  */
@@ -65,7 +65,7 @@ const store = {};
 const env = {
   ctx: makeCtx(), size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }), bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   ad: { placeholder: true, banner() {}, rewarded(k, cb) { cb(true, ''); } }
@@ -142,24 +142,24 @@ D.fireBtn('restart'); step(16);
 check('重开后清掉钉住项', !S.qpin, 'qpin=' + JSON.stringify(S.qpin));
 
 /* ================= B. 倒计时 4 分钟 / 复活 2 分钟 ================= */
-section('B. 时限 240s，复活 +120s');
-check('TIMER.fixedSec = 240', CFG.TIMER.fixedSec === 240, String(CFG.TIMER.fixedSec));
+section('B. 时限 180s，复活 +120s');
+check('TIMER.fixedSec = 180', CFG.TIMER.fixedSec === 180, String(CFG.TIMER.fixedSec));
 check('TIMER.reviveSec = 120', CFG.TIMER.reviveSec === 120, String(CFG.TIMER.reviveSec));
-check('maxSec 不小于 240（兜底口径也不会把 240 夹回去）', CFG.TIMER.maxSec >= 240, String(CFG.TIMER.maxSec));
+check('maxSec 不小于 180（兜底口径也不会把固定时限夹回去）', CFG.TIMER.maxSec >= 180, String(CFG.TIMER.maxSec));
 let all240 = true, seen = {};
 ['tangram4', 'tangram7'].forEach(k => {
   D.useSet(k); step(16);
-  D.LEVELS.forEach(l => { const t = D.timeLimitOf(l); seen[k + ':' + l.id] = t; if (t !== 240) all240 = false; });
+  D.LEVELS.forEach(l => { const t = D.timeLimitOf(l); seen[k + ':' + l.id] = t; if (t !== 180) all240 = false; });
 });
-check('两套数据集 103 关全部 240 秒', all240,
+check('两套数据集 103 关全部 180 秒', all240,
   Object.keys(seen).length + ' 关，取值 ' + Array.from(new Set(Object.values(seen))).join('/'));
 
 D.useSet('tangram7'); step(16);
 D.setupLevel(0); S.page = 'play'; S.win = null; step(16);
 rec.texts.length = 0; step(16);
-check('对局 HUD 显示 04:00', rec.texts.some(t => t.s === '04:00'),
+check('对局 HUD 显示 03:00', rec.texts.some(t => t.s === '03:00'),
   rec.texts.filter(t => /^\d\d:\d\d$/.test(t.s)).map(t => t.s).join(','));
-check('开局剩余时间 = 240', Math.abs(S.timeLeft - 240) < 0.01, String(S.timeLeft));
+check('开局剩余时间 = 180', Math.abs(S.timeLeft - 180) < 0.01, String(S.timeLeft));
 
 /* 前一段动过盘面，先把这局清成"正常在玩"再走超时流程。
  * 第 1 关是教学关会冻结倒计时，必须一并清掉，否则永远走不到归零分支。 */
@@ -167,7 +167,7 @@ S.win = null; S.running = true; S.overlay = null; S.tut = null; step(16);
 S.timeLeft = 0.004; step(20);
 check('归零触发失败弹窗', S.overlay === 'fail', String(S.overlay));
 D.doRevive(true);
-check('复活补 120 秒（不是 240/3=80）', Math.abs(S.timeLeft - 120) < 1,
+check('复活补 120 秒（不是 180/3=60）', Math.abs(S.timeLeft - 120) < 1,
   'left=' + S.timeLeft.toFixed(1));
 check('复活后心数按新时限算（120/240 → 2 心）', S.hearts === 2,
   'hearts=' + S.hearts + ' heartsOf=' + D.heartsOf(120, 240));

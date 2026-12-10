@@ -52,7 +52,7 @@ const store = {};
 const env = {
   ctx: makeCtx(), size: () => ({ w: 375, h: 812 }), dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }), bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
   ad: { placeholder: true, banner() {}, rewarded(k, cb) { cb(true, ''); } }
@@ -210,7 +210,7 @@ check('胶囊宽度放得下「待解锁」三个字', hitLockedTab && hitLocked
 
 /* ================= D. 版本与三端一致 ================= */
 section('D. 版本 / 三端同步');
-check('version ≥ v0.73（不锁死具体小版本）', parseFloat(String(CFG.version).slice(1)) >= 0.73, String(CFG.version));
+check('version ≥ v0.73（不锁死具体小版本）', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.73'), String(CFG.version));
 const strip = require(path.join(ROOT, 'tools/lib/pack.js')).strip;
 const raw = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8').replace(/\r\n/g, '\n');
 const files = ['preview/js/core.js', 'miniprogram/js/core.js'];

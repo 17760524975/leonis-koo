@@ -69,7 +69,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {},
   share() {}, onHide() {}, onShow() {},
@@ -304,19 +304,21 @@ function placeAllSolved(game) {
   const S3 = g3.state;
   const D3 = g3._debug;
   D3.go('home');
-  /* v0.41：分享只「发出邀请」，不当场发奖；也不再有每日一次的限制 */
+  /* v0.41：分享只「发出邀请」，不当场发奖；v0.111 起改真邀请（没有本地队列），
+   * 所以这里改数「真的发出去了几次分享」，人数只由云端 stat 决定。 */
+  let shared3 = 0;
+  env.share = function () { shared3++; };
   const coinI = S3.save.coin, hintI = S3.save.hintItems;
   S3.inviteCd = 0;
   D3.fireBtn('invite_share');
-  check('分享只发邀请券，不当场发巧币 / 道具',
-    S3.save.coin === coinI && S3.save.hintItems === hintI && (S3.save.invitePend || []).length === 1,
-    `coin=${coinI}→${S3.save.coin} items=${S3.save.hintItems} pend=${(S3.save.invitePend || []).length}`);
-  check('邀请 toast 写清「完成 4 关才计入」',
-    S3.toast && /完成 4 关/.test(S3.toast.text), S3.toast && S3.toast.text);
+  check('分享只发链接，不当场发巧币 / 道具',
+    S3.save.coin === coinI && S3.save.hintItems === hintI && shared3 === 1,
+    `coin=${coinI}→${S3.save.coin} items=${S3.save.hintItems} shared=${shared3}`);
+  check('没有云能力时也把「邀请已发出」说出来',
+    S3.toast && /邀请已发出/.test(S3.toast.text), S3.toast && S3.toast.text);
   S3.inviteCd = 0;
   D3.fireBtn('invite_share');
-  check('不限每日一次：可以继续发出邀请',
-    (S3.save.invitePend || []).length === 2, 'pend=' + (S3.save.invitePend || []).length);
+  check('不限每日一次：可以继续发出邀请', shared3 === 2, 'shared=' + shared3);
 
   /* 在线奖励 40 分钟档给 1 个、60 分钟档再给 1 个（基线取当前道具数） */
   var td = new Date();

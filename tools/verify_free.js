@@ -8,7 +8,8 @@
  *   A3 全盘 ±2 单位手抖 ×10 次    → 每次都通过
  *   A4 单块错位 1u（unitScale）   → 必须不通过
  *   A5 单块转错 45°               → 整体拦截率 ≥55%（见用例内注释）
- *   A6 整体转 90°                 → 不通过，且 code = ROTATED
+ *   A6 整体转 90°                 → v0.110 起**判过**（同一副图旋转；buffer 见用例内注释）
+ *                                   ｜ 镜像（A7）仍然判否，code = MIRRORED
  *   A7 整体镜像                   → 不通过，且 code = MIRRORED
  *   A8 单块错位 1u（逐块）         → 判否时必须能点出「最该修的是哪一块」
  *                                   （提示道具靠它选板；点不出来的话，
@@ -27,6 +28,7 @@ const ROOT = path.join(__dirname, '..');
 global.window = undefined;
 const G = require(path.join(ROOT, 'js/geom.js'));
 const J = require(path.join(ROOT, 'js/judge.js'));
+const CFG = require(path.join(ROOT, 'js/config.js'));
 require(path.join(ROOT, 'js/levels.js'));
 const TAN = globalThis.TANGRAM_DATA;
 
@@ -91,6 +93,11 @@ for (const c of CASES) {
   const judge = new J.FreeJudge();
   judge.pass = PASS;
   judge.near = 0.07;
+  /* v0.116：单块漂移闸门按「u」计量，必须先把单位与容差交给判定器。
+   * 不设的话 _driftU 会主动失效（judge.js 里有说明）—— 那样这一节的
+   * A3/A4 就测不到闸门了，所以这里按生产口径（core.setupLevel）补齐。 */
+  judge.unitPx = UNIT;
+  judge.driftTol = CFG.FREE.slotTolU;
   judge.setPieces(polysOf(lv.solution, LOCAL));
 
   const base = judge.judge(polysOf(lv.solution, LOCAL));

@@ -266,11 +266,14 @@ this.homeTol = 0.40;
 this.inTol = 0.12;
 this.holeTol = 0.20;
 this.holeAbsTol = 0.018;
-this.shapeTol = 0.22;
+this.shapeTol = 0.12;
 this.chunkR = 5;
 this.chunkTol = 0.012;
 this.unitPx = 0;
+this.altTiling = true;
+this.altMinPieces = 5;
 this.inTolAlt = 0.18;
+this.inTolAltAbs = 0.13;
 this.pass = 0.05;
 this.near = 0.09;
 this.rawDiff = 0;
@@ -291,6 +294,119 @@ this.chunkDil = null;
 this._ckR = -1;
 this.last = null;
 };
+FreeJudge.prototype.setPileSlots = function (slots, tol) {
+this.pileSlots = slots || null;
+this.pileTol = tol == null ? 48 : tol;
+};
+function polySig(p) {
+var c = G.centroid(p), out = [], i;
+for (i = 0; i < p.length; i++) {
+var dx = p[i][0] - c[0], dy = p[i][1] - c[1];
+out.push({ r: Math.hypot(dx, dy), a: Math.atan2(dy, dx) });
+}
+return out;
+}
+function onlyShift(a, b, rtol, atol) {
+if (!a || !b || a.length !== b.length) return false;
+var sa = polySig(a), sb = polySig(b), n = sa.length;
+var used = new Array(n), i;
+for (i = 0; i < n; i++) used[i] = 0;
+function rec(k) {
+if (k === n) return true;
+for (var j = 0; j < n; j++) {
+if (used[j]) continue;
+if (Math.abs(sa[k].r - sb[j].r) > rtol) continue;
+var da = Math.abs(sa[k].a - sb[j].a);
+if (da > Math.PI) da = 2 * Math.PI - da;
+if (da > atol) continue;
+used[j] = 1;
+if (rec(k + 1)) return true;
+used[j] = 0;
+}
+return false;
+}
+return rec(0);
+}
+FreeJudge.prototype._pairSlots = function (polys, seed) {
+var good = [], i, j;
+for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
+if (good.length !== this.targPolys.length) return null;
+var n = good.length, m = this.targPolys.length;
+var cf = faceCentroid(good);
+var nrm = shiftPolys(good, BOARD / 2 - cf[0], BOARD / 2 - cf[1]);
+var cps = [], cts = [];
+for (i = 0; i < n; i++) cps.push(G.centroid(nrm[i]));
+for (i = 0; i < m; i++) cts.push(G.centroid(this.targPolys[i]));
+var cand = [];
+for (i = 0; i < n; i++) {
+cand[i] = [];
+for (j = 0; j < m; j++) {
+if (!onlyShift(nrm[i], this.targPolys[j], 2.0, 0.0175)) continue;
+var dx = cts[j][0] - cps[i][0], dy = cts[j][1] - cps[i][1];
+var d = Math.sqrt(dx * dx + dy * dy);
+if (d > seed) continue;
+cand[i].push({ j: j, dx: dx, dy: dy, d: d });
+}
+if (!cand[i].length) return null;
+cand[i].sort(function (a, b) { return a.d - b.d; });
+}
+var used = [], pick = [];
+for (j = 0; j < m; j++) used.push(0);
+function rec(k) {
+if (k === n) return true;
+for (var t = 0; t < cand[k].length; t++) {
+var cj = cand[k][t].j;
+if (used[cj]) continue;
+used[cj] = 1; pick[k] = cand[k][t];
+if (rec(k + 1)) return true;
+used[cj] = 0;
+}
+return false;
+}
+if (!rec(0)) return null;
+var bestRes = -1, bi = 0, k1, k2, rx, ry, rr;
+for (k1 = 0; k1 < n; k1++) {
+var worst = 0;
+for (i = 0; i < n; i++) {
+rx = pick[i].dx - pick[k1].dx;
+ry = pick[i].dy - pick[k1].dy;
+rr = Math.sqrt(rx * rx + ry * ry);
+if (rr > worst) worst = rr;
+}
+if (bestRes < 0 || worst < bestRes) { bestRes = worst; bi = k1; }
+}
+this._relaxRes = bestRes;
+var out = [];
+for (i = 0; i < n; i++) out.push(shiftPolys([nrm[i]], pick[i].dx, pick[i].dy)[0]);
+this._relaxFrame = { x: pick[bi].dx, y: pick[bi].dy };
+return { poly: out, res: bestRes };
+};
+FreeJudge.prototype.relaxBySlots = function (polys, R) {
+var pi = this._pairSlots(polys, R * 3);
+if (!pi) return null;
+if (pi.res > R) return null;
+return pi.poly;
+};
+FreeJudge.prototype._driftU = function (polys) {
+if (!(this.unitPx > 0)) return null;
+var U = this.unitPx;
+var seed = 3 * U;
+var pi = this._pairSlots(polys, seed);
+if (!pi) return null;
+return pi.res / U;
+};
+FreeJudge.prototype.judgeFlex = function (polys, opt) {
+opt = opt || {};
+var r = this.judge(polys, opt);
+if (r.ok) return r;
+var R = opt.relaxR == null ? 28.6 : opt.relaxR;
+var p2 = this.relaxBySlots(polys, R);
+if (!p2) return r;
+var r2 = this.judge(p2, opt);
+if (r2.ok) { r2.relaxed = true; return r2; }
+this.judge(polys, opt);
+return r;
+};
 FreeJudge.prototype.judge = function (polys, opt) {
 opt = opt || {};
 var pass = opt.pass == null ? this.pass : opt.pass;
@@ -299,15 +415,24 @@ var res = {
 ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
 code: null, pieceOutside: [], isolated: [], overlaps: [],
 n: polys.length, candPolys: null,
-homeMax: 0, homeWorst: -1, homeDist: []
+homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0
 };
 var good = [], i, j;
 for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
 if (!good.length) { res.code = 'EMPTY'; return res; }
-var allBelow = true, pile = [];
-for (i = 0; i < good.length; i++) {
-if (G.bbox([good[i]])[1] < 1000) allBelow = false;
-else pile.push(i);
+var allBelow = true, pile = [], gi = 0;
+for (i = 0; i < polys.length; i++) {
+if (!polys[i] || polys[i].length < 3) continue;
+var inPile;
+if (this.pileSlots && this.pileSlots[i]) {
+var gc = G.centroid(polys[i]), sl0 = this.pileSlots[i];
+inPile = Math.hypot(gc[0] - sl0.x, gc[1] - sl0.y) <= this.pileTol;
+} else {
+inPile = G.bbox([polys[i]])[1] >= 1000;
+}
+if (inPile) pile.push(gi);
+else allBelow = false;
+gi++;
 }
 res.allBelow = allBelow;
 res.stillPile = pile;
@@ -328,6 +453,7 @@ for (i = 0; i < res.pieceOutside.length; i++) {
 if (res.pieceOutside[i] > outMax) outMax = res.pieceOutside[i];
 }
 res.outMax = outMax;
+res.outAbs = this.outAbsSum || 0;
 var tolHome = this.homeTol == null ? 1 : this.homeTol;
 var inTol = this.inTol == null ? 1 : this.inTol;
 var tile = this._tile(nrm);
@@ -343,13 +469,34 @@ res.shapeMax = shapeMax;
 res.shapeWorst = shapeWorst;
 var tolShape = this.shapeTol == null ? 2 : this.shapeTol;
 var shapeOk = shapeMax <= tolShape;
+res.ownDist = new Array(nrm.length);
+var assign = this._shapeAssign || [];
+for (i = 0; i < nrm.length; i++) {
+var aj = assign[i];
+if (aj == null || aj < 0 || !this.targPolys[aj]) { res.ownDist[i] = 99; continue; }
+var pc = G.centroid(nrm[i]), tc = G.centroid(this.targPolys[aj]);
+res.ownDist[i] = Math.hypot(pc[0] - tc[0], pc[1] - tc[1]) /
+(this.unitPx > 0 ? this.unitPx : 1);
+}
 var inPlaceTol = this.inPlaceTol == null ? 0.12 : this.inPlaceTol;
+var shapeBadN = 0;
+for (i = 0; i < res.pieceShape.length; i++) if (res.pieceShape[i] > tolShape) shapeBadN++;
+res.shapeBadN = shapeBadN;
+var spinBadMax = this.spinBadMax == null ? 1 : this.spinBadMax;
 var inPlaceSpin = -1;
-for (i = 0; i < res.homeDist.length; i++) {
-if (res.homeDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+if (shapeBadN <= spinBadMax) {
+for (i = 0; i < res.ownDist.length; i++) {
+if (res.ownDist[i] <= inPlaceTol && res.pieceShape[i] > tolShape) { inPlaceSpin = i; break; }
+}
 }
 res.inPlaceSpin = inPlaceSpin;
-var inBounds = outMax <= (this.inTolAlt == null ? 0.18 : this.inTolAlt) && tileOk &&
+var inTolAltAbs = this.inTolAltAbs == null ? 0.13 : this.inTolAltAbs;
+res.gridDev = this._gridDev(nrm);
+var gridOk = res.gridDev <= (this.gridTolDeg == null ? 1.5 : this.gridTolDeg);
+var rawAltCap = this.rawAltCap == null ? 0.13 : this.rawAltCap;
+var rawAltOk = res.rawDiff <= rawAltCap;
+var inBounds = this.altTiling !== false &&
+res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
 inPlaceSpin < 0;
 res.inBounds = inBounds;
 res.chunkDiff = this._chunk(this.chunkR);
@@ -358,6 +505,15 @@ var chunkOk = res.chunkDiff <= tolChunk;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
 res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
 ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
+res.drift = null;
+res.driftOk = true;
+if (this.unitPx > 0 && (res.ok || opt.tryRotate !== false)) {
+var driftU = this._driftU(nrm);
+res.drift = driftU;
+if (driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
+res.ok = false; res.driftOk = false;
+}
+}
 res.pieceHole = 0;
 res.pieceHoleAt = -1;
 res.pieceHoleAbs = 0;
@@ -369,14 +525,22 @@ res.pieceHoleAbs = hole.abs;
 res.holeMiss = hole.miss;
 var tolHole = this.holeTol == null ? 1 : this.holeTol;
 var tolAbs = this.holeAbsTol == null ? 1 : this.holeAbsTol;
-if (hole.max > tolHole || hole.abs > tolAbs) res.ok = false;
+var tightDiff = d0.diff <= 0.022;
+if (hole.max > tolHole || (!tightDiff && hole.abs > tolAbs)) res.ok = false;
 }
-if (!res.ok && opt.tryRotate !== false) {
+if (!res.ok && opt.tryRotate !== false && res.driftOk !== false) {
 var rots = [90, 180, 270];
+var spin45 = this.spin45 !== false;
+if (spin45) rots = [45, 90, 135, 180, 225, 270, 315];
+var rotOkByPiece = res.inPlaceSpin == null || res.inPlaceSpin < 0;
 var hit = null, k2;
 for (k2 = 0; k2 < rots.length; k2++) {
-rasterUnion(rotPolys(nrm, rots[k2]), this.cand);
-if (this._diff().diff <= pass) { hit = { rot: rots[k2], mirror: false }; break; }
+if (!rotOkByPiece) break;
+var pl = rotPolys(nrm, rots[k2]);
+rasterUnion(pl, this.cand);
+if (this._diff().diff > pass) continue;
+var rr = this.judge(pl, { pass: pass, near: near, tryRotate: false });
+if (rr.ok) { hit = { rot: rots[k2], mirror: false, res: rr }; break; }
 }
 if (!hit) {
 var cands = [
@@ -384,14 +548,20 @@ var cands = [
 { rot: 180, mirror: true }, { rot: 270, mirror: true }
 ];
 for (k2 = 0; k2 < cands.length; k2++) {
-var pl = mirPolys(nrm);
-if (cands[k2].rot) pl = rotPolys(pl, cands[k2].rot);
-rasterUnion(pl, this.cand);
+var pl2 = mirPolys(nrm);
+if (cands[k2].rot) pl2 = rotPolys(pl2, cands[k2].rot);
+rasterUnion(pl2, this.cand);
 if (this._diff().diff <= pass) { hit = { rot: cands[k2].rot, mirror: true }; break; }
 }
 }
-if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
 rasterUnion(nrm, this.cand);
+if (hit && hit.res) {
+var out = hit.res;
+out.rot = hit.rot; out.mirror = false; out.wholeRot = hit.rot;
+this.last = out;
+return out;
+}
+if (hit) { res.rot = hit.rot; res.mirror = hit.mirror; }
 }
 this._diagnose(res, nrm, pass, near);
 this.last = res;
@@ -474,7 +644,7 @@ res.homeMax = worst;
 res.homeWorst = wi;
 };
 FreeJudge.prototype._outside = function (polys) {
-var n = polys.length, out = new Array(n), i, j;
+var n = polys.length, out = new Array(n), i, j, absSum = 0;
 for (i = 0; i < n; i++) {
 rasterUnion([polys[i]], this.one);
 var tot = 0, o = 0;
@@ -485,7 +655,9 @@ tot += v;
 if (!this.targ[j]) o += v;
 }
 out[i] = tot ? o / tot : 0;
+absSum += o;
 }
+this.outAbsSum = this.targTotal ? absSum / this.targTotal : 0;
 return out;
 };
 FreeJudge.prototype._hole = function () {
@@ -537,7 +709,8 @@ row[j] = v < 0 ? 0 : (v > 2 ? 2 : v);
 C[i] = row;
 }
 var usedR = new Array(n), usedC = new Array(tg.length);
-for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; }
+var assign = new Array(n);
+for (i = 0; i < n; i++) { usedR[i] = false; out[i] = 0; assign[i] = -1; }
 for (j = 0; j < tg.length; j++) usedC[j] = false;
 for (var step = 0; step < n; step++) {
 var bi = -1, bj = -1, bv = BIG;
@@ -551,7 +724,9 @@ if (C[i][j] < bv) { bv = C[i][j]; bi = i; bj = j; }
 if (bi < 0) break;
 usedR[bi] = true; usedC[bj] = true;
 out[bi] = bv;
+assign[bi] = bj;
 }
+this._shapeAssign = assign;
 return out;
 };
 FreeJudge.prototype._chunk = function (r) {
@@ -628,6 +803,23 @@ fracs[i] = tot ? hit / tot : 1;
 if (fracs[i] < worst) { worst = fracs[i]; wi = i; }
 }
 return { fracs: fracs, min: worst, at: wi };
+};
+FreeJudge.prototype._gridDev = function (polys) {
+var worst = 0, i, k;
+for (i = 0; i < polys.length; i++) {
+var p = polys[i];
+if (!p || p.length < 3) continue;
+for (k = 0; k < p.length; k++) {
+var a = p[k], b = p[(k + 1) % p.length];
+var dx = b[0] - a[0], dy = b[1] - a[1];
+if (dx * dx + dy * dy < 1) continue;
+var ang = Math.atan2(dy, dx) * 180 / Math.PI;
+var m = ((ang % 45) + 45) % 45;
+var d = m < 45 - m ? m : 45 - m;
+if (d > worst) worst = d;
+}
+}
+return worst;
 };
 FreeJudge.prototype._diagnose = function (res, polys, pass, near) {
 var i, j, n = polys.length, self = this;

@@ -77,7 +77,13 @@ const judgeSrc = src('js/judge.js');
   /* ================= A. 判定补漏 ================= */
   section('A1 配置里两个阈值都在，且没有退化成 1');
   check('FREE.holeTol = 0.20', FREE.holeTol === 0.20, String(FREE.holeTol));
-  check('FREE.holeAbsTol = 0.018', FREE.holeAbsTol === 0.018, String(FREE.holeAbsTol));
+  /* v0.101：0.018 → 0.015。v0.101 开通四巧板另一解通路后，「整块偏 0.35u」
+   * 会被整幅质心对齐抵消掉一部分（0.35 → 0.204），从主通路漏过去；
+   * 收紧这条绝对缺口把它们补回来（实测拦下率 89.9% → 91.3%，手摆误杀不变）。 */
+  /* v0.102 又把它调到 0.021（题目卡白缝 + 手摆留白的折中），
+   * 所以区间上限跟着放到 0.022 —— 本条守的是"别又回到 0.03 那种放水量级"。 */
+  check('FREE.holeAbsTol 落在 0.012~0.022（v0.101 起 0.015，v0.102 起 0.021）',
+    FREE.holeAbsTol >= 0.012 && FREE.holeAbsTol <= 0.022, String(FREE.holeAbsTol));
   check('core 里按 config 注入了这两个值',
     coreSrc.indexOf("FJ.holeTol = pick('holeTol'") >= 0 &&
     coreSrc.indexOf("FJ.holeAbsTol = pick('holeAbsTol'") >= 0);
@@ -118,14 +124,19 @@ const judgeSrc = src('js/judge.js');
   LEVELS.forEach(function (it) {
     const jj = mkJudge(it);
     if (jj.fj.judge(jj.polys).ok) solOK++;
-    /* 手摆 ±0.10u + ±4°：每条关两次，取平均 */
+    /* 手摆 ±0.10u（纯位移）：每一关两次，取平均。
+     * v0.94：把 ±4° 的随机旋转从「手摆」里摘出去了 —— 真机的角度是量化的
+     *（点手柄/按钮 = 45°、环拖松手吸附 ringSnap = 45°），玩家摆不出 ±4°。
+     * 留着它等于用一个现实中不存在的姿态给判定加约束，反倒把 shapeTol 顶住了
+     * 不能收紧（用户 12/3 报的「绿块拧了几度也判过」就卡在这条余量上）。
+     * 旋转那一族单独断言，见下面的「转 8° 必拦」。 */
     for (let t = 0; t < 2; t++) {
       const ps = it.lv.solution.map(function (st) {
         return G.toWorld(it.LOCAL[st.id], {
           id: st.id,
           x: st.x + (rnd() * 2 - 1) * 0.10 * it.UNIT,
           y: st.y + (rnd() * 2 - 1) * 0.10 * it.UNIT,
-          angle: st.angle + (rnd() * 2 - 1) * 4,
+          angle: st.angle,
           flipped: st.flipped
         });
       });
@@ -145,7 +156,24 @@ const judgeSrc = src('js/judge.js');
   const c35 = caught[0.35] / caughtN[0.35] * 100;
   const c45 = caught[0.45] / caughtN[0.45] * 100;
   check('103 关标准解 100% 通过', solPct >= 99.99, solPct.toFixed(1) + '%');
-  check('手摆 ±0.10u + ±4° 通过率 ≥ 98%', handPct >= 98, handPct.toFixed(1) + '%');
+  check('手摆 ±0.10u（纯位移）通过率 100%', handPct >= 99.99, handPct.toFixed(1) + '%');
+  /* v0.94：绿块只拧 8° 也必须拦下（原来 shapeTol 0.22 时 8° 会放过） */
+  let spin8 = 0, spin8N = 0;
+  LEVELS.forEach(function (it) {
+    const jj2 = mkJudge(it);
+    it.lv.solution.forEach(function (st, i) {
+      const turned = G.toWorld(it.LOCAL[st.id], {
+        x: st.x, y: st.y, angle: (st.angle || 0) + 8, flipped: st.flipped
+      });
+      const polys = it.lv.solution.map(function (q, k) {
+        return k === i ? turned : G.toWorld(it.LOCAL[q.id], q);
+      });
+      spin8N++;
+      if (!jj2.fj.judge(polys, { tryRotate: false }).ok) spin8++;
+    });
+  });
+  check('单块只转 8° 也拦下（v0.94 收紧 shapeTol）', spin8 / spin8N >= 0.9,
+    (100 * spin8 / spin8N).toFixed(1) + '%');
   /* v0.88 基线：0.35u 拦 14.4%、0.45u 拦 54.0% */
   check('单块偏 0.35u 拦下率 ≥ 35%（v0.88 是 14.4%）', c35 >= 35, c35.toFixed(1) + '%');
   check('单块偏 0.45u 拦下率 ≥ 70%（v0.88 是 54.0%）', c45 >= 70, c45.toFixed(1) + '%');

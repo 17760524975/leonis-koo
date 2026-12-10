@@ -63,7 +63,7 @@ function mkEnv(store) {
     size: () => ({ w: 375, h: 812 }), dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput() {},
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {}, share() {}, onHide() {}, onShow() {},
     cloud: {
@@ -230,9 +230,12 @@ section('6. UI 文案 / 6 档 / 源码接线 / 三端一致');
 S.overlay = 'online';
 rec.texts.length = 0;
 step(16);
-check('在线奖励页标注「四巧 / 七巧共用」',
-  rec.texts.some(t => t.s.indexOf('四巧 / 七巧共用') >= 0),
-  rec.texts.map(t => t.s).filter(s => s.indexOf('累计') >= 0).join(' | '));
+/* v0.89：这行解释性小字已按用户要求清掉（标题本身就说明是在线奖励）；
+ * "四巧/七巧共用一份"的口径由下面 ONLINE_KEY 单点断言保证，不再靠文案。 */
+check('在线奖励页标题仍在，解释性小字已清掉（v0.89）',
+  rec.texts.some(t => t.s === '在线奖励') &&
+  !rec.texts.some(t => /四巧 \/ 七巧共用/.test(t.s)),
+  rec.texts.map(t => t.s).filter(s => /在线|累计/.test(s)).join(' | '));
 check('页面仍有 6 枚档位按钮',
   D.hitList().filter(h => /^online_o\d$/.test(h.id)).length === 6,
   D.hitList().map(h => h.id).join(','));

@@ -5,8 +5,8 @@
 <title>方寸巧拼 · 文字样式模板（v0.88）</title>
 <style>
 @font-face{
-  font-family:'QiaoDisplay';
-  src:url('../../assets/fonts/qiao-display.ttf') format('truetype');
+  font-family:'QiaoKai';
+  src:url('../../assets/fonts/qiao-kai.ttf') format('truetype');
   font-display:block;
 }
 :root{
@@ -14,10 +14,10 @@
   --text:#4A3220; --sub:#8A7050; --line:#E4CCA6;
   --wood:#8A5A33; --woodDark:#6B4223; --brass:#E8C88F;
   --gold:#F5BE4E; --goldDeep:#E29320;
-  /* 正文体：按手机（微信）上的实际字形给 —— PingFang / 雅黑。
-     游戏里 Windows 预览会回退到幼圆，字距略宽、字形更圆，属于平台差异。 */
-  --body:'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;
-  --disp:'QiaoDisplay','ZCOOL KuaiLe','Yuanti SC','PingFang SC',sans-serif;
+  /* v0.96：全站只剩一套字（霞鹜文楷 GB，SIL OFL 1.1）。
+     下面两个变量指向同一串，保留名字只是为了少改样式。 */
+  --body:'QiaoKai','霞鹜文楷 GB','LXGW WenKai GB','Kaiti SC','STKaiti','KaiTi',serif;
+  --disp:'QiaoKai','霞鹜文楷 GB','LXGW WenKai GB','Kaiti SC','STKaiti','KaiTi',serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{
@@ -111,20 +111,20 @@ footer span:last-child{margin-left:auto}
 <body>
 
 <header>
-  <h1>文字样式模板<small>方寸巧拼 · v0.88 · 全站 1546 笔上屏文字归成 10 类</small></h1>
+  <h1>文字样式模板<small>方寸巧拼 · v0.96 · 全站 2574 笔上屏文字归成 10 类</small></h1>
   <div class="kpis">
-    <div class="kpi good"><b>2</b><i>字族</i></div>
-    <div class="kpi good"><b>4</b><i>字重</i></div>
-    <div class="kpi bad"><b>25</b><i>字号</i></div>
-    <div class="kpi bad"><b>54</b><i>样式组合</i></div>
+    <div class="kpi good"><b>1</b><i>字族</i></div>
+    <div class="kpi good"><b>1</b><i>字重</i></div>
+    <div class="kpi bad"><b>20</b><i>字号</i></div>
+    <div class="kpi bad"><b>27</b><i>样式组合</i></div>
   </div>
 </header>
 
 <div class="verdict">
-  <b>不统一的地方只在字号。</b>字族（展示体 / 正文体）和字重（400·500·600·700）是统一的，
-  但字号用了 <em>25 档</em>：同一类元素在不同页面各写一个值 —— 木牌标题 <em>36 / 38 / 40</em>、
-  主按钮 <em>28 / 30 / 32</em>、说明正文 <em>17~24</em>；还有 7 个字号是「只用过一两次」的一次性值
-  （15 / 21 / 25 / 31 / 47 / 52 / 54）。下面每一类给出一个标准模板，拿它当准绳。
+  <b>v0.96 起：全站只剩一套字。</b>字族统一为「霞鹜文楷 GB」（手写楷体，SIL OFL 1.1），
+  字重统一为 <em>400</em> —— 该字体只有 Regular 一个字面，原来的 700/600/500 会触发 canvas
+  的伪粗（笔画横向撑胖、边缘发毛），所以由字号承担层级。<b>字号保持 v0.88 的 20 档不变。</b>
+  下面每一类给出一个标准模板，拿它当准绳；表里的「字重」一律按 400 读。
 </div>
 
 <!-- 1 -->
@@ -132,9 +132,9 @@ footer span:last-child{margin-left:auto}
   <div>
     <div class="name"><span class="no">1</span><h2>主页主标题</h2><span class="token">T.hero</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体 QiaoDisplay</td></tr>
+      <tr><th>字族</th><td>故事体（霞鹜文楷 GB）</td></tr>
       <tr><th>字号</th><td>78</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>10px <span class="mono">#6B4223</span></td></tr>
       <tr><th>字色</th><td><span class="mono">#FFF4D8</span></td></tr>
     </table>
@@ -142,7 +142,7 @@ footer span:last-child{margin-left:auto}
   </div>
   <div class="stage">
     <div class="demo photo">
-      <span class="tx" data-t="方寸巧拼" style="font-size:78px;font-weight:700;color:#FFF4D8;--oc:#6B4223;--ow:10px"><span>方寸巧拼</span></span>
+      <span class="tx" data-t="方寸巧拼" style="font-size:78px;font-weight:400;color:#FFF4D8;--oc:#6B4223;--ow:10px"><span>方寸巧拼</span></span>
     </div>
     <div class="code"><span class="c">// 主页标题：压在房间照片上，必须描边</span>
 textOutlined(<span class="s">'方寸巧拼'</span>, w/2, y, <span class="k">78</span>, <span class="s">'#FFF4D8'</span>,
@@ -155,9 +155,9 @@ textOutlined(<span class="s">'方寸巧拼'</span>, w/2, y, <span class="k">78</
   <div>
     <div class="name"><span class="no">2</span><h2>启动页品牌</h2><span class="token">T.brand</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td>52</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>3.5px <span class="mono">rgba(255,250,238,.9)</span></td></tr>
       <tr><th>字色</th><td><span class="mono">#4A3220</span></td></tr>
     </table>
@@ -165,7 +165,7 @@ textOutlined(<span class="s">'方寸巧拼'</span>, w/2, y, <span class="k">78</
   </div>
   <div class="stage">
     <div class="demo">
-      <span class="tx" data-t="方寸巧拼" style="font-size:52px;font-weight:700;color:#4A3220;--oc:rgba(255,250,238,.92);--ow:3.5px"><span>方寸巧拼</span></span>
+      <span class="tx" data-t="方寸巧拼" style="font-size:52px;font-weight:400;color:#4A3220;--oc:rgba(255,250,238,.92);--ow:3.5px"><span>方寸巧拼</span></span>
     </div>
     <div class="code"><span class="c">// 启动页木框里的品牌字：压奶油纸面，描一圈奶油白提亮</span>
 textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k">0.20</span>, <span class="k">52</span>, COL.text,
@@ -178,9 +178,9 @@ textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k"
   <div>
     <div class="name"><span class="no">3</span><h2>木牌标题</h2><span class="token">T.plate</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td><b>40</b>（统一）</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>5px <span class="mono">rgba(58,34,14,.55)</span></td></tr>
       <tr><th>字色</th><td><span class="mono">#FFFCF3</span></td></tr>
     </table>
@@ -188,7 +188,7 @@ textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k"
   </div>
   <div class="stage">
     <div class="demo wood">
-      <span class="tx" data-t="拼好了！" style="font-size:40px;font-weight:700;color:#FFFCF3;--oc:rgba(58,34,14,.55);--ow:5px"><span>拼好了！</span></span>
+      <span class="tx" data-t="拼好了！" style="font-size:40px;font-weight:400;color:#FFFCF3;--oc:rgba(58,34,14,.55);--ow:5px"><span>拼好了！</span></span>
     </div>
     <div class="code"><span class="c">// 所有页面/弹窗标题都走这个入口，不要自己传 size</span>
 <span class="k">function</span> sheetTitle(txt, cy, cardH) {
@@ -202,9 +202,9 @@ textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k"
   <div>
     <div class="name"><span class="no">4</span><h2>板块标题</h2><span class="token">T.section</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td>40</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>3px（比木牌细一档）</td></tr>
       <tr><th>字色</th><td><span class="mono">#4A3220</span></td></tr>
     </table>
@@ -212,9 +212,9 @@ textOutlined(<span class="s">'方寸巧拼'</span>, lx, pcy - ph*<span class="k"
   </div>
   <div class="stage">
     <div class="demo">
-      <span class="tx" data-t="四巧板" style="font-size:40px;font-weight:700;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>四巧板</span></span>
+      <span class="tx" data-t="四巧板" style="font-size:40px;font-weight:400;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>四巧板</span></span>
       <span style="width:26px"></span>
-      <span class="tx" data-t="七巧板" style="font-size:40px;font-weight:700;color:#8A7050;--oc:rgba(255,250,238,.9);--ow:3px"><span>七巧板</span></span>
+      <span class="tx" data-t="七巧板" style="font-size:40px;font-weight:400;color:#8A7050;--oc:rgba(255,250,238,.9);--ow:3px"><span>七巧板</span></span>
     </div>
     <div class="code"><span class="c">// 选中深墨、未选中浅墨 —— 只换颜色，不换字号</span>
 textOutlined(label, cx, y, <span class="k">40</span>, sel ? COL.text : COL.textSub,
@@ -237,10 +237,10 @@ textOutlined(label, cx, y, <span class="k">40</span>, sel ? COL.text : COL.textS
   </div>
   <div class="stage">
     <div class="demo">
-      <span class="tx" data-t="四巧 · 七巧，拼出你的形状" style="font-size:27px;font-weight:500;color:#4A3220;--oc:rgba(255,250,238,.88);--ow:4.5px"><span>四巧 · 七巧，拼出你的形状</span></span>
+      <span class="tx" data-t="四巧 · 七巧，拼出你的形状" style="font-size:27px;font-weight:400;color:#4A3220;--oc:rgba(255,250,238,.88);--ow:4.5px"><span>四巧 · 七巧，拼出你的形状</span></span>
     </div>
     <div class="demo">
-      <span class="tx" data-t="皮肤 / 邀请有礼 / 排行榜" style="font-size:20px;font-weight:500;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>皮肤 / 邀请有礼 / 排行榜</span></span>
+      <span class="tx" data-t="皮肤 / 邀请有礼 / 排行榜" style="font-size:20px;font-weight:400;color:#4A3220;--oc:rgba(255,250,238,.9);--ow:3px"><span>皮肤 / 邀请有礼 / 排行榜</span></span>
     </div>
     <div class="code"><span class="c">// 入口标签：选中/未选中只换字色</span>
 textOutlined(label, x, y, <span class="k">20</span>, sel ? <span class="s">'#7A4A00'</span> : <span class="s">'#4A3220'</span>,
@@ -253,9 +253,9 @@ textOutlined(label, x, y, <span class="k">20</span>, sel ? <span class="s">'#7A4
   <div>
     <div class="name"><span class="no">6</span><h2>主按钮文字</h2><span class="token">T.btnPrimary</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td><b>32</b>（统一）</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>3px <span class="mono">rgba(48,26,10,.42)</span></td></tr>
       <tr><th>字色</th><td>随 tone.ink</td></tr>
     </table>
@@ -263,7 +263,7 @@ textOutlined(label, x, y, <span class="k">20</span>, sel ? <span class="s">'#7A4
   </div>
   <div class="stage">
     <div class="demo" style="background:linear-gradient(180deg,#F8D07A,#E29320)">
-      <span class="tx" data-t="下一关" style="font-size:32px;font-weight:700;color:#4A2A06;--oc:rgba(48,26,10,.42);--ow:3px"><span>下一关</span></span>
+      <span class="tx" data-t="下一关" style="font-size:32px;font-weight:400;color:#4A2A06;--oc:rgba(48,26,10,.42);--ow:3px"><span>下一关</span></span>
     </div>
     <div class="code"><span class="c">// 主按钮：不传 size，走默认 32</span>
 drawButton({ id:<span class="s">'next'</span>, x, y, w:<span class="k">420</span>, h:<span class="k">104</span>,
@@ -276,9 +276,9 @@ drawButton({ id:<span class="s">'next'</span>, x, y, w:<span class="k">420</span
   <div>
     <div class="name"><span class="no">7</span><h2>次按钮文字</h2><span class="token">T.btnSub</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>展示体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td><b>27</b>（统一）</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>3px</td></tr>
       <tr><th>字色</th><td>随 tone.ink</td></tr>
     </table>
@@ -286,9 +286,9 @@ drawButton({ id:<span class="s">'next'</span>, x, y, w:<span class="k">420</span
   </div>
   <div class="stage">
     <div class="demo">
-      <span class="tx" data-t="分享图案" style="font-size:27px;font-weight:700;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>分享图案</span></span>
+      <span class="tx" data-t="分享图案" style="font-size:27px;font-weight:400;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>分享图案</span></span>
       <span style="width:30px"></span>
-      <span class="tx" data-t="排行榜" style="font-size:27px;font-weight:700;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>排行榜</span></span>
+      <span class="tx" data-t="排行榜" style="font-size:27px;font-weight:400;color:#4A3220;--oc:rgba(48,26,10,.35);--ow:3px"><span>排行榜</span></span>
     </div>
     <div class="code">drawButton({ id:<span class="s">'share'</span>, x, y, w:<span class="k">220</span>, h:<span class="k">88</span>, label:<span class="s">'分享图案'</span>,
   variant:<span class="s">'secondary'</span>, size:<span class="k">27</span> });</div>
@@ -300,9 +300,9 @@ drawButton({ id:<span class="s">'next'</span>, x, y, w:<span class="k">420</span
   <div>
     <div class="name"><span class="no">8</span><h2>大数字</h2><span class="token">T.num</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td><b>34</b>（统一）</td></tr>
-      <tr><th>字重</th><td>700</td></tr>
+      <tr><th>字重</th><td>400</td></tr>
       <tr><th>描边</th><td>无</td></tr>
       <tr><th>字色</th><td><span class="mono">#E29320</span> / <span class="mono">#4A3220</span></td></tr>
     </table>
@@ -324,7 +324,7 @@ text(String(n), x, y, <span class="k">34</span>, COL.goldDeep, <span class="s">'
   <div>
     <div class="name"><span class="no">9</span><h2>列表主行与数值</h2><span class="token">T.row</span></div>
     <table class="spec">
-      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>字号</th><td><b>27</b>（统一，已是事实主线 161 笔）</td></tr>
       <tr><th>字重</th><td>700 主行 / 600 次要</td></tr>
       <tr><th>描边</th><td>无</td></tr>
@@ -350,7 +350,7 @@ text(item.sub,  x, y, <span class="k">27</span>, COL.textSub, <span class="s">'l
     <table class="spec">
       <tr><th>说明</th><td><b>19</b> / 400（统一）</td></tr>
       <tr><th>角标</th><td><b>16</b> / 500（统一）</td></tr>
-      <tr><th>字族</th><td>正文体</td></tr>
+      <tr><th>字族</th><td>故事体</td></tr>
       <tr><th>描边</th><td>无</td></tr>
       <tr><th>字色</th><td><span class="mono">#8A7050</span></td></tr>
     </table>

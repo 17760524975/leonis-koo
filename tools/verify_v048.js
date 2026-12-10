@@ -70,7 +70,7 @@ const env = {
   size: () => ({ w: 750, h: 1624 }), dpr: () => 3,
   safeInsets: () => ({ top: 0, bottom: 0 }),
   bindInput() {},
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: {
     unlock() {}, setEnabled() {}, duck() {}, setVisible() {},
     play(n) { rec.plays.push(n); },
@@ -87,7 +87,7 @@ const D = game._debug, S = game.state;
 
 /* ================= A. 配置 ================= */
 section('A. 配置 / 版本（三端一致）');
-check('版本 ≥ v0.48', /^v0\.(4[89]|[5-9]\d)/.test(CFG.version), CFG.version);
+check('版本 ≥ v0.48', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.48'), CFG.version);
 const A = CFG.FAIL_ANIM || {};
 check('FAIL_ANIM 节奏齐全且卡片延迟进场',
   A.flashMs === 360 && A.cardDelay === 460 && A.enterMs === 440 &&

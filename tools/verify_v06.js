@@ -47,7 +47,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { this._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: {
     unlock() {}, setEnabled(s, b) { log.enabled.push([s, b]); },
     play(n) { log.play.push(n); },
@@ -127,14 +127,22 @@ check('主页走主包 mp3（冷启动免手势）', CFG.AUDIO.bgm.home === 'bgm
 check('主页曲在主包音频目录里', fs.existsSync(path.join(ROOT, 'miniprogram/assets/audio/bgm_home.mp3')));
 check('主页曲没有误放进分包（冷启动不能等分包下载）',
   !fs.existsSync(path.join(ROOT, 'miniprogram/audio-pkg/assets/audio/bgm_home.mp3')));
-/* v0.13：主页换成 8 小节轻音乐（四声部），谱表在 AUDIO.home */
-check('主页谱表已配（8 小节和声）', (CFG.AUDIO.home.prog || []).length === 8,
-  'prog=' + (CFG.AUDIO.home.prog || []).length);
-check('主页旋律 32 个音', (CFG.AUDIO.home.melody || []).length === 32,
-  'melody=' + (CFG.AUDIO.home.melody || []).length);
-check('关卡轮换曲 4 首（按文件名数字顺序）',
-  CFG.BGM.scenes.length === 4 && CFG.AUDIO.bgm.lv.length === 4, CFG.BGM.scenes.join(','));
-check('每 5 关换一首', CFG.BGM.levelsPerTrack === 5, 'levelsPerTrack=' + CFG.BGM.levelsPerTrack);
+/* v0.13：主页换成 8 小节轻音乐（四声部），谱表在 AUDIO.home
+ * v0.115：用户 12/9 要求「把代码里老的音乐素材都删除掉」—— 那份合成曲乐谱
+ * （以及 game.js 里的合成引擎）整段删除，改走反向守卫：留着就等于白省了包体。 */
+check('老的合成曲谱表已删除（AUDIO.home 不存在）', !CFG.AUDIO.home,
+  'AUDIO.home=' + typeof CFG.AUDIO.home);
+/* v0.113：关卡曲统一成一首（用户 12/8「音乐现在统一修改成一个音乐」）。
+ * 「4 首轮换 + 每 5 关换一首」这两条已经描述不了现在的产品，改成守真正的不变量：
+ * scenes 与 bgm.lv 一一对应且非空 —— 这决定了 bgmSceneKey() 的取模能不能命中。
+ * （levelsPerTrack 已从配置删除；core 里 `B.levelsPerTrack || 5` 的兜底
+ * 保证单曲时 floor(idx/5) % 1 恒为 0，不会取到 undefined。） */
+check('关卡曲与 scenes 一一对应（v0.113 起为 1 首）',
+  CFG.BGM.scenes.length >= 1 &&
+  CFG.BGM.scenes.length === CFG.AUDIO.bgm.lv.length,
+  'scenes=' + CFG.BGM.scenes.join(',') + ' lv=' + CFG.AUDIO.bgm.lv.join(','));
+check('单曲后不再需要「每首关数」（levelsPerTrack 已删）',
+  CFG.BGM.levelsPerTrack === undefined, 'levelsPerTrack=' + CFG.BGM.levelsPerTrack);
 check('满刻度 mp3 留了余量（0.4~0.7）',
   CFG.AUDIO.bgmVolume >= 0.4 && CFG.AUDIO.bgmVolume <= 0.7, 'bgmVolume=' + CFG.AUDIO.bgmVolume);
 check('压低后仍可听清', CFG.AUDIO.bgmDuckVolume >= 0.12, 'duck=' + CFG.AUDIO.bgmDuckVolume);

@@ -42,12 +42,11 @@
    *   → <audio> 元素池（file:// 双击打开时 fetch 被浏览器禁掉，只能走这条）
    *   → Web Audio 合成（素材缺失时兜底，保证「有声音」而不是静音）
    */
-  var AC = null, masterGain = null, bgmGain = null, bgmSrc = null;
+  var AC = null, masterGain = null;
   var buf = {}, pool = {}, poolIdx = {};
   var enabled = { sfx: true, bgm: true };
   var ducked = false, snapVoices = 0, lastTapAt = 0;
   var unlocked = false, buffersReady = false, loadedOk = 0, elementMode = false;
-  var bgmStarted = false;
   var bgmScene = 'home';
 
   function initAudio() {
@@ -59,25 +58,6 @@
       masterGain = AC.createGain();
       masterGain.gain.value = 1;
       masterGain.connect(AC.destination);
-      bgmGain = AC.createGain();
-      bgmGain.gain.value = 0;
-      /* v0.7：合成 BGM 音符振幅提到 0.115/0.19/0.14 后，多音叠加峰值接近 0.45，
-       * 这里挂一道软限幅（阈值 -8dB / 6:1）兜住瞬态，避免手机外放破音。
-       * 老基础库或音频实现没有 createDynamicsCompressor 时静默回退直连，不影响发声。 */
-      var bgmBus = masterGain;
-      try {
-        if (AC.createDynamicsCompressor) {
-          var lim = AC.createDynamicsCompressor();
-          lim.threshold.value = -7;
-          lim.knee.value = 8;
-          lim.ratio.value = 6;
-          lim.attack.value = 0.005;
-          lim.release.value = 0.28;
-          lim.connect(masterGain);
-          bgmBus = lim;
-        }
-      } catch (e) { bgmBus = masterGain; }
-      bgmGain.connect(bgmBus);
     } catch (e) { AC = null; }
   }
   function resumeAudio() {
@@ -340,200 +320,10 @@ var sfxStyleKey = 'wood';
     });
   }
 
-  /* ---- v0.13 主页轻音乐（合成，零音频文件） ----
-   * 四个声部按 8 小节谱排程：低音 / 和弦轻扫 / 八分琶音 / 主旋律，
-   * 谱在 config 的 AUDIO.home（MIDI 记谱），改曲子只动配置不动代码。
-   *
-   * 为什么中间要多一个闸门（homeGate）：振荡器是提前一小节排进时间轴的，
-   * 只 clearInterval 拦不住已经排好的音——切到关卡后还会再响一整小节（2.4s），
-   * 听起来就是"主页音乐切不过去"。闸门 30ms 拉到 0、随后硬停振荡器。 */
-  var HOME_OSC = [], homeGate = null, homeLead = null, homeSeq = null;
-  /* v0.49：每一代拥有独立 gate/lead/delay（详见 miniprogram/game.js 同处注释）。
-   * v0.47 只停旧振荡器，仍共用 gate 与 delay；快速切页时旧回声尾巴会被新开闸放大。 */
-  var homeGen = null, homeDying = [];
-
-  function stopHomeGen(gen) {
-    if (!gen) return;
-    if (gen.stopTimer) { clearTimeout(gen.stopTimer); gen.stopTimer = 0; }
-    if (gen.seq && gen.seq.timer) { clearInterval(gen.seq.timer); gen.seq.timer = 0; }
-    if (gen.watch) { clearTimeout(gen.watch); gen.watch = 0; }
-    for (var i = 0; i < gen.osc.length; i++) {
-      try { gen.osc[i].stop(); } catch (e) {}
-    }
-    gen.osc = [];
-    try {
-      if (gen.gate && gen.gate.gain) {
-        if (gen.gate.gain.cancelScheduledValues) gen.gate.gain.cancelScheduledValues(0);
-        if (gen.gate.gain.setValueAtTime) gen.gate.gain.setValueAtTime(0, AC ? AC.currentTime : 0);
-        gen.gate.gain.value = 0;
-      }
-    } catch (e) {}
-    try { if (gen.gate) gen.gate.disconnect(); } catch (e) {}
-    try { if (gen.lead) gen.lead.disconnect(); } catch (e) {}
-    try { if (gen.delay) gen.delay.disconnect(); } catch (e) {}
-    try { if (gen.fb) gen.fb.disconnect(); } catch (e) {}
-    try { if (gen.wet) gen.wet.disconnect(); } catch (e) {}
-    var k = homeDying.indexOf(gen);
-    if (k >= 0) homeDying.splice(k, 1);
-  }
-
-  function flushHomeDead() {
-    var list = homeDying.slice(0);
-    homeDying = [];
-    for (var i = 0; i < list.length; i++) stopHomeGen(list[i]);
-  }
-
-  function createHomeGen() {
-    if (!AC) return null;
-    var gen = { osc: [], gate: null, lead: null, delay: null, fb: null, wet: null,
-      seq: null, watch: 0, stopTimer: 0 };
-    try {
-      gen.gate = AC.createGain();
-      gen.gate.gain.value = 0;
-      gen.gate.connect(bgmGain);
-      var E = (C.AUDIO.home && C.AUDIO.home.echo) || {};
-      gen.lead = AC.createGain();
-      gen.lead.gain.value = 1;
-      gen.lead.connect(gen.gate);
-      if (AC.createDelay && E.delay) {
-        gen.delay = AC.createDelay(1.0);
-        gen.fb = AC.createGain();
-        gen.wet = AC.createGain();
-        gen.delay.delayTime.value = E.delay;
-        gen.fb.gain.value = E.feedback || 0.24;
-        gen.wet.gain.value = E.wet || 0.22;
-        gen.lead.connect(gen.delay);
-        gen.delay.connect(gen.fb); gen.fb.connect(gen.delay);
-        gen.delay.connect(gen.wet); gen.wet.connect(gen.gate);
-      }
-    } catch (e) {
-      stopHomeGen(gen);
-      return null;
-    }
-    return gen;
-  }
-
-  function mtof(m) { return 440 * Math.pow(2, (m - 69) / 12); }
-
-  /* 单个泛音：线性起音 + 指数衰减 —— 木琴/音盒的"颗粒"就来自这个包络 */
-  function homePartial(freq, at, dur, peak, type, attack, dest) {
-    var o = AC.createOscillator(), g = AC.createGain();
-    o.type = type;
-    o.frequency.value = freq;
-    var a = Math.max(0.003, attack || 0.006);
-    var d = Math.max(dur, a + 0.03);
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.linearRampToValueAtTime(peak, at + a);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + d);
-    o.connect(g); g.connect(dest || homeGate);
-    o.start(at); o.stop(at + d + 0.05);
-    o._end = at + d + 0.05;
-    HOME_OSC.push(o);
-    /* v0.47：长驻主页时按"响完没有"清一遍，避免几百个已结束的振荡器一直被引用 */
-    if (HOME_OSC.length > 300) {
-      var keep = [], nowT = AC.currentTime;
-      for (var pi = 0; pi < HOME_OSC.length; pi++) {
-        if ((HOME_OSC[pi]._end || 0) > nowT) keep.push(HOME_OSC[pi]);
-      }
-      HOME_OSC = keep;
-      if (homeGen) homeGen.osc = keep;
-    }
-  }
-  /* 木琴音：基音 + 很弱的 4 倍频泛音（给一点"木"的亮度，不是钟声） */
-  function homeMallet(freq, at, dur, peak, dest) {
-    homePartial(freq, at, dur, peak, 'sine', 0.006, dest);
-    homePartial(freq * 4.02, at, dur * 0.26, peak * 0.14, 'sine', 0.004, dest);
-  }
-  /* 力度/时间抖动：确定性哈希，同一遍听感稳定，但每个音不完全一样 */
-  function hJit(i) { var x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x); }
-
-  function homeBar(bar, t0, beat) {
-    var H = C.AUDIO.home, P = H.prog, i = bar % P.length;
-    var ch = P[i], g = H.gain || {};
-    /* 低音：1、3 拍各一下，三角波，1.7 拍收 */
-    homePartial(mtof(ch.b), t0, beat * 1.7, g.bass || 0.17, 'triangle', 0.012);
-    homePartial(mtof(ch.b), t0 + beat * 2, beat * 1.5, (g.bass || 0.17) * 0.82, 'triangle', 0.012);
-    /* 和弦轻扫：第一拍把三个和弦音错开 20ms 扫下来，音量很低，只做和声垫 */
-    for (var c = 0; c < ch.ch.length; c++) {
-      homePartial(mtof(ch.ch[c]), t0 + c * 0.02, beat * 1.6, g.chord || 0.05, 'triangle', 0.02);
-    }
-    /* 八分琶音 */
-    var arp = H.arp || [0, 1, 2, 1];
-    for (var k = 0; k < 8; k++) {
-      var idx = arp[k % arp.length];
-      var m = idx === 3 ? ch.ch[0] + 12 : ch.ch[idx];
-      var v = (g.arp || 0.085) * (0.85 + 0.3 * hJit(bar * 8 + k));
-      homeMallet(mtof(m), t0 + k * beat / 2 + hJit(bar * 8 + k + 99) * 0.006, beat * 0.55, v);
-    }
-    /* 主旋律 */
-    var mel = H.melody || [], mb = bar % P.length;
-    for (var q = 0; q < mel.length; q++) {
-      var n = mel[q];
-      if (n[0] !== mb) continue;
-      homeMallet(mtof(n[2]), t0 + n[1] * beat, n[3] * beat * 1.15, g.lead || 0.125, homeLead);
-    }
-  }
-
-  function homeStart() {
-    if (!AC || !enabled.bgm) return;
-    resumeAudio();                               // v0.14.2：挂起的 AudioContext 先叫醒，否则排了也不响
-    if (homeGen && homeGen.seq) { applyBgmGain(); return; }   // 已在放
-    if (homeGen) homeStop(false);                // 异常残留：先硬停，别挡新代
-    var H = C.AUDIO.home;
-    if (!H || !H.prog) return;
-    /* 旧代整张图先断开（含 delay 反馈环），再建新代 */
-    flushHomeDead();
-    var gen = createHomeGen();
-    if (!gen) return;
-    homeGen = gen; HOME_OSC = gen.osc; homeGate = gen.gate; homeLead = gen.lead;
-    /* 闸门直接置 1：每个音自带 5~20ms 起音，闸门不需要再淡入；
-     * 用 ramp 反而要看音频时钟推进，页面在后台时会停在 0 → 误判"没声音"。 */
-    try {
-      if (gen.gate.gain.cancelScheduledValues) gen.gate.gain.cancelScheduledValues(AC.currentTime);
-      gen.gate.gain.value = 1;
-    } catch (e) {}
-    var beat = 60 / (H.bpm || 100), bar = beat * 4;
-    var seq = gen.seq = { bar: 0, nextT: AC.currentTime + 0.04, timer: 0 };
-    homeSeq = seq;
-    var tick = function () {
-      if (!homeGen || homeGen.seq !== seq || !AC) return;
-      var horizon = AC.currentTime + bar * 0.98 + 0.05, guard = 0;
-      while (seq.nextT < horizon && guard++ < 4) {
-        homeBar(seq.bar, seq.nextT, beat);
-        seq.nextT += bar; seq.bar++;
-      }
-    };
-    tick();
-    seq.timer = setInterval(tick, 400);           // 提前一小节排程，定时器抖动不影响发音
-    applyBgmGain();
-  }
-
-  function homeStop(soft) {
-    var gen = homeGen;
-    if (gen) {
-      if (gen.seq && gen.seq.timer) { clearInterval(gen.seq.timer); gen.seq.timer = 0; }
-      gen.seq = null;
-    }
-    homeGen = null; homeSeq = null; HOME_OSC = [];
-    homeGate = null; homeLead = null;
-    flushHomeDead();
-    if (!gen || !AC) return;
-    /* soft=true：进关卡时主页曲淡出 150ms，给 mp3 一点缓冲时间。
-     * 硬切（30ms）会先静音一两百毫秒，听感就是"音乐没了"。 */
-    var ramp = soft ? 0.15 : 0.03;
-    try {
-      gen.gate.gain.cancelScheduledValues(AC.currentTime);
-      gen.gate.gain.setValueAtTime(gen.gate.gain.value, AC.currentTime);
-      gen.gate.gain.linearRampToValueAtTime(0, AC.currentTime + ramp);
-    } catch (e) { try { if (gen.gate) gen.gate.gain.value = 0; } catch (e2) {} }
-    /* 这一代自己的 gate/delay，新代开闸不会把它复活 */
-    homeDying.push(gen);
-    gen.stopTimer = setTimeout(function () {
-      gen.stopTimer = 0;
-      stopHomeGen(gen);
-    }, soft ? 190 : 60);
-  }
-
+  /* ---- v0.115：合成主页曲引擎已删（与 miniprogram/game.js 同步） ----
+   * 用户 12/9：「把代码里老的音乐素材都删除掉」。主页曲早已是预渲染 mp3，
+   * 这段合成引擎（乐谱 + 四声部排程 + 代际隔离）只剩兜底用途，整段清掉。
+   * 旧的 8 小节乐谱在 config.js 的 AUDIO.home 里，也已删除。 */
   /* ---- 关卡 mp3：每首一个 <audio>，开局预载 ----
    * 切曲 = 暂停旧的 + 播新的，两步同步完成；预载把"点开始后等几百毫秒才响"
    * 这段等待吃掉了。音量 0→目标用 60ms 抬起，避免爆音。 */
@@ -576,8 +366,14 @@ var sfxStyleKey = 'wood';
       if (el.paused) { var q = el.play(); if (q && q.catch) q.catch(function () {}); }
     }, 320);
   }
+  /* v0.116：起播前把位置按回 0，然后才 play —— 不再「按记录的位置 seek」。 */
   function startEl(el, file) {
+    try { el.currentTime = 0; } catch (e) {}
     var p = el.play();
+    setTimeout(function () {
+      if (!el || bgmFileNow !== file || el.paused) return;
+      try { if (el.currentTime > 0.6) el.currentTime = 0; } catch (e) {}
+    }, 120);
     if (p && p.catch) {
       p.catch(function () {
         if (!el.addEventListener) return;
@@ -592,6 +388,11 @@ var sfxStyleKey = 'wood';
     }
     armWatch(el, file);
   }
+  /* v0.116：切场景「一律从头起播」（与 miniprogram/game.js 同口径）
+   * 用户 12/9 第 4 条：进关卡要重新开头放关卡曲，回主页/列表页也要重新开头放主页曲，
+   * 不要接着上次进度。v0.115 那版记账续播读反了，这一版整套删掉。
+   * HTML5 <audio> 的 pause/play 本身保留 currentTime（换焦点、长时间暂停后
+   * 浏览器还可能重载源），所以起播前显式把 currentTime 按回 0。 */
   function pauseAll(except) {
     for (var k in EL) {
       if (!Object.prototype.hasOwnProperty.call(EL, k)) continue;
@@ -616,22 +417,14 @@ var sfxStyleKey = 'wood';
   function applyBgmGain() {
     var v = bgmTarget();
     if (curEl) { try { curEl.volume = Math.max(0, Math.min(1, v * trimOf(bgmFileNow))); } catch (e) {} }
-    if (bgmGain && AC) {
-      try {
-        if (bgmGain.gain.cancelScheduledValues) bgmGain.gain.cancelScheduledValues(AC.currentTime);
-        bgmGain.gain.value = v * trimOf('home');
-      } catch (e) {}
-    }
   }
   function bgmPlay(key) {
     var file = bgmFile(key);
-    if (!file) {                                  // 主页/关卡列表：合成轻音乐
+    if (!file) {                                  // 配置里没给文件：安静（合成兜底已删）
       pauseAll(null);
       curEl = null; bgmFileNow = '';
-      homeStart();
       return;
     }
-    homeStop(true);                               // 进关卡：主页曲淡出 150ms 让位给 mp3
     preloadBgm();
     var el = elFor(file);
     /* 同一首已经在放就别重头开始——1~5 关都是 lv1，换关不该把音乐倒回去 */
@@ -659,7 +452,6 @@ var sfxStyleKey = 'wood';
    * 复活时 setLevelScene() 会自然恢复。 */
   function bgmHalt() {
     pauseAll(null);
-    homeStop(false);
     curEl = null; bgmFileNow = '';
   }
   /* 第一次用户手势（解锁音频）后进入：主页直接起播 */
@@ -703,8 +495,13 @@ var sfxStyleKey = 'wood';
     /* v0.48：sfx_timeup 与 sfx_win 同属情绪表达，任何音效风格下都直接走合成 */
     /* v0.92：sfx_coin 也走素材播放 —— 它只在结算页响一次，
      * 没有对应的合成实现，跟风格走会变成静音。 */
-    if (sfxStyleKey === 'wood' || name === 'sfx_win' || name === 'sfx_timeup' ||
-      name === 'sfx_coin') {
+    /* v0.97：sfx_yes 是预制人声，同样只走素材 —— 合成器里没有它，
+   * 一旦落到 synth[name] 分支就是静音。 */
+  /* v0.99：sfx_mul（10 倍奖励的翻倍音）也是预渲染素材，合成器里没有它。 */
+  /* v0.111：sfx_perfect（三星通关的「Perfect!」）同样是预制人声。 */
+  if (sfxStyleKey === 'wood' || name === 'sfx_win' || name === 'sfx_timeup' ||
+      name === 'sfx_coin' || name === 'sfx_yes' || name === 'sfx_mul' ||
+      name === 'sfx_perfect') {
       if (buf[name] && AC) {
         try {
           var s = AC.createBufferSource();
@@ -735,8 +532,7 @@ var sfxStyleKey = 'wood';
       if (!bgm) {
         /* 先撤看门狗再停，否则 320ms 后的补播会把刚关掉的又放起来 */
         if (curEl && curEl._watch) { clearTimeout(curEl._watch); curEl._watch = null; }
-        pauseAll(null); curEl = null; bgmFileNow = '';   // 关卡 mp3
-        homeStop();                               // 主页轻音乐（同时清掉已排程的音）
+        pauseAll(null); curEl = null; bgmFileNow = '';   // 关卡 mp3（位置已记账）
       } else if (unlocked) bgmPlay(bgmScene);
       applyBgmGain();
     },
@@ -751,7 +547,7 @@ var sfxStyleKey = 'wood';
     setVisible: function (v) {                    // 切后台：停调度并静音；回前台恢复
       if (!v) {
         if (curEl && curEl._watch) { clearTimeout(curEl._watch); curEl._watch = null; }
-        pauseAll(null); homeStop();               // 切后台：两边都停，别继续排程
+        pauseAll(null);                           // 切后台：全停（位置已记账，回前台接着放）
       } else if (unlocked && enabled.bgm) {
         bgmPlay(bgmScene);
       }
@@ -765,22 +561,20 @@ var sfxStyleKey = 'wood';
   /* 调试/验收钩子：tools/audio_probe.html 用它直接驱动 BGM 并读回状态 */
   audio.bgmInfo = function () {
     var info = {
-      scene: bgmScene, home: !!homeGen, gain: (bgmGain && bgmGain.gain) ? bgmGain.gain.value : null,
-      gate: (homeGen && homeGen.gate && homeGen.gate.gain) ? homeGen.gate.gain.value : null,
+      scene: bgmScene,
+      /* v0.115：合成主页曲引擎已删，这三个字段只为兼容验收脚本保留（home 恒 false） */
+      home: false, gain: null, gate: null,
       preloaded: !!bgmPreloaded, els: Object.keys(EL).length, ac: AC ? AC.state : null,
-      live: (function () {
-        if (!AC || !homeGen) return 0;
-        var n = 0, now = AC.currentTime;
-        for (var i = 0; i < homeGen.osc.length; i++) if ((homeGen.osc[i]._end || 0) > now) n++;
-        return n;
-      })(),
-      dead: homeDying.length,
+      live: 0, dead: 0,
+      /* v0.116：位置不再记账（进出关卡一律从头，见 startEl） */
       playing: (function () { var n = 0; for (var k in EL) if (EL[k] && !EL[k].paused) n++; return n; })()
     };
     if (curEl) {
       info.src = curEl.src; info.file = bgmFileNow;
       info.volume = curEl.volume; info.paused = curEl.paused; info.loop = curEl.loop;
       info.ready = curEl.readyState;                 // 4 = 预载完成，切过来能立刻响
+      info.cur = (typeof curEl.currentTime === 'number') ? curEl.currentTime : null;
+      info.seeks = curEl._seeks || 0;
     }
     return info;
   };
@@ -793,24 +587,73 @@ var sfxStyleKey = 'wood';
 
   /* ---------------- 图片（素材未到位则跳过，避免 404） ---------------- */
   var images = {};
-  /* v0.77：加一个进度回调 —— 启动页要按「已到几张 / 共几张」推进度条 */
+  /* v0.117：加载页进度改成「真加载」—— 与 miniprogram/game.js 同一套实现。
+   * 用户 12/10 第 1 条：「加载页很快就过了，很不真实」。
+   * 旧版 24 张并行、每张 1/24，快机上 150ms 全到齐 → 条一瞬到底，再干等 1.4s。
+   * 现在分四段串行（木盒 → 主界面 → 卡纸 → 预算热），段内按张数推进。 */
   function loadArt(done, onp) {
     if (!C.ART.enabled) { done(); return; }
-    var keys = [], total = 0, loaded = 0;
-    for (var k in C.ART.files) { keys.push(k); total++; }
-    if (!total) { done(); return; }
+    var all = [], k;
+    for (k in C.ART.files) all.push(k);
+    if (!all.length) { done(); return; }
+    var bootKeys = all.filter(function (x) { return x === 'boot_bg'; });
+    var rest = all.filter(function (x) { return x !== 'boot_bg'; });
+    var homeKeys = rest.filter(function (x) { return x === 'logo' || x === 'home_bg' || /^ic_/.test(x); });
+    var playKeys = rest.filter(function (x) { return homeKeys.indexOf(x) < 0; });
+    var PH = [
+      { keys: bootKeys, w: 0.14, label: '正在打开木盒…' },
+      { keys: homeKeys, w: 0.32, label: '正在加载主界面…' },
+      { keys: playKeys, w: 0.32, label: '正在准备卡纸…' }
+    ];
     var finished = false;
-    var tick = function () {
-      if (onp) { try { onp(loaded / total); } catch (e) {} }
-    };
-    var finish = function () { if (finished) return; finished = true; done(); };
-    keys.forEach(function (k) {
-      var img = new Image();
-      img.onload = function () { images[k] = img; loaded++; tick(); if (loaded === total) finish(); };
-      img.onerror = function () { loaded++; tick(); if (loaded === total) finish(); };
-      img.src = C.ART.base + C.ART.files[k];
-    });
-    setTimeout(finish, 2000);   // 兜底：图片卡住也要能进游戏
+    function finish() { if (finished) return; finished = true; done(); }
+    function report(v, label) { if (onp) { try { onp(v, label); } catch (e) {} } }
+    var watchdog = setTimeout(finish, 8000);
+
+    var pi = 0;
+    function phase() {
+      if (finished) return;
+      if (pi >= PH.length) { warm(); return; }
+      var ph = PH[pi], keys = ph.keys, total = keys.length;
+      var base = 0, i;
+      for (i = 0; i < pi; i++) base += PH[i].w;
+      if (!total) { pi++; phase(); return; }
+      var left = total, moved = false;
+      function tick() { report(base + ph.w * (total - left) / total, ph.label); }
+      function oneDone() {
+        if (moved) return;
+        left--; tick();
+        if (!left) { moved = true; pi++; setTimeout(phase, 0); }
+      }
+      tick();
+      keys.forEach(function (key) {
+        var img = new Image();
+        img.onload = function () { images[key] = img; oneDone(); };
+        img.onerror = oneDone;
+        img.src = C.ART.base + C.ART.files[key];
+      });
+    }
+
+    /* ④ 预热：离屏缩画一遍，强制解码（首帧卡顿的根源） */
+    function warm() {
+      var keys = Object.keys(images), i = 0, g2 = null, cv = null;
+      try {
+        cv = document.createElement('canvas');
+        cv.width = 8; cv.height = 8;
+        g2 = cv.getContext('2d');
+      } catch (e) { g2 = null; }
+      function next() {
+        if (finished) return;
+        if (i >= keys.length) { report(1, '正在校验画面…'); clearTimeout(watchdog); finish(); return; }
+        var im = images[keys[i++]];
+        if (g2) { try { g2.clearRect(0, 0, 8, 8); g2.drawImage(im, 0, 0, 8, 8); } catch (e) {} }
+        report(0.78 + 0.22 * i / Math.max(1, keys.length), '正在校验画面…');
+        setTimeout(next, 0);
+      }
+      next();
+    }
+
+    phase();
   }
 
   /* ---------------- 输入 ---------------- */
@@ -918,7 +761,14 @@ var sfxStyleKey = 'wood';
       share: function (opt) {                     // v0.5 邀请有礼 / v0.8 分享成品图案
         opt = opt || {};
         var text = opt.text || '一起来拼图！';
-        var url = location.href;
+        /* v0.118：链接带上和分享卡同一套参数（lv / s / iv），
+         * 浏览器里点开就是那一关 —— 验收现场要能复现真机的落地，
+         * 不然「点开就拼这一关」在网页预览里永远是句空话。 */
+        var url = location.origin + location.pathname;
+        var qs = [];
+        if (opt.invite) qs.push('iv=' + encodeURIComponent(opt.invite));
+        if (opt.query) qs.push(opt.query);
+        if (qs.length) url += '?' + qs.join('&');
         try {
           if (navigator.share) navigator.share({ title: opt.title || '方寸巧拼', text: text, url: url });
           else if (navigator.clipboard) navigator.clipboard.writeText(text + ' ' + url);
@@ -938,6 +788,15 @@ var sfxStyleKey = 'wood';
     game.init();
     window.__game = game;
 
+    /* v0.118：分享落地，和小游戏端同一套参数（lv / s / iv）。
+     * 冷启动读地址栏，等于小程序端的 getLaunchOptionsSync().query；
+     * 网页没有「后台唤起」这回事，所以不需要 onShow 那一路。
+     * 只在带了 lv 时才动手 —— _shot.html 的 ?s=场景 不能被这里吃掉。 */
+    try {
+      var _lq = new URLSearchParams(location.search);
+      if (_lq.get('lv')) game.openSharedLevel(_lq.get('s') || '', _lq.get('lv'));
+    } catch (e) {}
+
     var timer = null;
     function onResize() {
       if (timer) clearTimeout(timer);
@@ -949,11 +808,14 @@ var sfxStyleKey = 'wood';
     window.addEventListener('scroll', function () { window.scrollTo(0, 0); });
   }
 
-  /* v0.76 展示字体：站酷快乐体子集（assets/fonts/，约 244KB，SIL OFL 授权）。
-   * FontFace 是异步的：最多等 800ms，字体没到也照常进入游戏（自动回退圆体 / 系统黑体）。 */
+  /* v0.105 字体：回到系统黑体。
+   * v0.96 曾用 FontFace 异步加载开源楷体；用户 12/4 要求撤回（config.FONT.file 已置空）。
+   * 没有 file 就直接 done()，启动不再为字体多等一帧 —— 顺带消掉「先在楷体/宋体
+   * 回退栈上画两帧、字体到了再跳一下」的观感。 */
   function loadFont(done) {
-    var fam = (C.FONT && C.FONT.family) || 'QiaoDisplay';
-    var file = (C.FONT && C.FONT.file) || 'assets/fonts/qiao-display.ttf';
+    var file = (C.FONT && C.FONT.file) || '';
+    var fam = (C.FONT && C.FONT.family) || '';
+    if (!file || !fam) { done(); return; }
     var settled = false;
     var fin = function () { if (!settled) { settled = true; done(); } };
     try {
@@ -971,11 +833,12 @@ var sfxStyleKey = 'wood';
   var g0 = window.__game;
   if (g0 && g0.setBoot) g0.setBoot(0.06, '正在准备画框…');
   loadFont(function () {
-    if (g0 && g0.setBoot) g0.setBoot(0.16, '正在加载材质…');
+    if (g0 && g0.setBoot) g0.setBoot(0.10, '正在准备画框…');
     loadArt(function () {
       if (g0 && g0.bootDone) g0.bootDone();
-    }, function (p) {
-      if (g0 && g0.setBoot) g0.setBoot(0.16 + 0.84 * p, '正在加载材质…');
+    }, function (p, label) {
+      /* v0.117：label 按阶段给（打开木盒 / 加载主界面 / 准备卡纸 / 校验画面） */
+      if (g0 && g0.setBoot) g0.setBoot(0.10 + 0.90 * p, label);
     });
   });
 })();

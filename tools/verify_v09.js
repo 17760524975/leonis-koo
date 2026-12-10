@@ -91,7 +91,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {},
   share() {}, onHide() {}, onShow() {},
@@ -300,7 +300,8 @@ function tapD(x, y) {
   step(16);
   check('云端两行都画出来', rec.texts.filter(t => /^巧手/.test(t.s)).length >= 2,
     rec.texts.filter(t => /^巧手/.test(t.s)).map(t => t.s).join(','));
-  check('底部说明改为「全服实时榜」', rec.texts.some(t => /全服实时榜/.test(t.s)));
+  /* v0.89：底部数据来源说明属解释性小字，用户要求全站清掉 */
+  check('底部说明性小字已清掉（v0.89）', !rec.texts.some(t => /全服实时榜|示例榜单/.test(t.s)));
   check('不再出现「示例榜单」', !rec.texts.some(t => /示例榜单/.test(t.s)));
 
   /* v0.18：好友榜改走开放数据域；Node 环境没有 env.friend → 走降级文案。

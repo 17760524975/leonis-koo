@@ -80,7 +80,7 @@ function mkEnv(store) {
     dpr: () => 3,
     safeInsets: () => ({ top: 20, bottom: 0 }),
     bindInput() {},
-    storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+    storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
     audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
     vibrate() {}, images: {},
     share() {}, onHide() {}, onShow() {},
@@ -260,17 +260,18 @@ async function main() {
   h.S.overlay = 'online';
   tx = grab(() => step(16));
   check('标题「在线奖励」', /在线奖励/.test(tx));
-  check('顶部「今日累计在线」', /今日累计在线/.test(tx));
+  /* v0.89：这两行解释性小字用户要求清掉；时长与档位本身仍在 */
+  check('顶部解释性小字已清掉（v0.89）', !/今日累计在线/.test(tx));
   check('累计时长 11:40', /11:40/.test(tx), tx.slice(0, 200));
-  check('「每日 0 点重新统计」', /每日 0 点重新统计/.test(tx));
+  check('「每日 0 点重新统计」小字已清掉（v0.89）', !/每日 0 点重新统计/.test(tx));
   check('有到点未领的档时提示「有 N 档奖励可领」', /有 2 档奖励可领/.test(tx), tx.slice(0, 300));
   for (const t of T) check('档位行「在线 ' + t.label + '」', new RegExp('在线 ' + t.label).test(tx));
   check('已领档显示「已领取」', /已领取/.test(tx));
   check('到点档显示「领取」', /领取/.test(tx));
   check('未到档显示「差 mm:ss」', /差 \d\d:\d\d/.test(tx), tx.slice(0, 400));
-  /* v0.39：奖励行的汉字换成图标后，底部余额也只留「×N」（图标由灯泡自带），
-   * 这里改断言新口径，文案仍然是「关卡『提示』面板可直接使用」。 */
-  check('底部查找道具余额', /×\d+ · 关卡「提示」/.test(tx), tx.slice(0, 300));
+  /* v0.105：底部那行「灯泡 ×N」整行删除（用户 12/4「页面底部的查找道具总数统计去掉」）。
+   * 面板里不该再出现任何 ×N —— 提示道具余额在提示面板里能看到。 */
+  check('底部查找道具余额已删（v0.105）', !/×\d+/.test(tx), tx.slice(-80));
 
   /* 页面内点领取（走 switch 的 online_o 前缀分支） */
   const coinP = h.S.save.coin;

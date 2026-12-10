@@ -76,7 +76,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { env._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene(k) { sceneLog.push(k); } },
   vibrate() {}, images: {},
   share() {}, onHide() {}, onShow() {},
@@ -161,16 +161,23 @@ WS = CFG.LAYOUT.BOARD.size / 1000;
 console.log('v0.11 验收：提示可见性 + 真人 BGM + 云环境');
 section('1. 版本与云环境');
 /* v0.14.1 起允许补丁位（v0.14.1），所以正则放开 .N */
-check('版本号 v0.11+', /^v0\.(1[1-9]|[2-9]\d)(\.\d+)?$/.test(CFG.version), CFG.version);
+check('版本号 v0.11+', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.11'), CFG.version);
 check('云环境 ID 已填', CFG.CLOUD.envId === 'cloud1-d4g6rm6duad5ba0aa', CFG.CLOUD.envId);
 
-section('2. BGM 换曲规则：每 5 关一首，按文件名数字顺序');
-const cases = [[0, 'lv1'], [4, 'lv1'], [5, 'lv2'], [9, 'lv2'], [10, 'lv3'], [14, 'lv3'], [15, 'lv4'], [19, 'lv4'], [20, 'lv1'], [29, 'lv2']];
-for (const [idx, want] of cases) {
+section('2. BGM：关卡曲统一一首（v0.113），主页固定');
+/* 原本这里逐关验「每 5 关换一首」的取模：0~4→lv1、5~9→lv2、10~14→lv3…
+ * 用户 12/8 把关卡曲统一成一首，bgmSceneKey() 里 floor(idx/5) % 1 恒为 0，
+ * 所有关卡都落在 scenes[0]。断言语义跟着改，但**仍然逐关跑**：
+ * 守的是「不管进哪一关，场景都真的被设到了同一首」——
+ * 若哪天 core 里 setLevelScene 被误删，这条会红，而不是静默无声。 */
+const cases = [0, 4, 5, 9, 10, 14, 15, 19, 20, 29];
+const ONLY = CFG.BGM.scenes[0];
+for (const idx of cases) {
   sceneLog.length = 0;
   D.setupLevel(idx);
   D.go('play');
-  check(`第 ${idx + 1} 关 → ${want}`, sceneLog[sceneLog.length - 1] === want, 'scenes=' + sceneLog.join(','));
+  check(`第 ${idx + 1} 关 → ${ONLY}`, sceneLog[sceneLog.length - 1] === ONLY,
+    'scenes=' + sceneLog.join(','));
 }
 sceneLog.length = 0; D.go('home');
 check('主页固定播 home', sceneLog[sceneLog.length - 1] === 'home', sceneLog.join(','));
@@ -182,17 +189,22 @@ check('换曲只发生在进关/回主页', (coreSrc.match(/setScene\(/g) || [])
   'setScene 调用 ' + (coreSrc.match(/setScene\(/g) || []).length + ' 处');
 
 section('3. mp3 资源与包体');
-/* v0.62：miniprogram 的 4 首关卡曲搬进了 audio-pkg 分包（主包只留短音效） */
+/* v0.62：miniprogram 的关卡曲搬进了 audio-pkg 分包（主包只留短音效）
+ * v0.113：4 首轮换 → 统一 1 首（bgm_lv.mp3，190s 全曲）。要验的条数从配置派生，
+ * 否则每次改首数都得回来改测试，而真正该守的是「配置点名的文件都在、包体没爆」。 */
+const LV = CFG.AUDIO.bgm.lv || [];
+const NLV = LV.length;
 const assets = ['preview/assets/audio', 'miniprogram/audio-pkg/assets/audio'];
 for (const dir of assets) {
   const d = path.join(ROOT, dir);
-  /* v0.12：主页换成合成和弦，assets 里只留 4 首关卡曲
+  /* v0.12：主页换成合成和弦，assets 里只留关卡曲
    * v0.79：主页曲以主包 mp3 的形式回来了（免手势），所以这里不再要求删 bgm_home */
-  const want = ['bgm_lv1.mp3', 'bgm_lv2.mp3', 'bgm_lv3.mp3', 'bgm_lv4.mp3'];
-  check(`${dir} 四首关卡曲齐`, want.every(f => fs.existsSync(path.join(d, f))), want.join(','));
+  check(`${dir} ${NLV} 首关卡曲齐`, LV.every(f => fs.existsSync(path.join(d, f))), LV.join(','));
   check(`${dir} 已删旧 bgm_main`, !fs.existsSync(path.join(d, 'bgm_main.mp3')));
-  const sizes = want.map(f => fs.existsSync(path.join(d, f)) ? fs.statSync(path.join(d, f)).size : 0);
-  check(`${dir} 单曲 < 700KB`, sizes.every(s => s > 0 && s <= 700 * 1024), sizes.map(s => Math.round(s / 1024) + 'KB').join(' / '));
+  const sizes = LV.map(f => fs.existsSync(path.join(d, f)) ? fs.statSync(path.join(d, f)).size : 0);
+  /* v0.113：关卡曲不再截成 90s 循环片段，改成整曲 190s（48kbps 单声道约 1.1MB），
+   * 单曲上限相应从 700KB 放宽到 2MB —— 但包体总账仍卡在下面的 4MB 硬限制。 */
+  check(`${dir} 单曲 < 2MB`, sizes.every(s => s > 0 && s <= 2048 * 1024), sizes.map(s => Math.round(s / 1024) + 'KB').join(' / '));
   const sum = sizes.reduce((a, b) => a + b, 0);
   check(`${dir} 关卡 BGM 合计 < 2.5MB`, sum < 2.5 * 1024 * 1024, (sum / 1024 / 1024).toFixed(2) + 'MB');
 }

@@ -493,6 +493,24 @@ function buildWall(srcFile, dst, targetW, q, sharpen) {
 }
 
 /* ---------------- 主流程 ---------------- */
+/* v0.114：encodePNG 出来的是真彩色 RGBA —— logo 大面积柔和渐变 + 奶油描边，
+ * 一个像素要 1.14 字节，1000×589 就是 653KB。主包硬限 4MB，加了主页曲以后
+ * 只剩 230KB 余量，这张图必须瘦下来。分辨率不能降（加载页按
+ * BOOT_ART.logo.w=1000 图像像素换算，1080×2400 机型要画 882px，1440 宽的
+ * 话 1176px，本来就在放大），所以走调色板量化：256 色 + 抖动，体积 -90%，
+ * 2 倍放大肉眼无色带。细节见 tools/opt_png.py 的头注释。
+ * 这里是个「构建期闸门」：以后谁重跑这个脚本，产出的 logo.png 仍会是瘦的，
+ * 不会悄悄把主包重新顶到 4MB 边缘。python 不在时只告警、不中断构建。 */
+function slimLogo(dst) {
+  const py = path.join(__dirname, '..', 'opt_png.py');
+  if (!fs.existsSync(py)) return 'logo.png      跳过瘦身（找不到 tools/opt_png.py）';
+  const r = require('child_process').spawnSync('python', [py, dst, '--min-kb', '100'], { encoding: 'utf8' });
+  if (r.error || r.status !== 0) {
+    return 'logo.png      瘦身失败（' + (r.error ? r.error.message : ('exit ' + r.status)) + '），仍是真彩色大图';
+  }
+  return '→ ' + String(r.stdout || '').trim();
+}
+
 function run() {
   /* 源图从 assets/img 挪进 src/，和既有素材一个规矩：src 不进包，产物才进包 */
   const pick = (k) => {
@@ -508,6 +526,7 @@ function run() {
   const log = [];
   const logo = buildLogo(pick('logo'), path.join(IMG, 'logo.png'));
   log.push(`logo.png      ${logo.w}×${logo.h}  ${(logo.bytes / 1024).toFixed(0)} KB`);
+  log.push(slimLogo(path.join(IMG, 'logo.png')));
   const boot = buildBoot(pick('boot'), path.join(IMG, 'boot_bg.jpg'));
   log.push(`boot_bg.jpg   ${boot.w}×${boot.h}  ${(boot.bytes / 1024).toFixed(0)} KB`);
   const home = buildHome(pick('home'), path.join(IMG, 'home_bg.jpg'));

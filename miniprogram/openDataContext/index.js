@@ -15,6 +15,12 @@
  *   · KV 读 v2（带 stars/weekStars），兼容旧的 'tangram' 键 30 天；
  *   · 只画前 7 行，**自己不在前 7 时不顶掉第 7 行** —— 我的名次由主域常驻卡负责；
  *   · 画完把名次 postMessage 回主域，主域据此显示「好友里第 N 名 / 再得 X 星」。
+ *
+ * v0.119：
+ *   · 星按星数分四档上色（金/银/铜/空），与主域 C.RANK.starTier[0] 同一组阈值；
+ *   · 支持主域发来的 {type:'scroll', y} —— 只在画布内平移 + 裁剪，不重新拉好友数据
+ *     （每拖一帧都调 getFriendCloudStorage 会被频控，也会白屏）；
+ *   · 回执里带上 nickname 兼容（官方文档写 nickName、真机回 nickname，两个都收）。
  */
 'use strict';
 
@@ -25,7 +31,9 @@ var ctx = sc.getContext('2d');
 
 /* 与 config.RANK.list 保持一致（开放数据域读不到主域配置，只能抄同一组数；
  * 改版式时两边一起改，verify_rank_v65 会断言这两组数相等） */
-var L = { w: 566, h: 532, rowH: 68, step: 76, rows: 7 };
+/* v0.107：与主域 config.RANK.list 一起改（行高翻倍 68→136、7 行→4 行）。
+ * verify_v107 会断言两边这组数相等。 */
+var L = { w: 566, h: 608, rowH: 136, step: 152, rows: 4 };
 
 /* 与 config.COLORS 对齐的一小份配色（主域每次 show 都会带 pal 过来覆盖，
  * v0.47：这组只剩「兜底」用途 —— 深色皮肤下主域会传深色的一套，
@@ -35,7 +43,10 @@ var K = {
   /* v0.49：行底与行字分开传。旧版昵称直接用 K.text，深色主域下 K.text 变白，
    * 而行底若还是浅米色就整行消失；现在主域传 rowText / rowSub 配对字色。 */
   rowText: '#2C3A4B', rowSub: '#4E5E72',
-  me: '#FDE7DF', meText: '#E2624A', gold: '#FFB93D', line: '#E3E9F2'
+  me: '#FDE7DF', meText: '#E2624A', gold: '#FFB93D', line: '#E3E9F2',
+  /* v0.119：星数数字的四档色 [金,银,铜,低]，与主域 C.RANK.starInk 同值。
+   * applyPal 只收字符串，所以这里按 4 个独立字段传，下面再拼成数组。 */
+  ink0: '#95580B', ink1: '#5E6A78', ink2: '#96522A', ink3: '#77654E'
 };
 var K_DEFAULT = {};
 (function () { for (var k in K) K_DEFAULT[k] = K[k]; })();
@@ -50,17 +61,67 @@ function applyPal(pal) {
 var MEDAL = ['#F5B73D', '#C9D3DD', '#E0A276'];
 var FALLBACK = ['#FF8A5B', '#4FA8E0', '#63C88B', '#A87BE8', '#D96A9B', '#FFC53D', '#3FB8B0'];
 
-var cfg = { w: L.w, h: L.h, k: 2, me: null };
+/* v0.119：星数分档下限 [金, 银, 铜]。必须与主域 C.RANK.starTier[0] 完全一致
+ * （好友榜按总星数排，和全国榜同口径），verify_v119 会断言两边相等。 */
+var TIER = [200, 100, 40];
+/* 分档 → 星图标（v0.120：恒金星；0 星才是灰星的空状态）。
+ * 用户 12/10 第三次说明：「五角星图标颜色不要变，都使用金色的，只是数字变颜色」。 */
+function starTierIdx(v) {
+  var n = v | 0;
+  if (n >= TIER[0]) return 0;
+  if (n >= TIER[1]) return 1;
+  if (n >= TIER[2]) return 2;
+  return 3;
+}
+function starKey(v) {
+  return (v | 0) > 0 ? 'ic_star' : 'ic_star_off';
+}
+/* 星数数字的四档色（用户 12/10：数字要按由小变大换颜色） */
+function starInk(v) {
+  return K['ink' + starTierIdx(v)] || K.rowText;
+}
+/* v0.120：把微信的 errMsg 翻成人话。
+ * getFriendCloudStorage 失败十有八九不是代码问题，而是后台配置 / 隐私授权：
+ *   · 1025 / 1026「please go to mp to announce your privacy usage」
+ *        → 后台《用户隐私保护指引》没有声明任何用户信息（「微信朋友关系」就在表里）
+ *   · 112「api scope is not declared in the privacy agreement」
+ *        → 声明了别的，但没声明「微信朋友关系」
+ *   · 104「privacy permission is not authorized」
+ *        → 玩家还没在隐私弹窗里点过同意
+ * 这三种后台能修、玩家也能修（重新进一次 / 点同意），把英文原话摆给现场只会被当成 bug。 */
+function why(e) {
+  var s = String((e && (e.errMsg || e.message)) || '');
+  if (/announce your privacy|1025|1026/i.test(s))
+    return '后台没声明「微信朋友关系」，去 设置-服务内容声明 补上';
+  if (/scope is not declared|112/i.test(s))
+    return '后台隐私指引里没勾「微信朋友关系」';
+  if (/privacy permission is not authorized|104/i.test(s))
+    return '还没同意隐私授权，重新进一次会再问你';
+  if (/implement the privacy pop-up/i.test(s))
+    return '后台「隐私授权弹窗」没开启（设置-基本设置）';
+  if (/frequen|too many|limit/i.test(s))
+    return '读太频繁，等一下再点「好友榜」';
+  if (/network|timeout|fail to fetch|-1/i.test(s))
+    return '网络不稳，再点一次「好友榜」';
+  return s.replace(/^[A-Za-z]+:fail\s*/, '').slice(0, 42);
+}
+
+var cfg = { w: L.w, h: L.h, k: 2, pad: 16, me: null, scrollY: 0 };
 var rows = [];            // [{nick, avatar, stars, cleared, streak, weekStars, me}]
 var state = 'init';       // init | loading | ready | error
 var errMsg = '';
 var imgs = {};            // url -> Image（加载完重画）
 
 /* ---------------- 画布尺寸 / 缩放 ---------------- */
+/* v0.121：画布比行宽多出左侧 cfg.pad 的「出血」。
+ * 前三名的奖牌是按 96 高、按图的长宽比算宽的，1 号奖牌宽约 132，
+ * 圆心在行内 56 处 → 左缘落在行外 −10 —— 主域画的时候可以溢出到卡片上，
+ * 子域画在画布上就会被画布左边界切掉（用户截图里 1 号奖牌少了一角）。
+ * 所以画布左右各留 pad，主域贴图时按 (V.x - pad, V.w + pad) 贴，坐标仍然 1:1。 */
 function sizeCanvas() {
-  var w = Math.round(cfg.w * cfg.k), h = Math.round(cfg.h * cfg.k);
+  var w = Math.round((cfg.w + cfg.pad) * cfg.k), h = Math.round(cfg.h * cfg.k);
   if (sc.width !== w || sc.height !== h) { sc.width = w; sc.height = h; }
-  ctx.setTransform(cfg.k, 0, 0, cfg.k, 0, 0);
+  ctx.setTransform(cfg.k, 0, 0, cfg.k, cfg.k * cfg.pad, 0);
 }
 
 /* ---------------- 小工具 ---------------- */
@@ -93,22 +154,78 @@ function fit(s, max, size, weight) {
   return s + '…';
 }
 
+/* v0.121：主域 hexA() 的等价物 —— 金边 / 滚动条都要「同一色不同透明度」。
+ * 只处理 #RGB / #RRGGBB 和已经是 rgba() 的串，其它原样返回。 */
+function rgba(c, a) {
+  c = String(c || '#000');
+  if (c.charAt(0) !== '#') return c;
+  if (c.length === 4) {
+    c = '#' + c.charAt(1) + c.charAt(1) + c.charAt(2) + c.charAt(2) + c.charAt(3) + c.charAt(3);
+  }
+  if (c.length !== 7) return c;
+  var r = parseInt(c.slice(1, 3), 16), g = parseInt(c.slice(3, 5), 16), b = parseInt(c.slice(5, 7), 16);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+
+/* v0.121：星图标的美术图没加载出来时画矢量星（主域 drawStar 的同一条路径）。
+ * 旧版这里退回文字 '★' —— 老机型 / 特殊字库里这个字形会缺，画出来是一片空白，
+ * 表现就是「星星凭空消失」。矢量星零字体依赖，且 tint 恒金，与主域口径一致。 */
+function vstar(cx, cy, r, tint) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.beginPath();
+  for (var i = 0; i < 10; i++) {
+    var a = -Math.PI / 2 + i * Math.PI / 5;
+    var rr2 = i % 2 === 0 ? r : r * 0.45;
+    var x = Math.cos(a) * rr2, y = Math.sin(a) * rr2;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = tint || K.gold;
+  ctx.fill();
+  ctx.restore();
+}
+/* 与 config.ICON_ART.star.box 同值（星图的实际外框是 2.02r，不是 2r） */
+var STAR_BOX = 2.02;
+
+/* v0.107：奖牌 / 五角星美术图标（开放数据域独立加载，路径相对本目录）
+ *
+ * v0.121：**两条候选路径**都要试。真机上开放数据域解析相对路径的基准点并不统一
+ * （有的按开放数据域目录、有的按小游戏根目录），只写 'img/x.png' 一旦解析错，
+ * 奖牌就退回数字、星星就退回矢量 —— 用户 12/10 截图里「好友榜全是数字、没有星星」
+ * 正是这一条（0 星那几行还额外缺 ic_star_off.png，见 img/）。
+ * 现在先试 'img/x.png'，onerror 再试 'openDataContext/img/x.png'，两条都不行才用矢量兜底。 */
+var ART = {};
+var ART_PATH2 = 'openDataContext/img/';
+(function () {
+  if (!wx.createImage) return;
+  ['ic_medal1', 'ic_medal2', 'ic_medal3', 'ic_star', 'ic_star_off'].forEach(function (n) {
+    var im = wx.createImage();
+    ART[n] = im;
+    im.onload = function () { try { draw(); } catch (e) {} };
+    im.onerror = function () {
+      if (im.__tried) return;
+      im.__tried = true;
+      try { im.src = ART_PATH2 + n + '.png'; } catch (e) {}
+    };
+    try { im.src = 'img/' + n + '.png'; } catch (e) {}
+  });
+})();
+
 /* 头像：加载完再重画一次；失败就画首字 */
 function drawAvatar(url, cx, cy, r, nick, color) {
   var img = url ? imgs[url] : null;
+  /* v0.107：四角有弧边的正方形（与主域 drawAvatar 同口径） */
   if (img && img.__ok) {
     ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.closePath();
+    rr(cx - r, cy - r, r * 2, r * 2, Math.round(r * 0.44));
     ctx.clip();
     try { ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); } catch (e) {}
     ctx.restore();
     return;
   }
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  rr(cx - r, cy - r, r * 2, r * 2, Math.round(r * 0.44));
   ctx.fillStyle = color || K.gold;
   ctx.fill();
   ctx.restore();
@@ -142,9 +259,16 @@ function pick(f) {
   if (!o) return { stars: 0, cleared: 0, streak: 0, weekStars: 0 };
   try {
     var d = JSON.parse(o.value) || {};
+    var cleared = Math.max(0, num(d.cleared));
+    var stars = Math.max(0, num(d.stars));
+    /* v0.121：v0.65 的注释写了「旧键按通关数 × 3 近似」，但代码一直没做 ——
+     * 结果老客户端写下的好友记录（只有 cleared/streak）整列显示 ★0，
+     * 用户 12/10 截图里「通关 103 关 · ★ 0」就是这条。
+     * 只在**记录里根本没有 stars 字段**时近似；有字段就是真值（哪怕是 0）。 */
+    if (!('stars' in d) && cleared > 0) stars = Math.min(cleared * 3, 201);
     return {
-      stars: Math.max(0, num(d.stars)),
-      cleared: Math.max(0, num(d.cleared)),
+      stars: stars,
+      cleared: cleared,
       streak: Math.max(0, num(d.streak)),
       weekStars: Math.max(0, num(d.weekStars))
     };
@@ -157,7 +281,9 @@ function build(friends) {
     var f = friends[i] || {};
     var v = pick(f);
     out.push({
-      nick: f.nickname || '好友', avatar: f.avatarUrl || '',
+      /* 官方文档字段写的是 nickName，真机回的是 nickname —— 两个都收，
+       * 少一个就整列变成「好友」，好友榜看起来像"没读到"。 */
+      nick: f.nickname || f.nickName || '好友', avatar: f.avatarUrl || '',
       stars: v.stars, cleared: v.cleared, streak: v.streak, weekStars: v.weekStars,
       me: false
     });
@@ -185,6 +311,13 @@ function build(friends) {
   return out;
 }
 
+/* v0.119：可滚动距离。主域用同一组数算，这里也留一份给自检 */
+function maxScroll() {
+  var n = rows.length;
+  if (n <= 0) return 0;
+  return Math.max(0, (n - 1) * L.step + L.rowH - cfg.h);
+}
+
 /* v0.65：画完把名次回传主域（主域据此画「我的名次」常驻卡） */
 function report() {
   var myRank = 0, myStars = 0, total = rows.length;
@@ -196,16 +329,34 @@ function report() {
     if (wx.postMessage) {
       wx.postMessage({
         type: 'friendRank', myRank: myRank, myStars: myStars,
-        topStars: top ? top.stars : 0, total: total, state: state
+        topStars: top ? top.stars : 0, total: total, state: state,
+        /* v0.119：主域要拿 total / max 画滚动条；err 让「读不到」有个真原因可显示 */
+        max: maxScroll(), err: errMsg || ''
       });
     }
   } catch (e) { /* 老基础库没有 postMessage：主域显示「好友排名读取中…」 */ }
 }
 
-function load() {
+var lastLoadAt = 0, tries = 0;
+
+/* v0.120：不再每次 show 都打一次关系链接口。
+ * 切页签、回到前台、主域重画都可能连发好几次 show，频控一触发
+ * 整屏就变成「暂时读不到」—— 比慢半拍难看得多。 */
+function load(force) {
+  var now = Date.now();
+  if (!force && state === 'ready' && now - lastLoadAt < 1500) { draw(); return; }
+  lastLoadAt = now;
+  tries = 0;
+  request();
+}
+
+function request() {
   state = 'loading';
+  errMsg = '';
   draw();
-  if (!wx.getFriendCloudStorage) { state = 'error'; errMsg = '当前基础库不支持好友榜'; draw(); report(); return; }
+  if (!wx.getFriendCloudStorage) {
+    state = 'error'; errMsg = '当前基础库不支持好友榜'; draw(); report(); return;
+  }
   try {
     wx.getFriendCloudStorage({
       /* v0.65：两个键一起要，v2 优先（老客户端只写了旧键） */
@@ -213,12 +364,24 @@ function load() {
       success: function (res) {
         rows = build((res && res.data) || []);
         state = 'ready';
+        errMsg = '';
+        tries = 0;
         draw();
         report();
       },
       fail: function (e) {
-        state = 'error';
         errMsg = (e && (e.errMsg || e.message)) || '读取失败';
+        /* v0.120：偶发失败先自己重试两次（600ms / 1400ms）。
+         * 隐私 / 权限类错误重试没有意义（不点同意永远失败），直接报原因。 */
+        tries++;
+        var hard = /privacy|scope|declare|implement|1025|1026|\b104\b|\b112\b/i.test(errMsg);
+        if (!hard && tries < 3) {
+          state = 'loading';
+          draw();
+          setTimeout(request, tries === 1 ? 600 : 1400);
+          return;
+        }
+        state = 'error';
         draw();
         report();
       }
@@ -234,15 +397,27 @@ function load() {
 /* ---------------- 绘制 ---------------- */
 function draw() {
   sizeCanvas();
-  ctx.clearRect(0, 0, cfg.w, cfg.h);
+  /* v0.121：清屏要按设备像素清整块（带出血的画布），逻辑坐标系已经从 pad 开始 */
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, sc.width, sc.height);
+  ctx.restore();
 
   if (state === 'loading' || state === 'init') {
     text('正在读取好友…', cfg.w / 2, cfg.h / 2 - 10, 24, K.sub, 'center', '500');
     return;
   }
   if (state === 'error') {
-    text('暂时读不到好友数据', cfg.w / 2, cfg.h / 2 - 26, 26, K.text, 'center', '600');
-    text('确认网络正常后再进来看', cfg.w / 2, cfg.h / 2 + 18, 19, K.sub, 'center');
+    /* v0.120：把原因翻成人话（后台隐私声明 / 隐私授权 / 频控 / 网络），
+     * 原始 errMsg 缩成一行小字垫在下面 —— 现场既看得懂也留了证据。
+     * 另外明确告诉玩家「再点一次页签能重试」：主域拿不到子域的错误状态，
+     * 只能给一个总能按的动作（页签），不写一句没人知道。 */
+    text('暂时读不到好友数据', cfg.w / 2, cfg.h / 2 - 44, 26, K.text, 'center', '600');
+    text(fit(why(errMsg), cfg.w - 48, 19, '500'), cfg.w / 2, cfg.h / 2 + 2, 19, K.sub, 'center');
+    if (errMsg) {
+      text(fit(errMsg, cfg.w - 80, 15, '400'), cfg.w / 2, cfg.h / 2 + 34, 15, K.sub, 'center');
+    }
+    text('点上方「好友榜」可以重试', cfg.w / 2, cfg.h / 2 + 68, 17, K.sub, 'center');
     return;
   }
   /* 只有自己、而且一颗星都没有 → 等同于空榜 */
@@ -252,55 +427,140 @@ function draw() {
     return;
   }
 
+  /* v0.119：整份列表都能滚到（主域发 scroll），画布只负责视口那一屏。
+   * 裁剪是必须的：不裁的话滚出去的行走廊会画到「我的名次」卡上。 */
+  var sy = Math.max(0, Math.min(maxScroll(), cfg.scrollY | 0));
+  ctx.save();
+  ctx.beginPath();
+  /* 裁剪范围含左侧出血（-pad），这样 1 号奖牌的外沿不会被切 */
+  ctx.rect(-cfg.pad, 0, cfg.w + cfg.pad, cfg.h);
+  ctx.clip();
+
   /* v0.65：只画前 7 行。自己不在前 7 时**不顶掉第 7 行** ——
    * 旧版把第 7 名挤掉换成自己，等于篡改了别人的名次，
    * 而「我第几」本来就该由主域的常驻卡负责。 */
-  var list = rows.slice(0, L.rows), i;
-  for (i = 0; i < list.length; i++) {
-    var it = list[i], y = L.rowH / 2 + i * L.step;
+  /* 行号仍按整份列表算（第 9 名就该写 9），只是只画落在视口里的那几行 */
+  var i0 = Math.max(0, Math.floor(sy / L.step));
+  /* 行 i 的上下沿 = [i*step, i*step+rowH]，只要「上沿 < 视口底」就算露出来一点。
+   * 用 ceil((sy+h)/step) - 1 而不是 ceil(...)：后者会多画一整行（画出视口外、
+   * 被裁掉，但在 fillText 记录里多一条，验收会数成「一屏 5 行」）。 */
+  var i1 = Math.max(i0, Math.ceil((sy + cfg.h) / L.step) - 1);
+  if (i1 > rows.length - 1) i1 = rows.length - 1;
+  for (var i = i0; i <= i1; i++) {
+    var it = rows[i], y = L.rowH / 2 + i * L.step - sy;
     var hl = !!it.me;
+    /* v0.121：行底 / 高亮描边按主域 rankRow 抄：
+     *   · 行底圆角 16，高亮用「我」那一档粉底（pal.me = COL.surfaceHi）；
+     *   · 高亮描边是**金色 55%**（旧版这里是红色 35%），与全国榜/本周榜里
+     *     「我的名次」那条卡片的金边一致；红色只在数字上用。 */
     ctx.save();
     rr(0, y - L.rowH / 2, cfg.w, L.rowH, 16);
     ctx.fillStyle = hl ? K.me : K.rowBg;
     ctx.fill();
     if (hl) {
       ctx.lineWidth = 2;
-      ctx.strokeStyle = 'rgba(226,98,74,0.35)';
+      ctx.strokeStyle = rgba(K.gold, 0.55);
       ctx.stroke();
     }
     ctx.restore();
 
-    /* 名次：前三名奖牌，其余数字。自己那行永远显示真实名次（与主域一致） */
-    var rk = i + 1;
-    if (i < 3 && !hl) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(42, y, 21, 0, Math.PI * 2);
-      ctx.fillStyle = MEDAL[i];
-      ctx.fill();
-      ctx.restore();
-      text(String(rk), 42, y + 1, 22, '#3A2A12', 'center', '700');
+    /* v0.107：行高翻倍后重排 —— 前三名奖牌图 / 圆角方头像 / 星图标 + 数值。
+     * 与主域 rankRow 同一套坐标（x 基准 +56/+150/+196），两边观感一致。 */
+    var rk = i + 1, rankCx = 56, avaCx = 150, nameX = 196;
+    /* v0.108：自己进前三也用奖牌（与主域 rankRow 同步）。 */
+    if (i < 3) {
+      var mi = ART['ic_medal' + (i + 1)];
+      if (mi && mi.width) {
+        var mh = 96, mw = mh * (mi.width / mi.height);
+        try { ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh); } catch (e) {}
+      } else {
+        text(String(rk), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+      }
     } else {
-      text(String(rk > 99 ? '99+' : rk), 42, y + 1, rk > 99 ? 18 : 22,
+      text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
         hl ? K.meText : K.rowSub, 'center', '700');
     }
 
-    drawAvatar(it.avatar, 92, y, 22, it.nick, FALLBACK[i % FALLBACK.length]);
-    /* v0.65：两行 —— 名字在上、副信息在下（行高 68 放得下 22px + 18px） */
-    text(fit(it.nick, cfg.w - 128 - 120, 22, hl ? '700' : '500'), 128, y - 11, 22,
+    drawAvatar(it.avatar, avaCx, y, 34, it.nick, FALLBACK[i % FALLBACK.length]);
+    text(fit(it.nick, cfg.w - 200 - nameX, 26, hl ? '700' : '500'), nameX, y - 18, 26,
       K.rowText, 'left');
-    text('通关 ' + it.cleared + ' 关', 128, y + 15, 18, K.rowSub, 'left');
-    text('★' + it.stars, cfg.w - 24, y - 8, 24, hl ? K.meText : K.rowText, 'right', '700');
+    text('通关 ' + it.cleared + ' 关', nameX, y + 20, 20, K.rowSub, 'left');
+    /* 星图标 + 数值：与主域 drawStar 的落点同一公式
+     *   cx = vRight - 数字宽 - 2.2r - 8，图宽 = 2.02r（STAR_BOX）
+     * 旧版这里按「左边 + 2.2r」算，比主域往右多挪了 r/2，且图比主域大 9%。 */
+    var vTxt = String(it.stars | 0), vRight = cfg.w - 24, starR = 15;
+    ctx.save();
+    ctx.font = '700 28px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    var vw = ctx.measureText(vTxt).width;
+    ctx.restore();
+    var sx0 = vRight - vw - starR * 2.2 - 8, side = starR * STAR_BOX;
+    var si = ART[starKey(it.stars)];
+    /* v0.121：图标这一段整体兜住 —— 万一某个基础库的 ctx 少一个方法（或者图坏了），
+     * 也只是一行没星，不会把后面所有行都带走。 */
+    try {
+      if (si && si.width) ctx.drawImage(si, sx0 - side / 2, y - side / 2, side, side);
+      else vstar(sx0, y, starR, K.gold);
+    } catch (e) {
+      try { vstar(sx0, y, starR, K.gold); } catch (e2) {}
+    }
+    text(vTxt, vRight, y + 1, 28, starInk(it.stars), 'right', '700');
   }
+  ctx.restore();
+  scrollBar();
+}
+
+/* v0.120：好友榜的滚动条画在子域里。
+ * 主域拿不到行数（子域不能向主域发消息），只有这里知道 maxScroll ——
+ * 画在子域内还顺带解决了「主域算出的滑块长度和真实内容对不上」的问题。 */
+function scrollBar() {
+  var m = maxScroll();
+  if (!(m > 0)) return;
+  var sy = Math.max(0, Math.min(m, cfg.scrollY | 0));
+  /* v0.121：与主域 rankScrollBar 同一组数（宽 6、右边距 6、上下内缩 4、
+   * 轨道 10% / 滑块 34%），否则两个榜的滑块粗细和位置对不上。 */
+  var tw = 6, tx = cfg.w - 12, ty = 4, th = cfg.h - 8;
+  var bh = Math.max(36, th * (cfg.h / (m + cfg.h)));
+  var by = ty + (th - bh) * (sy / m);
+  ctx.save();
+  ctx.fillStyle = rgba(K.rowText, 0.10);
+  rr(tx, ty, tw, th, tw / 2); ctx.fill();
+  ctx.fillStyle = rgba(K.rowText, 0.34);
+  rr(tx, by, tw, bh, tw / 2); ctx.fill();
+  ctx.restore();
 }
 
 /* ---------------- 消息 ---------------- */
 wx.onMessage(function (msg) {
-  if (!msg || msg.type !== 'show') return;
+  if (!msg) return;
+  /* v0.120：拖动改成**增量**由子域自己维护 scrollY。
+   * 官方文档写明「开放数据域不能向主域发消息」，所以主域永远不知道
+   * 一共几行、能滚多远 —— 由子域自己夹取、自己画滑块，主域只转发手指位移。
+   * 旧消息 {type:'scroll', y} 保留：老版本主域还在发它，收到就照绝对位置画。 */
+  if (msg.type === 'ndrag') {
+    var d = msg.dy | 0;
+    if (!d) return;
+    var sy0 = Math.max(0, Math.min(maxScroll(), (cfg.scrollY | 0) + d));
+    if (sy0 === (cfg.scrollY | 0)) return;
+    cfg.scrollY = sy0;
+    draw();
+    return;
+  }
+  if (msg.type === 'scroll') {
+    cfg.scrollY = Math.max(0, Math.min(maxScroll(), msg.y | 0));
+    draw();
+    return;
+  }
+  /* v0.120：主域右上角那颗 ↻ → 强制重拉一次（跳过冷却与重试计数） */
+  if (msg.type === 'reload') { load(true); return; }
+  if (msg.type !== 'show') return;
   cfg.w = Math.max(200, Math.round(msg.w || L.w));
   cfg.h = Math.max(200, Math.round(msg.h || L.h));
   cfg.k = Math.max(1, Math.min(3, msg.k || 2));
+  /* v0.121：左侧出血（装 1 号奖牌的外沿），主域贴图时也会往左让出同样的宽度 */
+  cfg.pad = Math.max(0, Math.min(40, Math.round(msg.pad == null ? 16 : msg.pad)));
+  cfg.scrollY = Math.max(0, msg.scrollY | 0);   // 主域打开时的起点（一般 0）
   applyPal(msg.pal);        // v0.47：主域把当前皮肤的配色一起送过来
   cfg.me = msg.me || null;
-  load();                 // 每次切到好友榜都重新拉一次：好友进度可能刚变
+  /* 每次切到好友榜都重新拉一次（好友进度可能刚变）；1.5s 内重复 show 只重画 */
+  load(!!msg.reload);
 });

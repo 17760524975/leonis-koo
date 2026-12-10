@@ -5,11 +5,16 @@
   · 频段：能量集中在 150~1200Hz，4kHz 以上只留一点点"咬合"噪声；
   · 包络：1~4ms 起音（不能有 click）、指数衰减、尾巴自然收干净；
   · 每个音都做 ±3% 随机微失谐的第二个声部，避免"电子合成器"的单薄感。
-输出：44100Hz / 16bit / 单声道 WAV（MP3 有 25ms 编码延迟，点击音会拖手）。
+输出：22050Hz / 16bit / 单声道 WAV（MP3 有 25ms 编码延迟，点击音会拖手）。
+
+v0.115 采样率 44100 → 22050：用户 12/9 要求「减少包大小」。这批音效的能量全部
+压在 150~1200Hz（本文件自己的设计口径），最高的高频层也只到 8~9kHz，
+22.05kHz 的 Nyquist 是 11kHz —— 采下来听不出区别，而主包省下 250KB。
+改这里等于改「构建口径」：谁重跑脚本，产物就是 22.05kHz，不会再退回 44.1kHz。
 """
 import numpy as np, wave, os
 
-SR = 44100
+SR = 22050
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(ROOT, 'preview', 'assets', 'audio')
 OUT_MP = os.path.join(ROOT, 'miniprogram', 'assets', 'audio')

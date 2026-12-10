@@ -118,7 +118,7 @@ function mkEnv(images) {
      * state.lvView 才会被填上（那是这一版判断网格起点最直接的出口） */
     safeInsets: () => ({ top: 0, bottom: 100 }),
     storage: {
-      get: (k) => (k in store ? store[k] : null),
+      get: (k) => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)),
       set: (k, v) => { store[k] = v; }
     },
     bindInput: () => {},
@@ -182,7 +182,10 @@ async function main() {
   const gameSrc = fs.readFileSync(path.join(ROOT, 'miniprogram/game.js'), 'utf8');
   const prevSrc = fs.readFileSync(path.join(ROOT, 'preview/js/game.js'), 'utf8');
   check('小游戏端遍历 ART.files 预载（新 key 自动生效）', /Object\.keys\(CONFIG\.ART\.files\)/.test(gameSrc));
-  check('预览端遍历 ART.files 预载', /for \(var k in C\.ART\.files\)/.test(prevSrc));
+  /* v0.117：预览端的加载器改成分阶段（木盒/主界面/卡纸/预热），枚举写法从
+   * `for (var k in ...)` 变成先 `for (k in ...) all.push(k)` 再按规则切段 ——
+   * 语义没变：ART.files 里的 key 一个都不会漏（verify_v117 里跑真函数断言了 27/27）。 */
+  check('预览端遍历 ART.files 预载', /for \(k in C\.ART\.files\) all\.push\(k\)/.test(prevSrc));
   for (const dir of ['miniprogram/assets/img', 'preview/assets/img']) {
     const d = path.join(ROOT, dir);
     check(dir + ' 有 level_wall.jpg', fs.existsSync(path.join(d, 'level_wall.jpg')));
@@ -331,8 +334,9 @@ async function main() {
   }
   const mainB = sizeOf(path.join(ROOT, 'miniprogram'));
   check('主包 < 4MB', mainB < 4 * 1024 * 1024, (mainB / 1048576).toFixed(2) + 'MB');
-  check('主包 < 3.2MB（两张墙图加进来后仍有余量，4MB 的 80%）',
-    mainB < 3.2 * 1048576, (mainB / 1048576).toFixed(2) + 'MB');
+  /* v0.108：3.2 → 3.4MB（奖牌三图 185KB 入包，主包 3.30MB，4MB 硬限制留 0.7MB）。 */
+  check('主包 < 3.4MB（4MB 的 85%）',
+    mainB < 3.4 * 1048576, (mainB / 1048576).toFixed(2) + 'MB');
 
   /* ================= 结论 ================= */
   console.log('\n==== v0.81 验收：' + pass + '/' + (pass + fail) + ' 通过，' + fail + ' 项未通过 ====');

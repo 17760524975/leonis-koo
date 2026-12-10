@@ -61,7 +61,7 @@ const env = {
   dpr: () => 3,
   safeInsets: () => ({ top: 20, bottom: 0 }),
   bindInput(fn) { this._in = fn; },
-  storage: { get: k => (k in store ? store[k] : null), set: (k, v) => { store[k] = v; } },
+  storage: { get: k => (k === 'tangram_data_epoch' && !('tangram_data_epoch' in store) ? '1' : (k in store ? store[k] : null)), set: (k, v) => { store[k] = v; } },
   audio: { unlock() {}, setEnabled() {}, play() {}, duck() {}, setVisible() {}, setScene() {} },
   vibrate() {}, images: {},
   share: function (opt) { shareLog.push(opt || {}); },
@@ -146,9 +146,12 @@ const titleRec = rec.texts.find(r => r.s === '拼好了！');
 /* v0.77：标题从卡内 29px 文字搬到卡顶木牌（titlePlate）——
  * 与设置/排行榜/皮肤统一。这里改为断言「木牌标题字号」，
  * 不再比 WIN.titleSize；木牌字号后来统一到 40px（titlePlate 的默认值）。 */
+/* v0.96：ctx.font 不再带字重前缀（singleWeight 把 700 省掉了），
+ * 字符串从 '700 40px …' 变成 '40px …' —— 原来那句 / 40px / 要求前面有空格，
+ * 现在会误判。改成「40px 是一个独立的字号 token」。 */
 check('标题已缩小（改由木牌承载，40px）',
-  !!titleRec && / 40px /.test(titleRec.font),
-  titleRec && (titleRec.font + ' / want 40px'));
+  !!titleRec && /(^|\s)40px\s/.test(titleRec.font),
+  titleRec && (titleRec.font.slice(0, 40) + ' / want 40px'));
 const streakTxt = rec.texts.find(r => r.s === '3/5');
 check('顶部连胜进度 3/5', !!streakTxt, streakTxt ? 'y=' + streakTxt.y : 'missing');
 check('连胜条在卡片顶部区域', streakTxt && streakTxt.y > 380 && streakTxt.y < 470, streakTxt && 'y=' + streakTxt.y);
@@ -265,9 +268,10 @@ check('主线榜按「关」计数', S.overlay === 'rank');
 const myNick = game._debug.meNick();
 const selfRow = rec.texts.filter(r => r.s === myNick);
 check('底部固定「我的排名」一行', selfRow.length >= 1, 'nick=' + myNick + ' hits=' + selfRow.length);
-/* v0.65：常驻卡右侧是一个串「★总星 · N 关」（旧版只有「N 关」） */
-check('我的星数与通关数正确（★6 · 3 关）',
-  rec.texts.some(r => /^★6 · 3 关$/.test(r.s)),
+/* v0.65：常驻卡右侧是「总星 · N 关」；v0.107 把「★」字符换成美术星星图标
+ * （drawStar 画在数字左边），fillText 里只剩「6 · 3 关」。 */
+check('我的星数与通关数正确（星数 6 · 3 关）',
+  rec.texts.some(r => /^6 · 3 关$/.test(r.s)),
   rec.texts.filter(r => /关$/.test(r.s)).map(r => r.s).join(','));
 /* 榜尾名次 = 示例榜里比我高的 + 1 = 8 */
 check('榜尾名次显示 8', rec.texts.some(r => r.s === '8'), '');
@@ -278,8 +282,10 @@ step(16);
 check('点中间页签切到「好友榜」', S.rankTab === 1, 'tab=' + S.rankTab);
 clearRec();
 for (let i = 0; i < 2; i++) step(16);
-check('好友榜画出榜单行（主值仍是星星）',
-  rec.texts.some(r => /^★\d+$/.test(r.s)), rec.texts.map(r => r.s).slice(0, 6).join(','));
+/* v0.107：主值的「★」变成图标，文字只剩纯数字 —— 验数字（星星有没有画由 v0.49
+ * 的字色/绘制断言与 v0.65 的行渲染叠起来看）。 */
+check('好友榜画出榜单行（主值是数字 + 图标星星）',
+  rec.texts.some(r => /^\d+$/.test(r.s)), rec.texts.map(r => r.s).slice(0, 6).join(','));
 clearRec();
 tap(CFG.DESIGN.w / 2 + 186, 495);
 step(16);
