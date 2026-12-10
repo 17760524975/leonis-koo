@@ -349,7 +349,7 @@ check('state.darkUi = 深色皮肤 || 深色背景特效',
 check('rankRow 昵称不再直接吃 COL.text',
   /* v0.107：行高 68→136，昵称位置/字号跟着重排（nameX, y-18, 26），但口径不变：
    * 必须走配对字色 rowInk（inkOnSurface 算出来的），不能直接吃 COL.text。 */
-  /textFit\(item\.n, nameX, y - 18, 26, rowInk/.test(coreSrc) &&
+  /textFit\(item\.n, nameX, y \+ \(RW\.nameDy === undefined \? -18 : RW\.nameDy\), nameSize,\s*rowInk/.test(coreSrc) &&
   !/text\(item\.n, [^,]+, [^,]+, 2\d, COL\.text[,)]/.test(coreSrc));
 check('开放数据域也用同一套配对字色',
   /rowText: '#2C3A4B'/.test(odc) && /rowSub: '#4E5E72'/.test(odc) &&

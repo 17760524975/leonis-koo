@@ -269,6 +269,7 @@ rankErr: '',
 rankLoading: false,
 rankCache: {},
 rankListTab: -1,
+rankFetchAt: 0,
 rankNote: '',
 weekHealed: false,
 rankSeq: 0,
@@ -832,7 +833,9 @@ qs.push(ev0);
 return {
 sets: sets,
 stats: { stars: stars, cleared: cleared, streak: best,
-weekEvents: qs.slice(0, 40) },
+weekEvents: qs.slice(0, 40),
+weekStars: (function () { try { return weekStats().stars; } catch (e) { return 0; } })(),
+weekCleared: (function () { try { return weekStats().cleared; } catch (e) { return 0; } })() },
 profile: { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth }
 };
 }
@@ -931,6 +934,10 @@ state.net.err = '';
 state.net.ts = Date.now();
 if (res && res.me) state.rankMe = res.me;
 if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
+if (state.overlay === 'rank' && state.rankTab === 2) {
+delete state.rankCache[rankCacheKey(2)];
+cloudRank(2, true);
+}
 if (sent.length) {
 var done = null;
 if (res && res.weekApplied) {
@@ -986,8 +993,9 @@ cloudPush(true);
 function rankCacheKey(tab) {
 return tab === 2 ? ('2:' + (state.rankMeta.weekKey || 'na')) : String(tab);
 }
-function cloudRank(tab) {
+function cloudRank(tab, force) {
 if (!cloudOn()) { state.rankLoading = false; return; }
+state.rankFetchAt = Date.now();
 var seq = ++state.rankSeq, ck = rankCacheKey(tab);
 state.rankLoading = true;
 if (state.rankTab === tab) state.rankErr = '';
@@ -1049,7 +1057,7 @@ var ck = rankCacheKey(tab);
 state.rankList = state.rankCache[ck] || null;
 state.rankListTab = tab;
 state.dirty = true;
-cloudRank(tab);
+cloudRank(tab, force);
 }
 function friendOn() {
 return !!(env.friend && env.friend.available && env.friend.available());
@@ -3111,10 +3119,10 @@ break;
 case 'entry_rank': openRank(null); break;
 case 'share_pattern': sharePattern(); break;
 case 'open_rank': openRank('result'); break;
-case 'rank_t0': selectRankTab(0); break;
+case 'rank_t0': selectRankTab(0, true); break;
 case 'rank_t1': selectRankTab(1, state.rankTab === 1); break;
-case 'rank_t2': selectRankTab(2, state.rankTab === 2); break;
-case 'rank_retry': cloudRank(state.rankTab); break;
+case 'rank_t2': selectRankTab(2, true); break;
+case 'rank_retry': cloudRank(state.rankTab, true); break;
 case 'close_rank':
 state.overlay = state.rankBack || null;
 break;
@@ -7410,7 +7418,7 @@ return { v: Math.max(wk.stars, state.rankMeta.weekStars || 0), v2: st.streak };
 return { v: st.stars, v2: st.cleared };
 }
 function rankSubText(tab, item) {
-if (tab === 2) return '连胜 ' + (item.v2 || 0) + ' · 本周 ' + (item.v3 || 0) + ' 关';
+if (tab === 2) return '本周 ' + (item.v2 || 0) + ' 关 · 连胜 ' + (item.v3 || 0);
 return '通关 ' + (item.v2 || 0) + ' 关';
 }
 function rankData() {
@@ -7459,12 +7467,13 @@ empty: list.length === 0, need: need, rows: rows };
 }
 function rankRow(item, y, idx, highlight) {
 var L = C.RANK.list, x0 = L.x, w = L.w, h = L.rowH, tab = state.rankTab;
+var RW = L.row || {};
 var rowBg = highlight ? COL.surfaceHi : COL.surface;
 var rowInk = inkOnSurface(highlight, false);
 var rowSub = inkOnSurface(false, true);
 var valInk = highlight ? bestInk(rowBg, COL.card, [COL.accentText, COL.textOnSurfaceHi, rowInk]) : rowInk;
 ctx.save();
-rr(x0, y - h / 2, w, h, 16);
+rr(x0, y - h / 2, w, h, RW.radius || 16);
 ctx.fillStyle = rowBg;
 ctx.fill();
 if (highlight) {
@@ -7473,32 +7482,37 @@ ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.55);
 ctx.stroke();
 }
 ctx.restore();
-var rankCx = x0 + 56, avaCx = x0 + 150, nameX = x0 + 196;
+var rankCx = x0 + (RW.rankCx || 56), avaCx = x0 + (RW.avaCx || 150),
+nameX = x0 + (RW.nameX || 196);
+var rankSize = RW.rankSize || 30, nameSize = RW.nameSize || 26,
+subSize = RW.subSize || 20, valSize = RW.valSize || 28;
 if (idx < 3) {
 var mi = env.images && env.images['ic_medal' + (idx + 1)];
 if (mi) {
-var mh = 96, mw = mh * (mi.width / mi.height);
+var mh = RW.medalH || 96, mw = mh * (mi.width / mi.height);
 ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
 } else {
-text(String(idx + 1), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+text(String(idx + 1), rankCx, y + 1, rankSize, '#3A2A12', 'center', '700');
 }
 } else {
 var rk = idx + 1;
-text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
+text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : rankSize,
 highlight ? valInk : rowSub, 'center', '700');
 }
-drawAvatar(avaCx, y, 34, item.n, item.a, item.c || COL.gold);
-textFit(item.n, nameX, y - 18, 26, rowInk, 'left', highlight ? '700' : '500',
-x0 + w - 200 - nameX);
-text(rankSubText(tab, item), nameX, y + 20, 20, rowSub, 'left');
-var vTxt = String(item.v), starR = 15;
-var vRight = x0 + w - 24;
-ctx.font = font(28, '700');
+drawAvatar(avaCx, y, RW.avaR || 34, item.n, item.a, item.c || COL.gold);
+textFit(item.n, nameX, y + (RW.nameDy === undefined ? -18 : RW.nameDy), nameSize,
+rowInk, 'left', highlight ? '700' : '500',
+x0 + w - (RW.nameMax || 200) - nameX);
+text(rankSubText(tab, item), nameX, y + (RW.subDy === undefined ? 20 : RW.subDy),
+subSize, rowSub, 'left');
+var vTxt = String(item.v), starR = RW.starR || 15;
+var vRight = x0 + w - (RW.vRight || 24);
+ctx.font = font(valSize, '700');
 var vw = ctx.measureText ? ctx.measureText(vTxt).width : (vTxt.length * 17);
 var vInk = starTierInk(item.v, tab);
 drawStar(vRight - vw - starR * 2.2 - 8, y, starR, true, 1, false,
 starTierKey(item.v, tab), COL.starOn);
-text(vTxt, vRight, y + 1, 28, vInk || valInk, 'right', '700');
+text(vTxt, vRight, y + 1, valSize, vInk || valInk, 'right', '700');
 }
 function renderFriendRank(d, ry) {
 var L = C.RANK.list, V = rankView(), img = null;
@@ -7673,11 +7687,14 @@ text('当前进度只保存在这台手机上', C.DESIGN.w / 2, ry + 148, 19, CO
 text('本周榜查询失败', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text(state.rankNote, C.DESIGN.w / 2, ry + 140, 18, COL.textSub, 'center');
 } else if (d.empty && state.rankTab === 2) {
-var wk = weekStats();
+var wk = weekStats(), wkSrv = state.rankMeta.weekStars || 0;
 text('本周还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('你本周 ' + wk.stars + ' 星 · 拼完一关就会上榜',
 C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
-text('每周一 00:00 清零重排', C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
+text(wk.stars > 0 && !wkSrv
+? '云端还没收到（本地 ' + wk.stars + ' / 云端 0）· 正在补推一次'
+: '每周一 00:00 清零重排',
+C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
 } else if (d.empty) {
 text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
@@ -7717,7 +7734,7 @@ state.rankScrollMax = 0;
 publishFriend();
 state.rankTickAt = Date.now();
 state.rankPaintSig = '';
-selectRankTab(state.rankTab);
+selectRankTab(state.rankTab, true);
 }
 function sharePattern() {
 var lv = LEVELS[state.levelIdx];

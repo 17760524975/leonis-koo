@@ -29,11 +29,53 @@ var KEY_OLD = 'tangram';
 var sc = wx.getSharedCanvas();
 var ctx = sc.getContext('2d');
 
-/* 与 config.RANK.list 保持一致（开放数据域读不到主域配置，只能抄同一组数；
- * 改版式时两边一起改，verify_rank_v65 会断言这两组数相等） */
-/* v0.107：与主域 config.RANK.list 一起改（行高翻倍 68→136、7 行→4 行）。
- * verify_v107 会断言两边这组数相等。 */
-var L = { w: 566, h: 608, rowH: 136, step: 152, rows: 4 };
+/* v0.123：行版式**不再手抄**。
+ * 下面这个块由 tools/gen_odc_layout.js 从 js/config.js 的 RANK.list 生成，
+ * 改版式只改 config，然后跑一次生成器；手改这里会被 --check 打回。
+ * 用户 12/10 第四次：「三榜的布局、五角星、数字颜色、一二三名奖牌都要统一」——
+ * 老做法是两边各维护一份数字，漂移是必然的。 */
+/* ==== LAYOUT:BEGIN（由 tools/gen_odc_layout.js 从 js/config.js 生成，勿手改） ==== */
+var LAYOUT = {
+  "w": 566,
+  "h": 608,
+  "rowH": 136,
+  "step": 152,
+  "rows": 4,
+  "pad": 16,
+  "row": {
+    "rankCx": 56,
+    "avaCx": 150,
+    "nameX": 196,
+    "avaR": 34,
+    "medalH": 96,
+    "nameSize": 26,
+    "subSize": 20,
+    "valSize": 28,
+    "rankSize": 30,
+    "nameDy": -18,
+    "subDy": 20,
+    "starR": 15,
+    "starBox": 2.02,
+    "vRight": 24,
+    "nameMax": 200,
+    "radius": 16
+  },
+  "starTier": [200, 100, 40],
+  "starInk": ["#95580B", "#5E6A78", "#96522A", "#77654E"],
+  "bar": {
+    "x": 6,
+    "w": 6,
+    "pad": 4
+  },
+  "font": "\"PingFang SC\",\"Heiti SC\",\"Microsoft YaHei\",\"Noto Sans CJK SC\",\"Source Han Sans SC\",\"Hiragino Sans GB\",sans-serif"
+};
+
+/* 子域内部沿用的短名（旧代码里到处是 L.xxx / TIER / STAR_BOX） */
+var L = { w: LAYOUT.w, h: LAYOUT.h, rowH: LAYOUT.rowH, step: LAYOUT.step, rows: LAYOUT.rows };
+var ROWR = LAYOUT.row;
+var TIER = LAYOUT.starTier;
+var STAR_BOX = LAYOUT.row.starBox;
+/* ==== LAYOUT:END ==== */
 
 /* 与 config.COLORS 对齐的一小份配色（主域每次 show 都会带 pal 过来覆盖，
  * v0.47：这组只剩「兜底」用途 —— 深色皮肤下主域会传深色的一套，
@@ -45,8 +87,10 @@ var K = {
   rowText: '#2C3A4B', rowSub: '#4E5E72',
   me: '#FDE7DF', meText: '#E2624A', gold: '#FFB93D', line: '#E3E9F2',
   /* v0.119：星数数字的四档色 [金,银,铜,低]，与主域 C.RANK.starInk 同值。
+   * v0.123：直接取生成块里的 LAYOUT.starInk —— 不再手抄第二份。
    * applyPal 只收字符串，所以这里按 4 个独立字段传，下面再拼成数组。 */
-  ink0: '#95580B', ink1: '#5E6A78', ink2: '#96522A', ink3: '#77654E'
+  ink0: LAYOUT.starInk[0], ink1: LAYOUT.starInk[1],
+  ink2: LAYOUT.starInk[2], ink3: LAYOUT.starInk[3]
 };
 var K_DEFAULT = {};
 (function () { for (var k in K) K_DEFAULT[k] = K[k]; })();
@@ -61,9 +105,8 @@ function applyPal(pal) {
 var MEDAL = ['#F5B73D', '#C9D3DD', '#E0A276'];
 var FALLBACK = ['#FF8A5B', '#4FA8E0', '#63C88B', '#A87BE8', '#D96A9B', '#FFC53D', '#3FB8B0'];
 
-/* v0.119：星数分档下限 [金, 银, 铜]。必须与主域 C.RANK.starTier[0] 完全一致
- * （好友榜按总星数排，和全国榜同口径），verify_v119 会断言两边相等。 */
-var TIER = [200, 100, 40];
+/* v0.119：星数分档下限 [金, 银, 铜] —— 改用生成块里的 TIER（= config.RANK.starTier[0]）。
+ * v0.123：不再在这里写一份，避免与主域分档阈值漂移。 */
 /* 分档 → 星图标（v0.120：恒金星；0 星才是灰星的空状态）。
  * 用户 12/10 第三次说明：「五角星图标颜色不要变，都使用金色的，只是数字变颜色」。 */
 function starTierIdx(v) {
@@ -152,7 +195,7 @@ function rr(x, y, w, h, r) {
 }
 function text(s, x, y, size, color, align, weight) {
   ctx.save();
-  ctx.font = (weight || '400') + ' ' + size + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.font = (weight || '400') + ' ' + size + 'px ' + LAYOUT.font;
   ctx.fillStyle = color;
   ctx.textAlign = align || 'left';
   ctx.textBaseline = 'middle';
@@ -162,7 +205,7 @@ function text(s, x, y, size, color, align, weight) {
 function fit(s, max, size, weight) {
   s = String(s == null ? '' : s);
   ctx.save();
-  ctx.font = (weight || '400') + ' ' + size + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+  ctx.font = (weight || '400') + ' ' + size + 'px ' + LAYOUT.font;
   if (ctx.measureText(s).width <= max) { ctx.restore(); return s; }
   while (s.length > 1 && ctx.measureText(s + '…').width > max) s = s.slice(0, -1);
   ctx.restore();
@@ -200,8 +243,7 @@ function vstar(cx, cy, r, tint) {
   ctx.fill();
   ctx.restore();
 }
-/* 与 config.ICON_ART.star.box 同值（星图的实际外框是 2.02r，不是 2r） */
-var STAR_BOX = 2.02;
+/* 与 config.ICON_ART.star.box 同值 —— 改读生成块里的 STAR_BOX（=2.02） */
 
 /* v0.107：奖牌 / 五角星美术图标（开放数据域独立加载，路径相对本目录）
  *
@@ -464,12 +506,11 @@ function draw() {
   for (var i = i0; i <= i1; i++) {
     var it = rows[i], y = L.rowH / 2 + i * L.step - sy;
     var hl = !!it.me;
-    /* v0.121：行底 / 高亮描边按主域 rankRow 抄：
-     *   · 行底圆角 16，高亮用「我」那一档粉底（pal.me = COL.surfaceHi）；
-     *   · 高亮描边是**金色 55%**（旧版这里是红色 35%），与全国榜/本周榜里
-     *     「我的名次」那条卡片的金边一致；红色只在数字上用。 */
+    /* v0.123：整行按生成块里的 ROWR 画 —— 与主域 rankRow 同一组数、同一顺序。
+     * 老版本这里是手抄的一串魔数（56/150/196/96/34/26/20/15），
+     * 主域改一次、这里忘一次，就是用户反复看到的「两榜不一样」。 */
     ctx.save();
-    rr(0, y - L.rowH / 2, cfg.w, L.rowH, 16);
+    rr(0, y - L.rowH / 2, cfg.w, L.rowH, ROWR.radius);
     ctx.fillStyle = hl ? K.me : K.rowBg;
     ctx.fill();
     if (hl) {
@@ -479,33 +520,32 @@ function draw() {
     }
     ctx.restore();
 
-    /* v0.107：行高翻倍后重排 —— 前三名奖牌图 / 圆角方头像 / 星图标 + 数值。
-     * 与主域 rankRow 同一套坐标（x 基准 +56/+150/+196），两边观感一致。 */
-    var rk = i + 1, rankCx = 56, avaCx = 150, nameX = 196;
+    var rk = i + 1, rankCx = ROWR.rankCx, avaCx = ROWR.avaCx, nameX = ROWR.nameX;
     /* v0.108：自己进前三也用奖牌（与主域 rankRow 同步）。 */
     if (i < 3) {
       var mi = ART['ic_medal' + (i + 1)];
       if (mi && mi.width) {
-        var mh = 96, mw = mh * (mi.width / mi.height);
+        var mh = ROWR.medalH, mw = mh * (mi.width / mi.height);
         try { ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh); } catch (e) {}
       } else {
-        text(String(rk), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+        text(String(rk), rankCx, y + 1, ROWR.rankSize, '#3A2A12', 'center', '700');
       }
     } else {
-      text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
+      text(String(rk > 99 ? '99+' : rk), rankCx, y + 1,
+        rk > 99 ? 22 : ROWR.rankSize,
         hl ? K.meText : K.rowSub, 'center', '700');
     }
 
-    drawAvatar(it.avatar, avaCx, y, 34, it.nick, FALLBACK[i % FALLBACK.length]);
-    text(fit(it.nick, cfg.w - 200 - nameX, 26, hl ? '700' : '500'), nameX, y - 18, 26,
-      K.rowText, 'left');
-    text('通关 ' + it.cleared + ' 关', nameX, y + 20, 20, K.rowSub, 'left');
+    drawAvatar(it.avatar, avaCx, y, ROWR.avaR, it.nick, FALLBACK[i % FALLBACK.length]);
+    text(fit(it.nick, cfg.w - ROWR.nameMax - nameX, ROWR.nameSize, hl ? '700' : '500'),
+      nameX, y + ROWR.nameDy, ROWR.nameSize, K.rowText, 'left');
+    text('通关 ' + it.cleared + ' 关', nameX, y + ROWR.subDy, ROWR.subSize, K.rowSub, 'left');
     /* 星图标 + 数值：与主域 drawStar 的落点同一公式
      *   cx = vRight - 数字宽 - 2.2r - 8，图宽 = 2.02r（STAR_BOX）
      * 旧版这里按「左边 + 2.2r」算，比主域往右多挪了 r/2，且图比主域大 9%。 */
-    var vTxt = String(it.stars | 0), vRight = cfg.w - 24, starR = 15;
+    var vTxt = String(it.stars | 0), vRight = cfg.w - ROWR.vRight, starR = ROWR.starR;
     ctx.save();
-    ctx.font = '700 28px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.font = '700 ' + ROWR.valSize + 'px ' + LAYOUT.font;
     var vw = ctx.measureText(vTxt).width;
     ctx.restore();
     var sx0 = vRight - vw - starR * 2.2 - 8, side = starR * STAR_BOX;
@@ -518,7 +558,7 @@ function draw() {
     } catch (e) {
       try { vstar(sx0, y, starR, K.gold); } catch (e2) {}
     }
-    text(vTxt, vRight, y + 1, 28, starInk(it.stars), 'right', '700');
+    text(vTxt, vRight, y + 1, ROWR.valSize, starInk(it.stars), 'right', '700');
   }
   ctx.restore();
   scrollBar();
@@ -531,9 +571,10 @@ function scrollBar() {
   var m = maxScroll();
   if (!(m > 0)) return;
   var sy = Math.max(0, Math.min(m, cfg.scrollY | 0));
-  /* v0.121：与主域 rankScrollBar 同一组数（宽 6、右边距 6、上下内缩 4、
-   * 轨道 10% / 滑块 34%），否则两个榜的滑块粗细和位置对不上。 */
-  var tw = 6, tx = cfg.w - 12, ty = 4, th = cfg.h - 8;
+  /* v0.123：滚动条几何也走生成块（宽 6、右边距 6、上下内缩 4），
+   * 与主域 rankScrollBar 同一组数 —— 两个榜的滑块粗细和位置才不会打架。 */
+  var B = LAYOUT.bar || { x: 6, w: 6, pad: 4 };
+  var tw = B.w, tx = cfg.w - B.x - tw, ty = B.pad, th = cfg.h - B.pad * 2;
   var bh = Math.max(36, th * (cfg.h / (m + cfg.h)));
   var by = ty + (th - bh) * (sy / m);
   ctx.save();

@@ -42,6 +42,9 @@ const MAX_NICK = 12;                 // 与 config.js PLAYER.nickMax 一致
 const MAX_STARS = 300;               // 100 关 × 3 的余量（当前 67 关 = 201）
 const MAX_CLEARED = 120;
 const WEEK_DAY_MAX = 60;             // 单日周星增量上限（防刷）
+/* v0.123：本地周账本兜底的上限。当前 103 关（七巧）+ 36 关（四巧）= 139 关 × 3 = 417，
+ * 留 420 的余量；周榜一个人一周不可能超这个数。 */
+const WEEK_MAX = 420;
 const TZ = 8 * 3600 * 1000;          // 北京时间
 
 function nickOf(openid) {  /* 稳定化名：openid 做个简单的字符串哈希 → 巧手 + 4 位。
@@ -225,7 +228,11 @@ async function applyWeekEvent(openid, ev, wk) {
 const TAB_SPEC = {
   /* [主键, 次键, 三键] —— 排序与复合名次都按这张表走 */
   0: { v: 'stars', v2: 'cleared', v3: null },
-  2: { v: 'weekStars', v2: 'streak', v3: 'weekCleared' }
+  /* v0.123：本周榜原来是「周星↓ 连胜↓ 周关」，次键用连胜很奇怪 ——
+   * 连胜是历史值，和本周无关，同周星的人被一个跟本周无关的数排开。
+   * 改成「周星↓ 周通关↓ 连胜↓」：先看本周拿了几颗星，再
+   * 看本周通了几个关（同星数时关多的在前面），最后才用连胜兜底。 */
+  2: { v: 'weekStars', v2: 'weekCleared', v3: 'streak' }
 };
 
 async function rankOf(openid, tab, player) {
@@ -420,6 +427,22 @@ exports.main = async (event, context) => {
       if (dayGain > WEEK_DAY_MAX) {
         weekStars = Math.max(p.weekStars | 0, weekStars - (dayGain - WEEK_DAY_MAX));
       }
+
+      /* ---------- v0.123 本地周账本兜底 ----------
+       * 事件是「逐条入账」的：只要有一条在弱网重试、集合未建、跨周边界上被丢掉，
+       * 云端就会永久比本地少（客户端已按回执把那条事件清了，不会重发）。
+       * 玩家看到的就是「本周榜记着我有 N 星，可榜上没有我」—— 用户 12/10 第四次反馈。
+       * 客户端这次把**本地账本绝对值**一起发上来，这里取 max 当兜底：
+       *   · 事件仍然照旧入账（去重、幂等、跨周拒收都不变）；
+       *   · 绝对值只做**下限**，永远不会把已有成绩改小；
+       *   · 上限 WEEK_MAX（103 + 36 关 × 3），星数不超过周通关数 × 3。
+       * 客户端本来就能改存档刷星（榜单历来认客户端成绩），所以这不降低防刷强度。 */
+      const wkAbs = Math.max(0, Math.min(WEEK_MAX, stats.weekStars | 0));
+      const wcAbs = Math.max(0, Math.min(MAX_CLEARED, stats.weekCleared | 0));
+      if (wcAbs > weekCleared) weekCleared = wcAbs;
+      if (wkAbs > weekStars) weekStars = wkAbs;
+      if (weekCleared > 0 && weekStars > weekCleared * 3) weekStars = weekCleared * 3;
+
       if (weekUids.length > 200) weekUids.length = 200;
 
       /* v0.14：昵称头像跟着存档一起上行（一次往返，不额外加请求） */

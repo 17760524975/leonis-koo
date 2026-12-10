@@ -55,7 +55,9 @@ check('旧「全服榜」字样已从 config 删除', !/'全服榜'/.test(confSr
 check('行高翻倍 68→136', C.RANK.list.rowH === 136, String(C.RANK.list.rowH));
 check('行距同步 76→152', C.RANK.list.step === 152, String(C.RANK.list.step));
 check('开放数据域版式与主域一致',
-  /var L = \{ w: 566, h: 608, rowH: 136, step: 152, rows: 4 \}/.test(odcSrc));
+  /* v0.123：生成块 + config 同源，比对改成「生成结果 == 源码里的那一块」 */
+  require('./gen_odc_layout.js').splice(odcSrc, require('./gen_odc_layout.js').build().block) === odcSrc &&
+  /"rowH": 136/.test(odcSrc) && /"step": 152/.test(odcSrc));
 check('头像改圆角方形（rr + clip，不再 arc）',
   /rr\(cx - r, cy - r, side, side, cr\); ctx\.clip\(\)/.test(coreSrc));
 check('开放数据域头像也是圆角方形',

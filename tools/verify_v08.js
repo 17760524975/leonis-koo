@@ -292,8 +292,9 @@ step(16);
 check('点「本周榜」切页签', S.rankTab === 2, 'tab=' + S.rankTab);
 clearRec();
 for (let i = 0; i < 2; i++) step(16);
-check('本周榜副信息带「连胜 S · 本周 M 关」',
-  rec.texts.some(r => /^连胜 \d+ · 本周 \d+ 关$/.test(r.s)),
+check('本周榜副信息带「本周 M 关 · 连胜 S」',
+  /* v0.123：排序键改成 周星↓ 周通关↓ 连胜↓，副标题跟着换顺序 */
+  rec.texts.some(r => /^本周 \d+ 关 · 连胜 \d+$/.test(r.s)),
   rec.texts.filter(r => /本周/.test(r.s)).slice(0, 3).map(r => r.s).join(','));
 CFG.RANK.useMock = false;   // 复原，避免污染后续用例
 

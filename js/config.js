@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.122',
+    version: 'v0.123',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -980,7 +980,25 @@
       /* v0.65 版式（设计坐标 750×1624，主域与开放数据域共用同一组数）
        *   x/w 为卡片内的行宽，top 为第一行中心，step 行距，rowH 行高，
        *   rows 可视行数，h 整块列表高度（= rows × step，开放数据域画布尺寸） */
-      list: { x: 92, w: 566, top: 632, step: 152, rowH: 136, rows: 4, h: 608 },
+      list: { x: 92, w: 566, top: 632, step: 152, rowH: 136, rows: 4, h: 608,
+        /* v0.123：**行内版式只有这一处**（用户 12/10 第四次：三榜的布局、五角星、
+         * 数字颜色、一二三名奖牌必须完全一致）。
+         * 主域 rankRow 直接读它；开放数据域读不到 config，那份由
+         * tools/gen_odc_layout.js 从本文件**生成**（子域 index.js 里是生成块，
+         * 手改会被 --check 打回），从根上断掉「两边各抄一份、越改越偏」。
+         *   rankCx / avaCx / nameX  名次中心 / 头像中心 / 昵称起点（相对行左沿 x0）
+         *   avaR 头像半边长，medalH 奖牌高（宽按图长宽比算）
+         *   nameSize / subSize / valSize / rankSize  四档字号
+         *   nameDy / subDy  昵称与副标题相对行中心的纵向偏移
+         *   starR 星图标外接圆半径，starBox 星图实际外框（=2.02r），
+         *   vRight 数值右边界距离行右沿的留白，nameMax 昵称最大宽度
+         *   radius 行底圆角 */
+        row: {
+          rankCx: 56, avaCx: 150, nameX: 196, avaR: 34, medalH: 96,
+          nameSize: 26, subSize: 20, valSize: 28, rankSize: 30,
+          nameDy: -18, subDy: 20,
+          starR: 15, starBox: 2.02, vRight: 24, nameMax: 200, radius: 16
+        } },
       /* v0.119 榜单滑动。用户 12/10：「全国榜排名需要做滑动，人多了看不完全」。
        * 以前一屏只画 4 行（rows），云端明明回了 20 条，剩下 16 条没有任何入口。
        * 现在整份 topN 都进列表，靠拖动看：

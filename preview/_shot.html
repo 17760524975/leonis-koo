@@ -109,12 +109,60 @@ window.__capT = null;
           s.rankCache[s.rankTab === 2 ? ('2:' + wkJ) : String(s.rankTab)] =
             { list: tl, me: null, totalPlayers: tl.length };
           D.fireBtn('entry_rank');
+          /* v0.123：openRank 现在会**作废缓存并强制重拉**（用户要求点开即最新），
+           * 上面预注入的那份会被清掉；这里在打开之后再钉一次，截图才画得出示例榜。 */
+          (function () {
+            var pinned = { list: tl, me: null, totalPlayers: tl.length };
+            s.rankList = pinned; s.rankLoading = false; s.rankErr = ''; s.dirty = true;
+            var ck2 = s.rankTab === 2 ? ('2:' + (s.rankMeta.weekKey || 'na')) : String(s.rankTab);
+            s.rankCache[ck2] = pinned;
+          })();
           /* openRank 会把 scroll 归零，等它跑完再把想要的滚动位置钉上去 */
           var sc0 = parseInt(q.get('scroll') || '0', 10) || 0;
           if (sc0) setTimeout(function () {
             s.rankScroll = sc0; s.dirty = true;
             document.title = 'ok:ranktier scroll=' + s.rankScroll;
           }, 400);
+        }
+        /* v0.123：三榜同一套行版式的对照截图。
+         * tab=0 全国榜 / tab=2 本周榜（本周榜带「本周 N 关 · 连胜 M」副标题）。
+         * 数据在打开之后再钉，避开 openRank 的强制重拉。 */
+        else if (want === 'rank123') {
+          var tb = parseInt(q.get('tab') || '0', 10) || 0;
+          var nat = [
+            { n: '废的柴', v: 250, v2: 99, c: '#FF8A5B' },
+            { n: '泡泡', v: 150, v2: 70, c: '#4FA8E0' },
+            { n: '刘晓飞二大爷', v: 80, v2: 40, c: '#63C88B' },
+            { n: '尼西ヾ゛26G', v: 20, v2: 11, c: '#A87BE8' },
+            { n: 'wayne wong', v: 18, v2: 9, c: '#D96A9B' },
+            { n: '彩云之川', v: 12, v2: 6, c: '#FFC53D' },
+            { n: '木木不吃鱼', v: 9, v2: 5, c: '#3FB8B0' },
+            { n: '小满', v: 6, v2: 3, c: '#FF8A5B' }
+          ];
+          var wkrows = [
+            { n: '废的柴', v: 96, v2: 38, v3: 12, c: '#FF8A5B' },
+            { n: '泡泡', v: 71, v2: 26, v3: 9, c: '#4FA8E0' },
+            { n: '刘晓飞二大爷', v: 45, v2: 17, v3: 6, c: '#63C88B' },
+            { n: '尼西ヾ゛26G', v: 22, v2: 9, v3: 3, c: '#A87BE8' },
+            { n: 'wayne wong', v: 12, v2: 5, v3: 2, c: '#D96A9B' },
+            { n: '彩云之川', v: 6, v2: 2, v3: 1, c: '#FFC53D' },
+            { n: '木木不吃鱼', v: 3, v2: 1, v3: 1, c: '#3FB8B0' },
+            { n: '小满', v: 2, v2: 1, v3: 1, c: '#3FB8B0' }
+          ];
+          var rows123 = tb === 2 ? wkrows : nat;
+          if (q.get('me')) {
+            var mm = parseInt(q.get('me'), 10) - 1;
+            if (rows123[mm]) rows123[mm].me = true;
+          }
+          s.page = 'home';
+          s.rankTab = tb;
+          D.fireBtn('entry_rank');
+          (function () {
+            var pinned = { list: rows123, me: null, totalPlayers: rows123.length };
+            s.rankList = pinned; s.rankLoading = false; s.rankErr = '';
+            if (s.rankMeta) { s.rankMeta.weekStars = 22; s.rankMeta.weekCleared = 9; }
+            s.dirty = true;
+          })();
         }
         else if (want === 'invite') { s.page = 'home'; D.fireBtn('entry_invite'); }
         else if (want === 'levels') {

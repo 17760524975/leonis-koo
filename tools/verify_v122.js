@@ -146,7 +146,7 @@ console.log('== 1. 画布尺寸被改写时不再变形 ==');
   check('纵向铺满（sy × H = 画布高）', Math.abs(t2[3] * H - 1281) < 0.5, t2[3] * H);
   /* rr() 走 arcTo/moveTo，rects 里记不到 —— 断言源码里的行底就是设计坐标（566 × 136） */
   check('行底仍按设计坐标画（cfg.w × L.rowH = 566 × 136，不随画布缩放变）',
-    /rr\(0, y - L\.rowH \/ 2, cfg\.w, L\.rowH, 16\)/.test(SUB));
+    /rr\(0, y - L\.rowH \/ 2, cfg\.w, L\.rowH, ROWR\.radius\)/.test(SUB));
   check('子域源码按读回尺寸算 sx / sy', /cfg\.sx = aw \/ W/.test(SUB) && /cfg\.sy = ah \/ H/.test(SUB));
   check('主域把整块画布贴进请求矩形（两个缩放互相抵消）',
     /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(CORE));

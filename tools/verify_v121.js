@@ -24,6 +24,11 @@ const CORE = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
 const SUB = fs.readFileSync(path.join(ROOT, 'miniprogram', 'openDataContext', 'index.js'), 'utf8');
 const FRIEND = fs.readFileSync(path.join(ROOT, 'miniprogram', 'js', 'friendrank.js'), 'utf8');
 
+/* v0.123：行版式的唯一来源是 config —— 直接让生成器算一遍，
+ * 断言里读的就是「config 应该生成出来的那组数」。 */
+const GENV = require('./gen_odc_layout.js');
+const LAY = GENV.build().layout;
+
 let ok = 0, fail = 0;
 function check(name, cond, extra) {
   if (cond) { ok++; console.log('  [OK] ' + name + (extra === undefined ? '' : '  ' + JSON.stringify(extra))); }
@@ -155,18 +160,28 @@ check('高亮描边是金色 55%（不是红色 35%）',
   run1.rec.strokes.some(s => /rgba\(255,185,61,0\.55\)/.test(s.color)) &&
   !run1.rec.strokes.some(s => /rgba\(226,98,74/.test(s.color)),
   run1.rec.strokes.map(s => s.color));
+/* v0.123：行版式改成「config 单一源 + 生成块」，源码里不再出现魔数 ——
+ * 断言改成「生成块里的数 == 主域的数，且绘制用的是生成块」。 */
 check('行底宽度 = 566 / 高 136 / 圆角 16（与主域行等宽）',
-  SUB.includes('rr(0, y - L.rowH / 2, cfg.w, L.rowH, 16)'));
+  LAY.row.radius === 16 && LAY.w === 566 && LAY.rowH === 136 &&
+  /rr\(0, y - L\.rowH \/ 2, cfg\.w, L\.rowH, ROWR\.radius\)/.test(SUB));
 check('名次 x=56 / 头像 x=150 / 名字 x=196（主域同一组数）',
-  /var rk = i \+ 1, rankCx = 56, avaCx = 150, nameX = 196/.test(SUB));
+  LAY.row.rankCx === 56 && LAY.row.avaCx === 150 && LAY.row.nameX === 196 &&
+  /var rk = i \+ 1, rankCx = ROWR\.rankCx, avaCx = ROWR\.avaCx, nameX = ROWR\.nameX/.test(SUB));
 check('昵称 26px、副标题 20px、名字最大宽 = w-200-nameX',
-  /fit\(it\.nick, cfg\.w - 200 - nameX, 26/.test(SUB) && /it\.cleared \+ ' 关', nameX, y \+ 20, 20/.test(SUB));
+  LAY.row.nameSize === 26 && LAY.row.subSize === 20 && LAY.row.nameMax === 200 &&
+  /fit\(it\.nick, cfg\.w - ROWR\.nameMax - nameX, ROWR\.nameSize/.test(SUB) &&
+  /it\.cleared \+ ' 关', nameX, y \+ ROWR\.subDy, ROWR\.subSize/.test(SUB));
 check('副标题口径与主域 rankSubText 一致（通关 N 关）',
   /return '通关 ' \+ \(item\.v2 \|\| 0\) \+ ' 关'/.test(CORE) && /'通关 ' \+ it\.cleared \+ ' 关'/.test(SUB));
-check('头像半径 34 / 圆角 0.44r（主域同口径）', /drawAvatar\(it\.avatar, avaCx, y, 34/.test(SUB));
+check('头像半径 34 / 圆角 0.44r（主域同口径）',
+  LAY.row.avaR === 34 && /drawAvatar\(it\.avatar, avaCx, y, ROWR\.avaR/.test(SUB) &&
+  /Math\.round\(r \* 0\.44\)/.test(SUB));
 
 console.log('\n== 5. 滚动条与主域一致 ==');
-check('宽 6 / 右边距 6 / 上下内缩 4', /var tw = 6, tx = cfg\.w - 12, ty = 4, th = cfg\.h - 8/.test(SUB));
+check('宽 6 / 右边距 6 / 上下内缩 4',
+  LAY.bar.w === 6 && LAY.bar.x === 6 && LAY.bar.pad === 4 &&
+  /var tw = B\.w, tx = cfg\.w - B\.x - tw, ty = B\.pad, th = cfg\.h - B\.pad \* 2/.test(SUB));
 check('轨道 10% / 滑块 34%（主域 same）',
   /rgba\(K\.rowText, 0\.10\)/.test(SUB) && /rgba\(K\.rowText, 0\.34\)/.test(SUB) &&
   /hexA\(COL\.text \|\| '#2C3A4B', 0\.10\)/.test(CORE) && /hexA\(COL\.text \|\| '#2C3A4B', 0\.34\)/.test(CORE));

@@ -39,6 +39,16 @@ for (const f of FILES) {
   }
 }
 
+/* v0.123：开放数据域的行版式也是「由 config 生成」，跟着一起同步 / 校验。
+ * 子域读不到 config，又必须和主域一模一样 —— 唯一可靠的做法是生成。 */
+const GEN = require('./gen_odc_layout.js');
+const genSrc = fs.readFileSync(GEN.TARGET, 'utf8');
+const genNext = GEN.splice(genSrc, GEN.build().block);
+const genOk = genNext === genSrc;
+if (genOk) n++;
+else if (CHECK) { bad++; console.log('[XX] 开放数据域行版式与 js/config.js 不一致（跑 node tools/gen_odc_layout.js）'); }
+else { fs.writeFileSync(GEN.TARGET, genNext); n++; }
+
 if (CHECK) {
   if (bad) { console.log(`✗ ${bad} 份产物与源码语义不一致，重跑 node tools/sync.js`); process.exit(1); }
   console.log(`✓ ${n} 份产物语义一致（${(before / 1024).toFixed(1)} → ${(after / 1024).toFixed(1)} KB）`);

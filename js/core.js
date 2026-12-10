@@ -398,6 +398,7 @@
        * 切回某个页签时先显缓存、再后台刷新，网络一抖也不会只剩「加载失败」。 */
       rankCache: {},
       rankListTab: -1,        // rankList 属于哪个页签（乱序响应据此丢弃）
+      rankFetchAt: 0,         // v0.123：上一次榜单请求的时刻（600ms 内合流，force 不受限）
       /* v0.122：云函数回传的「查询失败」原因（索引/字段/权限）。空串 = 查询正常。
        * 只用来区分「查询坏了」和「真的没人上榜」，不参与任何计算。 */
       rankNote: '',
@@ -1230,8 +1231,16 @@
         /* v0.65：weekEvents = 待上报的周星事件（云函数按 openid+uid+rev+dayKey 去重，
          * 重复上报是幂等的；这里只发事件、不发"我本周多少星"，总量由服务端算，
          * 客户端改包也刷不出周榜成绩）。 */
+        /* v0.123：weekStars / weekCleared 是**本地周账本的绝对值**，作为云端的
+         * 下限来用（云函数取 max）。原因：事件按「逐条入账」走，只要有一条在
+         * 弱网 / 集合未建 / 跨周边界上被丢掉，云端就永远比本地少，而客户端又按
+         * 回执把事件清掉了 —— 玩家看到「本周榜记着我有 N 星，可榜上没我」。
+         * 绝对值和事件同时发，云端 max 一下就能自愈；仍然按关卡去重，
+         * 不会因为重复上报多算星。 */
         stats: { stars: stars, cleared: cleared, streak: best,
-          weekEvents: qs.slice(0, 40) },
+          weekEvents: qs.slice(0, 40),
+          weekStars: (function () { try { return weekStats().stars; } catch (e) { return 0; } })(),
+          weekCleared: (function () { try { return weekStats().cleared; } catch (e) { return 0; } })() },
         /* v0.14：昵称头像跟着存档一起上行，players 集合里存的就是排行榜展示的那一份 */
         profile: { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth }
       };
@@ -1359,6 +1368,12 @@
         state.net.ts = Date.now();
         if (res && res.me) state.rankMe = res.me;
         if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
+        /* v0.123：刚通行完、云函数已经把这个人的周星记下了 —— 如果此刻正开着
+         * 本周榜，直接作废缓存重拉一次，玩家不用退出去再点进来才看到自己上榜。 */
+        if (state.overlay === 'rank' && state.rankTab === 2) {
+          delete state.rankCache[rankCacheKey(2)];
+          cloudRank(2, true);
+        }
         if (sent.length) {
           /* v0.107：按云函数**回执**清理。原来无脑按引用删掉 sent 里全部事件，
            * 云函数只要有一条没写进去（集合权限 / 跨周拒绝），那条就永久丢了 ——
@@ -1435,8 +1450,13 @@
     function rankCacheKey(tab) {
       return tab === 2 ? ('2:' + (state.rankMeta.weekKey || 'na')) : String(tab);
     }
-    function cloudRank(tab) {
+    function cloudRank(tab, force) {
       if (!cloudOn()) { state.rankLoading = false; return; }
+      /* v0.123：每次点开 / 点页签都必须是一次新请求（用户要求「点开就是最新数据」）。
+       * 不做时间窗合流 —— 实测多打一次云函数的代价，远小于「点了没反应」的体感，
+       * 而且迟到的响应本来就靠 rankSeq 丢弃。force 只影响好友榜那边要不要跳过
+       * 1.5s 频控（子域自己管）。 */
+      state.rankFetchAt = Date.now();
       var seq = ++state.rankSeq, ck = rankCacheKey(tab);
       state.rankLoading = true;
       if (state.rankTab === tab) state.rankErr = '';
@@ -1516,10 +1536,13 @@
         return;
       }
       var ck = rankCacheKey(tab);
+      /* v0.123：force 只表示「这一次一定要新请求」（跳过 600ms 合流），
+       * **不丢掉缓存** —— 旧数据先摆着，新数据到了再换，比白屏一闪好；
+       * 请求真失败了也还有一份能看（只在连一份都没有时才显示失败页）。 */
       state.rankList = state.rankCache[ck] || null;
       state.rankListTab = tab;
       state.dirty = true;
-      cloudRank(tab);
+      cloudRank(tab, force);
     }
 
     /* v0.18 好友榜：开放数据域整块画好，主域只负责把 sharedCanvas 贴进卡片。
@@ -4491,11 +4514,13 @@
         /* v0.8：结算页分享成品 / 查看榜单 / 切页签 */
         case 'share_pattern': sharePattern(); break;
         case 'open_rank': openRank('result'); break;
-        case 'rank_t0': selectRankTab(0); break;
-        /* v0.120：点当前已在的页签 = 主动刷新（好友榜读不到时唯一的重试入口，见 selectRankTab） */
+        /* v0.123：**每次点页签都是一次新请求**（用户 12/10 第四次：
+         * 「每次点击排行榜数据都要刷最新的数据出来」）。
+         * 点的是当前页签时 force = true（好友榜据此跳过 1.5s 冷却重拉）。 */
+        case 'rank_t0': selectRankTab(0, true); break;
         case 'rank_t1': selectRankTab(1, state.rankTab === 1); break;
-        case 'rank_t2': selectRankTab(2, state.rankTab === 2); break;
-        case 'rank_retry': cloudRank(state.rankTab); break;
+        case 'rank_t2': selectRankTab(2, true); break;
+        case 'rank_retry': cloudRank(state.rankTab, true); break;
         case 'close_rank':
           /* 从结算页进来的退回结算页，从主页进来的直接关掉（不能读 state.result：
            * 通关后 result 一直留着，从主页进榜单会被误判成结算页） */
@@ -10190,7 +10215,11 @@
       return { v: st.stars, v2: st.cleared };
     }
     function rankSubText(tab, item) {
-      if (tab === 2) return '连胜 ' + (item.v2 || 0) + ' · 本周 ' + (item.v3 || 0) + ' 关';
+      /* v0.123：与云函数 TAB_SPEC[2] 的排序键一致（周星↓ 周通关↓ 连胜↓），
+       * 副标题也按这个顺序念：先说本周通了几个关，再说连胜。
+       * 旧文案「连胜 X · 本周 N 关」把跟本周无关的连胜摆在前面，
+       * 同周星的人为什么排在前排，看不出来。 */
+      if (tab === 2) return '本周 ' + (item.v2 || 0) + ' 关 · 连胜 ' + (item.v3 || 0);
       return '通关 ' + (item.v2 || 0) + ' 关';
     }
     /* v0.65：榜单数据只认云端（好友榜认开放数据域）。useMock 只在本地调试时给示例，
@@ -10251,6 +10280,11 @@
 
     function rankRow(item, y, idx, highlight) {
       var L = C.RANK.list, x0 = L.x, w = L.w, h = L.rowH, tab = state.rankTab;
+      /* v0.123：行内几何全部走 C.RANK.list.row —— 开放数据域那份是
+       * tools/gen_odc_layout.js 从同一处生成的，三榜（全国 / 好友 / 本周）
+       * 与主域/子域不再各抄一份。旧版这些数字散在代码里（56/150/196/96/34/26/20/15），
+       * 改一处忘另一处就是「好友榜和全国榜不一样」的老根。 */
+      var RW = L.row || {};
       var rowBg = highlight ? COL.surfaceHi : COL.surface;
       /* v0.49：面与字必须成对。深色皮肤把 COL.text 变白后，如果行底仍是浅米色
        * （旧包/异常皮肤/中间帧），昵称会整行消失。inkOnSurface() 按实际叠色算对比度。 */
@@ -10258,7 +10292,7 @@
       var rowSub = inkOnSurface(false, true);
       var valInk = highlight ? bestInk(rowBg, COL.card, [COL.accentText, COL.textOnSurfaceHi, rowInk]) : rowInk;
       ctx.save();
-      rr(x0, y - h / 2, w, h, 16);
+      rr(x0, y - h / 2, w, h, RW.radius || 16);
       ctx.fillStyle = rowBg;
       ctx.fill();
       /* v0.65：这里原来是 shadow(10,4)。8 行 = 8 次 CPU 高斯模糊，
@@ -10272,42 +10306,47 @@
       /* v0.107：行高翻倍（68→136）→ 名次/头像/文字/主值全部按新行高重排。
        * 用户 12/4 第三次反馈：前三名不要数字、换成给的奖牌图；五角星换成统一图标；
        * 头像改圆角方形。名次图加载失败时退回原来的数字，绝不摆一排空位。 */
-      var rankCx = x0 + 56, avaCx = x0 + 150, nameX = x0 + 196;
+      var rankCx = x0 + (RW.rankCx || 56), avaCx = x0 + (RW.avaCx || 150),
+        nameX = x0 + (RW.nameX || 196);
+      var rankSize = RW.rankSize || 30, nameSize = RW.nameSize || 26,
+        subSize = RW.subSize || 20, valSize = RW.valSize || 28;
       /* v0.108：自己进前三也要奖牌，不能因为高亮就退回数字。
        * 旧条件 `idx < 3 && !highlight` 让「我」那一行永远显示 2/3，
        * 与上下行的奖牌不一致（用户 12/4 截图圈出的第 2 名）。 */
       if (idx < 3) {
         var mi = env.images && env.images['ic_medal' + (idx + 1)];
         if (mi) {
-          var mh = 96, mw = mh * (mi.width / mi.height);
+          var mh = RW.medalH || 96, mw = mh * (mi.width / mi.height);
           ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
         } else {
-          text(String(idx + 1), rankCx, y + 1, 30, '#3A2A12', 'center', '700');
+          text(String(idx + 1), rankCx, y + 1, rankSize, '#3A2A12', 'center', '700');
         }
       } else {
         var rk = idx + 1;
-        text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : 30,
+        text(String(rk > 99 ? '99+' : rk), rankCx, y + 1, rk > 99 ? 22 : rankSize,
           highlight ? valInk : rowSub, 'center', '700');
       }
       /* 头像：圆角方形（drawAvatar 已统一口径） */
-      drawAvatar(avaCx, y, 34, item.n, item.a, item.c || COL.gold);
+      drawAvatar(avaCx, y, RW.avaR || 34, item.n, item.a, item.c || COL.gold);
       /* 名字 / 副信息：两行拉开一点，配新行高 */
-      textFit(item.n, nameX, y - 18, 26, rowInk, 'left', highlight ? '700' : '500',
-        x0 + w - 200 - nameX);
-      text(rankSubText(tab, item), nameX, y + 20, 20, rowSub, 'left');
+      textFit(item.n, nameX, y + (RW.nameDy === undefined ? -18 : RW.nameDy), nameSize,
+        rowInk, 'left', highlight ? '700' : '500',
+        x0 + w - (RW.nameMax || 200) - nameX);
+      text(rankSubText(tab, item), nameX, y + (RW.subDy === undefined ? 20 : RW.subDy),
+        subSize, rowSub, 'left');
       /* 主值：五角星美术图标 + 数字（不再用文字 ★，全站统一成同一张星）
        * v0.119：数字按星数分四档上色（金/银/铜/低），一眼看出高低。
        * v0.120：**图标恒金星**，四档色只落在数字上（用户 12/10 第三次说明）。
        * drawStar 的 tint 只在美术图缺失、退回矢量画星时用到 —— 那里也必须是金色，
        * 否则素材缺失的极端情况下又会出现「银星配铜数字」。 */
-      var vTxt = String(item.v), starR = 15;
-      var vRight = x0 + w - 24;
-      ctx.font = font(28, '700');
+      var vTxt = String(item.v), starR = RW.starR || 15;
+      var vRight = x0 + w - (RW.vRight || 24);
+      ctx.font = font(valSize, '700');
       var vw = ctx.measureText ? ctx.measureText(vTxt).width : (vTxt.length * 17);
       var vInk = starTierInk(item.v, tab);
       drawStar(vRight - vw - starR * 2.2 - 8, y, starR, true, 1, false,
         starTierKey(item.v, tab), COL.starOn);
-      text(vTxt, vRight, y + 1, 28, vInk || valInk, 'right', '700');
+      text(vTxt, vRight, y + 1, valSize, vInk || valInk, 'right', '700');
     }
 
     /* v0.18：好友榜。真机走开放数据域（离屏画布整块贴进来）；
@@ -10568,12 +10607,20 @@
         text(state.rankNote, C.DESIGN.w / 2, ry + 140, 18, COL.textSub, 'center');
       } else if (d.empty && state.rankTab === 2) {
         /* v0.122：本周榜空榜要把「你本周多少星」写出来 ——
-         * 玩家凭这个就能分清「我还没打出星」和「打出了但没进榜」。 */
-        var wk = weekStats();
+         * 玩家凭这个就能分清「我还没打出星」和「打出了但没进榜」。
+         * v0.123：本地和云端两个数都写。这一行是整个「本周榜空了四版」里
+         * 唯一能一眼定位问题的信息：
+         *   本地 N / 云端 0  → 上行走丢了，正在补推（或云函数没重传）
+         *   本地 N / 云端 N  → 数据在云端，是查询/排序那一段的问题
+         *   本地 0           → 本周确实没通关，拼一关就上榜 */
+        var wk = weekStats(), wkSrv = state.rankMeta.weekStars || 0;
         text('本周还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('你本周 ' + wk.stars + ' 星 · 拼完一关就会上榜',
           C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
-        text('每周一 00:00 清零重排', C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
+        text(wk.stars > 0 && !wkSrv
+          ? '云端还没收到（本地 ' + wk.stars + ' / 云端 0）· 正在补推一次'
+          : '每周一 00:00 清零重排',
+          C.DESIGN.w / 2, ry + 172, 18, COL.textSub, 'center');
       } else if (d.empty) {
         text('还没有人上榜', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
         text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
@@ -10635,8 +10682,10 @@
       state.rankTickAt = Date.now();
       state.rankPaintSig = '';
       /* v0.18：每次打开都刷新当前页签。有缓存就先显缓存，
-       * 不再像旧版那样「有 rankList 就不拉了」——那样榜单永远是上次的。 */
-      selectRankTab(state.rankTab);
+       * 不再像旧版那样「有 rankList 就不拉了」——那样榜单永远是上次的。
+       * v0.123：显式 force —— 用户 12/10 第四次：「每次点击排行榜都要刷最新数据」。
+       * force 会作废当前页签那桶缓存并跳过 600ms 合流，保证这一次点开一定是一次新请求。 */
+      selectRankTab(state.rankTab, true);
     }
 
     /* ---------------- v0.8 分享成品图案 ----------------

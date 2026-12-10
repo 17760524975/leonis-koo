@@ -392,11 +392,15 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   check('KV key 与主域一致（v0.65 升到 tangram_v2，旧键只读兼容）',
     /KEY = 'tangram_v2'/.test(odcSrc) && /KEY_OLD = 'tangram'/.test(odcSrc) &&
     /KV = 'tangram_v2'/.test(fs.readFileSync(path.join(ROOT, 'miniprogram/js/friendrank.js'), 'utf8')));
-  const lMatch = odcSrc.match(/var L = \{ w: (\d+), h: (\d+), rowH: (\d+), step: (\d+), rows: (\d+)/);
+  /* v0.123：子域的行版式改成「config 生成」——比对方式改为「生成块 == config」，
+   * 不再对着源码里的 var L 字面量抠数字。 */
+  const GEN18 = require('./gen_odc_layout.js');
+  const LAY18 = GEN18.build().layout;
   check('开放数据域的版式常数与 config.RANK.list 一致',
-    !!lMatch && +lMatch[1] === CFG.RANK.list.w && +lMatch[2] === CFG.RANK.list.h &&
-    +lMatch[3] === CFG.RANK.list.rowH && +lMatch[4] === CFG.RANK.list.step && +lMatch[5] === CFG.RANK.list.rows,
-    lMatch ? lMatch.slice(1).join(',') : 'missing');
+    LAY18.w === CFG.RANK.list.w && LAY18.h === CFG.RANK.list.h &&
+    LAY18.rowH === CFG.RANK.list.rowH && LAY18.step === CFG.RANK.list.step &&
+    LAY18.rows === CFG.RANK.list.rows && GEN18.splice(odcSrc, GEN18.build().block) === odcSrc,
+    [LAY18.w, LAY18.h, LAY18.rowH, LAY18.step, LAY18.rows]);
   const gameSrc = fs.readFileSync(path.join(ROOT, 'miniprogram/game.js'), 'utf8');
   check('小程序端把 friend 适配层接进 env', /friend: friendLib\.createFriend\(\)/.test(gameSrc));
 

@@ -211,8 +211,9 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   section('2. 排序键与复合名次（云函数口径）');
   check('全服榜主键 stars、次键 cleared',
     /0: \{ v: 'stars', v2: 'cleared'/.test(CFN));
-  check('本周榜主键 weekStars、次键 streak、三键 weekCleared',
-    /2: \{ v: 'weekStars', v2: 'streak', v3: 'weekCleared' \}/.test(CFN));
+  /* v0.123：排序口径调整 —— 周星↓ 周通关↓ 连胜↓（原来次键是跟本周无关的连胜） */
+  check('本周榜主键 weekStars、次键 weekCleared、三键 streak',
+    /2: \{ v: 'weekStars', v2: 'weekCleared', v3: 'streak' \}/.test(CFN));
   check('名次用复合 count（主值更高 + 主值相等且次值更高）',
     /where\(\{ \[field\]: _\.gt\(mv\) \}\)\.count\(\)/.test(CFN) &&
     /\[field\]: _\.eq\(mv\), \[f2\]: _\.gt\(m2\)/.test(CFN));
@@ -374,9 +375,11 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   }
   check('开放数据域版式常数与 config.RANK.list 一致',
     (() => {
-      const m = odcSrc.match(/var L = \{ w: (\d+), h: (\d+), rowH: (\d+), step: (\d+), rows: (\d+)/);
-      const L = CFG.RANK.list;
-      return !!m && +m[1] === L.w && +m[2] === L.h && +m[3] === L.rowH && +m[4] === L.step && +m[5] === L.rows;
+      /* v0.123：子域那份改成「由 config 生成」，比对生成结果与源码是否一致 */
+      const G = require('./gen_odc_layout.js');
+      const La = G.build().layout, L = CFG.RANK.list;
+      return La.w === L.w && La.h === L.h && La.rowH === L.rowH &&
+        La.step === L.step && La.rows === L.rows && G.splice(odcSrc, G.build().block) === odcSrc;
     })());
 
   console.log(`\n${fail ? '!! ' + fail + ' 项未通过' : 'v0.65 验收全部通过'}（通过 ${ok} 项，失败 ${fail} 项）`);
