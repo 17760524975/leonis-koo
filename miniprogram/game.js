@@ -1087,6 +1087,49 @@ function boot() {
   try {
     if (wx.onShow) wx.onShow(function (res) { applyLaunchQuery(res && res.query); });
   } catch (e) {}
+
+  /* ---------------- v0.129：右上角菜单分享（转发 / 朋友圈） ----------------
+   * 之前只做了「主动拉起」（env.share 里的 wx.shareAppMessage），从没设置过菜单：
+   *   · 没调 wx.showShareMenu → 菜单里只有默认的「发送给朋友」，「分享到朋友圈」根本不出现；
+   *   · 没注册 wx.onShareTimeline → 就算菜单项在，点了也没有内容可发（灰/无反应）；
+   *   · 没注册 wx.onShareAppMessage → 玩家自己点「发送给朋友」时走微信默认内容，
+   *     邀请码带不出去（好友点开不算邀请）。
+   * 官方限制（wx.showShareMenu）：menus 这个问题是 **Beta，暂只在 Android 平台支持**，
+   * 且「显示分享到朋友圈时必须同时显示发送给朋友」。所以 iOS 上朋友圈项不会出现、
+   * 出现了也点不动 —— 这不是我们没配，是平台能力。
+   * 另一条硬限制：**开发版/体验版不开放朋友圈分享**，必须线上正式版。
+   */
+  var shareInvite = '';
+  var refreshShareInvite = function () {
+    try {
+      cloudApi.inviteCode(function (err, r) {
+        shareInvite = (!err && r && r.code) ? String(r.code) : '';
+      });
+    } catch (e) { shareInvite = ''; }
+  };
+  /* 菜单转发的载荷：标题 + 邀请码 + 后台图位。
+   * imageUrlId 是 v0.118 那三张运营图的编号（CONFIG.SHARE.work），审核通过才生效；
+   * 留空时微信自动截当前画面，不会报错。 */
+  var sharePayload = function () {
+    var S = CONFIG.SHARE || {};
+    var o = { title: '方寸巧拼 · 一起来拼图！' };
+    if (shareInvite) o.query = 'iv=' + encodeURIComponent(shareInvite);
+    if (S.work) o.imageUrlId = S.work;
+    return o;
+  };
+  try {
+    if (wx.showShareMenu) wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] });
+  } catch (e) {}
+  try {
+    if (wx.onShareAppMessage) wx.onShareAppMessage(sharePayload);
+  } catch (e) {}
+  try {
+    if (wx.onShareTimeline) wx.onShareTimeline(sharePayload);
+  } catch (e) {}
+  /* 邀请码是云函数发下来的，登录成功才有 —— 启动拿一次，回前台再补一次
+   * （第一次可能还在登录中，拿到空串；onShow 时登录已完成）。 */
+  refreshShareInvite();
+  try { if (wx.onShow) wx.onShow(function () { refreshShareInvite(); }); } catch (e) {}
   /* v0.62：官方《垃圾回收》—— 内存告警时先丢缓存（渐变/测宽/粒子），再请系统 GC。
    * 贴图与存档不动：丢图片会让首页闪白，存档丢了更不可接受。 */
   try {

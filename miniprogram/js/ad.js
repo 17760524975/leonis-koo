@@ -63,9 +63,22 @@ function isDevtools() {
   try { return wx.getSystemInfoSync().platform === 'devtools'; } catch (e) { return false; }
 }
 
+/* ---------- v0.129：硬错误熔断 ----------
+ * 官方错误码表把 1005 定义为「广告组件审核中」，给的方案就是
+ * 「前往 mp.weixin.qq.com 确认审核状态，且需要针对这种情况做形态上的兼容」。
+ * 不熔断的话：玩家点一次 → show 失败 → load 再失败 → 才弹提示（真机 1~3 秒），
+ * 表现像按钮卡住；连点还会重复发请求。这里把「这段时间内怎么点都不会有广告」的码
+ * 记下来，5 分钟内直接给原因，不再走 show/load。
+ * 1004（无合适的广告）是常态 —— 下一条可能就有，**不能**熔断。 */
+var HARD = { 1001: 1, 1002: 1, 1005: 1, 1006: 1, 1007: 1, 1008: 1 };
+var HARD_TTL = 5 * 60 * 1000;
+function hardBlocked(s) {
+  return !!(s && s.hardAt && (Date.now() - s.hardAt) < HARD_TTL);
+}
+
 function slotOf(unitId) {
   if (slots[unitId]) return slots[unitId];
-  var s = { ad: null, cb: null, loading: false, err: 0 };
+  var s = { ad: null, cb: null, loading: false, err: 0, hardAt: 0 };
   slots[unitId] = s;
   if (!supported()) return s;
   try { s.ad = wx.createRewardedVideoAd({ adUnitId: unitId }); } catch (e) { s.ad = null; }
@@ -79,6 +92,8 @@ function slotOf(unitId) {
   });
   s.ad.onError(function (e) {
     s.err = (e && (e.errCode || e.code)) | 0;
+    /* 审核中/驳回/封禁/关闭/单元无效：记下时间，鬼点 5 分钟内不再请求 */
+    if (HARD[s.err]) s.hardAt = Date.now();
     var cb = s.cb; s.cb = null;
     s.loading = false;
     if (cb) cb(false, why(e), s.err);
@@ -96,6 +111,8 @@ function showReward(kind, cb) {
   if (!unit) { cb(false, '暂无广告'); return; }
   var s = slotOf(unit);
   if (!s.ad) { cb(false, '暂无广告'); return; }
+  /* 已知这条位「审核中/被驳回/已关闭」：立刻回同一句话，不再 show→load→show 白等 */
+  if (hardBlocked(s)) { cb(false, why({ errCode: s.err }), s.err); return; }
   if (s.loading) { cb(false, '广告加载中'); return; }
   s.loading = true;
   s.cb = cb;
@@ -104,8 +121,13 @@ function showReward(kind, cb) {
     return s.ad.load().then(function () { return s.ad.show(); });
   }).catch(function (e) {
     s.loading = false;
+    var code = ((e && (e.errCode || e.code)) | 0);
+    /* 真机上 show() 失败不一定伴随 onError 回调 —— 两个路径都记一次，
+     * 免得「审核中」被反复重试（这正是 v0.129 熔断要挡的场景）。 */
+    if (HARD[code]) s.hardAt = Date.now();
+    s.err = code || s.err;
     var f = s.cb; s.cb = null;
-    if (f) f(false, why(e), ((e && (e.errCode || e.code)) | 0));
+    if (f) f(false, why(e), code);
   });
 }
 

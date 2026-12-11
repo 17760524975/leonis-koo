@@ -290,7 +290,8 @@ const ME = { nick: 'Leonis', avatar: 'https://x/me.png', cleared: 88, stars: 21,
       sem('miniprogram/js/config.js') === sem('js/config.js') &&
       sem('preview/js/config.js') === sem('js/config.js'));
     const desc = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description;
-    check('工程描述带 v0.128', /v0\.128/.test(desc));
+    /* 描述里的版本号每版都会累加，不能写死 —— 只要求「不早于 v0.128」 */
+    check('工程描述不早于 v0.128', /v0\.12[89]|v0\.1[3-9]/.test(desc), (desc.match(/v0\.\d+/) || [''])[0]);
     check('本版说明文档存在',
       fs.existsSync(path.join(ROOT, 'docs', 'v0.128-好友榜去重-本周榜连胜口径.md')));
     check('README 有 v0.128 行', /v0\.128（/.test(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')));
