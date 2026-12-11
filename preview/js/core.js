@@ -7445,9 +7445,10 @@ function myRankPair(tab) {
 var st = myStats();
 if (tab === 2) {
 var wk = weekStats();
-return { v: Math.max(wk.stars, state.rankMeta.weekStars || 0), v2: st.streak };
+return { v: Math.max(wk.stars, state.rankMeta.weekStars || 0),
+v2: wk.cleared, v3: st.streak };
 }
-return { v: st.stars, v2: st.cleared };
+return { v: st.stars, v2: st.cleared, v3: 0 };
 }
 function rankSubText(tab, item) {
 if (tab === 2) return '本周 ' + (item.v2 || 0) + ' 关 · 连胜 ' + (item.v3 || 0);
@@ -7485,7 +7486,7 @@ mine = {
 n: (mc && mc.nick) || meNick(),
 v: (mc && mc.v !== undefined) ? num(mc.v) : pv.v,
 v2: (mc && mc.v2 !== undefined) ? num(mc.v2) : pv.v2,
-v3: (mc && mc.v3 !== undefined) ? num(mc.v3) : (tab === 2 ? weekStats().cleared : 0),
+v3: (mc && mc.v3 !== undefined) ? num(mc.v3) : pv.v3,
 c: COL.gold, a: meAvatarUrl(), me: true
 };
 rank = (mc && mc.rank) || (list.length + 1);
@@ -7621,7 +7622,7 @@ d.mine.n, d.mine.a, COL.gold);
 var nX = x0 + (MR.nameX == null ? 156 : MR.nameX);
 textFit(d.mine.n, nX, bCy, MR.nameSize || 24, ink, 'left', '700',
 w - (MR.nameX == null ? 156 : MR.nameX) - (MR.namePadR || 180));
-var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
+var val = tab === 2 ? ('连胜 ' + (d.mine.v3 || 0)) : ((d.mine.v2 || 0) + ' 关');
 var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - (MR.valRight || 24);
 var starR = MR.starR || 14, vSize = MR.valSize || 22;
 ctx.font = font(vSize, '700');

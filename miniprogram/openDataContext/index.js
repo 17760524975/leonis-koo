@@ -373,29 +373,75 @@ function pick(f) {
   } catch (e) { return { stars: 0, cleared: 0, streak: 0, weekStars: 0 }; }
 }
 
+/* v0.128：**同一个人只占一行**。
+ * 用户 12/11 截图：好友榜第 2、3 名都是「Leonis · 通关 8 关 · 21 星」，头像一模一样。
+ * 两个来源都能造出这件事：
+ *   ① getFriendCloudStorage 偶尔把同一个 openid 返回两条（分页/缓存合并的锅）；
+ *   ② 好友数据里**本来就带着自己**（自己也玩过这个游戏），而下面又无条件追加一条 cfg.me。
+ * 于是「我」出现两次、名次还各占一位 —— 玩家看到的是"榜坏了"。
+ * 去重键：openid 优先；没有 openid 时用「昵称|头像」。头像 URL 微信按人下发、
+ * 互相不会撞，所以即使昵称被改过（好友那条是旧昵称、cfg.me 是新昵称），
+ * 靠头像也能认出是同一个人。合并时数值取较大值（同一人的两条记录，别取小的）。 */
+function idKey(o) {
+  var oid = o && (o.openid || o.openId || o.uid);
+  if (oid) return 'id:' + String(oid);
+  return 'na:' + String((o && o.nick) || '') + '|' + String((o && o.avatar) || '');
+}
+function mergeInto(row, v) {
+  /* 星数与周星来自同一条 KV 记录，跟着「星数更高的那条」走；通关/连胜单调，取 max */
+  if (v.stars > row.stars) { row.stars = v.stars; row.weekStars = v.weekStars; }
+  else if (v.weekStars > row.weekStars) row.weekStars = v.weekStars;
+  if (v.cleared > row.cleared) row.cleared = v.cleared;
+  if (v.streak > row.streak) row.streak = v.streak;
+}
+
 function build(friends) {
-  var out = [];
-  for (var i = 0; i < friends.length; i++) {
-    var f = friends[i] || {};
-    var v = pick(f);
-    out.push({
-      /* 官方文档字段写的是 nickName，真机回的是 nickname —— 两个都收，
-       * 少一个就整列变成「好友」，好友榜看起来像"没读到"。 */
-      nick: f.nickname || f.nickName || '好友', avatar: f.avatarUrl || '',
+  var out = [], seen = {}, avIndex = {};
+  function add(o, v, isMe) {
+    var key = idKey(o), av = String(o.avatar || '');
+    var ex = seen[key] || (av && avIndex[av]) || null;
+    /* 自己没头像（没授权头像 / 取不到）时，退化到「同昵称」再认一次 ——
+     * 否则「我」会在列表里以「好友那条 + cfg.me 那条」出现两次，正是本次要修的现象。 */
+    if (!ex && isMe && !av) {
+      for (var j = 0; j < out.length; j++) {
+        if (out[j].nick === o.nick) { ex = out[j]; break; }
+      }
+    }
+    if (ex) {
+      mergeInto(ex, v);
+      if (isMe) {
+        ex.me = true;
+        /* 自己的昵称/头像以主域带来的为准（那是最新的），旧记录只贡献数值 */
+        if (o.nick && o.nick !== '好友') ex.nick = o.nick;
+        if (av) ex.avatar = av;
+      }
+      return ex;
+    }
+    var row = {
+      nick: o.nick || '好友', avatar: av,
       stars: v.stars, cleared: v.cleared, streak: v.streak, weekStars: v.weekStars,
-      me: false
-    });
+      me: !!isMe
+    };
+    seen[key] = row;
+    if (av) avIndex[av] = row;
+    out.push(row);
+    return row;
   }
-  /* 自己：主域带过来（好友列表里没有自己） */
+  var i, f;
+  for (i = 0; i < friends.length; i++) {
+    f = friends[i] || {};
+    /* 官方文档字段写的是 nickName，真机回的是 nickname —— 两个都收，
+     * 少一个就整列变成「好友」，好友榜看起来像"没读到"。 */
+    add({ openid: f.openid || f.openId, nick: f.nickname || f.nickName || '好友',
+      avatar: f.avatarUrl || '' }, pick(f), false);
+  }
+  /* 自己：主域带过来（多数情况下好友列表里没有自己；有的话就在上面那条上就地升级） */
   if (cfg.me && cfg.me.nick) {
-    out.push({
-      nick: cfg.me.nick, avatar: cfg.me.avatar || '',
-      stars: Math.max(0, num(cfg.me.stars)),
-      cleared: Math.max(0, num(cfg.me.cleared)),
-      streak: Math.max(0, num(cfg.me.streak)),
-      weekStars: Math.max(0, num(cfg.me.weekStars)),
-      me: true
-    });
+    add({ openid: cfg.me.openid, nick: cfg.me.nick, avatar: cfg.me.avatar || '' },
+      { stars: Math.max(0, num(cfg.me.stars)),
+        cleared: Math.max(0, num(cfg.me.cleared)),
+        streak: Math.max(0, num(cfg.me.streak)),
+        weekStars: Math.max(0, num(cfg.me.weekStars)) }, true);
   }
   /* v0.65：星数优先（与全服榜同口径），再通关数、再连胜、最后昵称；
    * 同分时自己排前面一点点 —— 不是作弊，同分本来就是并列。 */

@@ -78,6 +78,18 @@
       { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: 0, cleared: 0, streak: 0, weekStars: 0 }) }] }
   ];
 
+  /* v0.128：复现「好友榜出现两个一样的人」。
+   *   ?dup=1  好友数据里带着自己（一样昵称/一样成绩，最贴近用户截图）
+   *   ?dup=2  再叠一层「同一个 openid 被关系链接口返回两次」
+   * 修好之后两种都应该只留一行。 */
+  if (q.get('dup')) {
+    var dupRow = { openid: 'o_self', nickname: 'Leonis', avatarUrl: '', KVDataList: [
+      { key: 'tangram_v2', value: JSON.stringify({ v: 2, stars: +(q.get('me') || 0),
+        cleared: 88, streak: 3, weekStars: 0 }) }] };
+    window.__FAKE_FRIENDS.push(dupRow);
+    if (q.get('dup') === '2') window.__FAKE_FRIENDS.push(dupRow);
+  }
+
   window.__send = function (m) { for (var i = 0; i < msgCbs.length; i++) msgCbs[i](m); };
   window.__K = K;
   window.__shared = shared;

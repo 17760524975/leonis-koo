@@ -10274,9 +10274,14 @@
       var st = myStats();
       if (tab === 2) {
         var wk = weekStats();
-        return { v: Math.max(wk.stars, state.rankMeta.weekStars || 0), v2: st.streak };
+        /* v0.128：三键口径必须和云函数 TAB_SPEC[2] 一字不差（v 周星 / v2 周关 / v3 连胜）。
+         * 旧版这里把连胜塞进 v2、周关塞进 v3 —— 云端回包是反过来的（v2 周关、v3 连胜），
+         * 于是「有云端数据」和「没云端数据」时同一张卡会读出两个数（用户 12/11 截图：
+         * 行里「本周 1 关 · 连胜 7」、卡上「连胜 1」）。 */
+        return { v: Math.max(wk.stars, state.rankMeta.weekStars || 0),
+          v2: wk.cleared, v3: st.streak };
       }
-      return { v: st.stars, v2: st.cleared };
+      return { v: st.stars, v2: st.cleared, v3: 0 };
     }
     function rankSubText(tab, item) {
       /* v0.123：与云函数 TAB_SPEC[2] 的排序键一致（周星↓ 周通关↓ 连胜↓），
@@ -10328,7 +10333,7 @@
           n: (mc && mc.nick) || meNick(),
           v: (mc && mc.v !== undefined) ? num(mc.v) : pv.v,
           v2: (mc && mc.v2 !== undefined) ? num(mc.v2) : pv.v2,
-          v3: (mc && mc.v3 !== undefined) ? num(mc.v3) : (tab === 2 ? weekStats().cleared : 0),
+          v3: (mc && mc.v3 !== undefined) ? num(mc.v3) : pv.v3,
           c: COL.gold, a: meAvatarUrl(), me: true
         };
         rank = (mc && mc.rank) || (list.length + 1);
@@ -10542,8 +10547,11 @@
       var nX = x0 + (MR.nameX == null ? 156 : MR.nameX);
       textFit(d.mine.n, nX, bCy, MR.nameSize || 24, ink, 'left', '700',
         w - (MR.nameX == null ? 156 : MR.nameX) - (MR.namePadR || 180));
-      /* 右侧主值：v0.107 五角星换统一美术图标（和榜单行同一颗） */
-      var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
+      /* 右侧主值：v0.107 五角星换统一美术图标（和榜单行同一颗）
+       * v0.128：本周榜这里的连胜必须读 **v3**（与列表行 rankSubText 同一个字段）。
+       * 旧版读 v2 —— 云端回包里 v2 是「本周通关数」，所以行里写着「连胜 7」、
+       * 卡上写着「连胜 1」，同一个数被贴了两个标签（用户 12/11 截图第二条）。 */
+      var val = tab === 2 ? ('连胜 ' + (d.mine.v3 || 0)) : ((d.mine.v2 || 0) + ' 关');
       var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - (MR.valRight || 24);
       var starR = MR.starR || 14, vSize = MR.valSize || 22;
       ctx.font = font(vSize, '700');
