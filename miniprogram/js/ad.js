@@ -39,7 +39,10 @@ function unitOf(kind) {
   var r = RW(), m = r.units || {};
   return m[kind] || r.unitId || '';
 }
-function supported() { return !!wx.createRewardedVideoAd; }
+/* wx 在个别环境（Node 里跑验收、或极端降级）可能不存在 —— 用 typeof 判，不裸读全局。 */
+function supported() {
+  try { return typeof wx !== 'undefined' && !!wx.createRewardedVideoAd; } catch (e) { return false; }
+}
 
 /* 错误码 → 人话。微信文档：1004 无合适的广告 / 1005 组件审核中 /
  * 1006 组件被驳回 / 1007 组件被封禁 / 1008 广告单元已关闭 / 2001 无网络。 */
