@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.126',
+    version: 'v0.127',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -977,6 +977,10 @@
        * 想在本机看版式：把 useMock 改 true，或 preview 里带 ?mockrank=1。 */
       useMock: false,
       topN: 20,
+      /* v0.127：云榜请求的看门狗（毫秒）。真机上 callFunction 偶发「success / fail
+       * 都不走」，没有超时就会永远停在空白。6 秒够慢网跑完一轮冷启动 + 查询，
+       * 又不会让玩家对着空列表干等到放弃。 */
+      fetchTimeout: 6000,
       /* v0.65 版式（设计坐标 750×1624，主域与开放数据域共用同一组数）
        *   x/w 为卡片内的行宽，top 为第一行中心，step 行距，rowH 行高，
        *   rows 可视行数，h 整块列表高度（= rows × step，开放数据域画布尺寸） */
@@ -1036,7 +1040,26 @@
       info: { x: 92, w: 566, h: 42, y: 446, size: 20 },
       tabsY: 495,
       /* 「我的名次」常驻卡：不顶掉第 7 行，永远单独一条 */
-      mine: { x: 92, w: 566, h: 110, y: 1140 },
+      mine: { x: 92, w: 566, h: 110, y: 1140,
+        /* v0.127：这张卡的**卡内几何也成了单一源**。
+         * 原因：好友榜这张「我的名次」卡改由开放数据域画（只有子域知道我在好友里第几，
+         * 主域拿不到），两边各抄一套数字必然漂移 —— 和 v0.123 的行版式同一个坑。
+         * 主域 renderMyRankCard 与子域 drawMineCard 都读这一组数，
+         * 子域那份由 tools/gen_odc_layout.js 生成。
+         *   badgeCx/badgeDy/badgeR  名次徽标圆心（相对卡片左上 / 卡片中心）
+         *   medalMax/medalH         奖牌宽高上限（按图长宽比缩放）
+         *   avaCx/avaR              头像中心与半边长
+         *   nameX/nameSize/namePadR 昵称起点、字号、右侧留给星数的宽度
+         *   valRight/valSize/starR  星数右边界、字号、星图标半径
+         *   hintX/hintDy/hintSize   底下一行规则说明 */
+        row: {
+          badgeCx: 44, badgeDy: -20, badgeR: 24, badgeSize: 22,
+          medalMax: 64, medalH: 58,
+          avaCx: 112, avaR: 30, nameX: 156, nameSize: 24, namePadR: 180,
+          valRight: 24, valSize: 22, starR: 14,
+          hintX: 24, hintDy: 30, hintSize: 18,
+          radius: 20, borderA: 0.35
+        } },
       foot: { y: 1252, size: 18 },
       close: { y: 1260, r: 38 },
       /* 好友榜页脚提示（真机走开放数据域时显示在列表下方） */
@@ -1046,7 +1069,14 @@
        * 溢出到卡片上，子域画在画布上就会被画布左边界切掉。所以画布左边留 16，
        * 贴图时也往左让 16 —— 两边坐标仍然 1:1，一个像素都不缩放。
        * 开放数据域读不到 config，那边还抄了一份默认值（verify_v121 断言相等）。 */
-      friend: { pad: 16 },
+      friend: { pad: 16,
+        /* v0.127：好友榜的「我的名次」卡由开放数据域一起画（它知道我的真实名次，
+         * 前三名能用对应奖牌；主域拿不到名次）。true 时主域不再重复画那张卡，
+         * 贴图高度也加上 mine.h。 */
+        card: true,
+        /* 好友榜「我的名次」卡底下的说明 —— 主域和开放数据域各画一半
+         * （卡由子域画），文案放在这里，两边读同一句。 */
+        cardHint: '好友榜 · 按总星数排 · 通关的好友才会出现' },
       /* mock 只在 useMock / ?mockrank=1 时用，量级按真实分布给：
        * 满星上限 93 关 × 3 = 279（当前 67 关 × 3 = 201） */
       mock: {

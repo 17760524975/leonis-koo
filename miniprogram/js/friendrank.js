@@ -79,6 +79,9 @@ function createFriend() {
           type: 'show',
           w: Math.round(opt.w || 566),
           h: Math.round(opt.h || 532),
+          /* v0.127：视口下面还有一张「我的名次」卡（含我的名次奖牌）要子域画。
+           * 主域拿不到我的名次，只能由子域画 —— 高度一并告诉它。 */
+          card: Math.max(0, Math.min(200, Math.round(opt.card || 0))),
           k: Math.max(1, Math.min(3, opt.k || 2)),
           /* v0.121：画布左侧出血（装 1 号奖牌的外沿）。不传时子域按 16 兜底，
            * 两边必须同一个数，否则整个列表会横移。 */

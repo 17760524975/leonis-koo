@@ -51,6 +51,10 @@ function build() {
   const tier = (R.starTier && (R.starTier[0] || R.starTier['0'])) || [200, 100, 40];
   const ink = R.starInk || ['#95580B', '#5E6A78', '#96522A', '#77654E'];
   const pad = (R.friend && R.friend.pad) || 0;
+  /* v0.127：好友榜「我的名次」卡改成子域画（只有子域知道我在好友里第几），
+   * 卡内几何同样从 config 生成 —— 主域 renderMyRankCard 读同一组数。 */
+  const mine = R.mine || {};
+  const cardHint = (R.friend && R.friend.cardHint) || '';
   /* 字体族也要同一串 —— 主域 font() 用的是 C.FONT.body，
    * 子域原来自己写了一份（少了 "Heiti SC" 这一档），字宽细差一点，
    * 「两榜看起来不一样」有一部分就是字导致的。 */
@@ -72,6 +76,8 @@ function build() {
     starTier: tier,
     starInk: ink,
     bar: { x: bar.x, w: bar.w, pad: bar.pad },
+    mine: { h: mine.h, row: mine.row || {} },
+    cardHint: cardHint,
     font: fam
   };
 
@@ -84,6 +90,7 @@ function build() {
     'var ROWR = LAYOUT.row;',
     'var TIER = LAYOUT.starTier;',
     'var STAR_BOX = LAYOUT.row.starBox;',
+    'var MINE = LAYOUT.mine;',        // v0.127：「我的名次」卡（子域负责画）
     END
   ].join('\n');
 

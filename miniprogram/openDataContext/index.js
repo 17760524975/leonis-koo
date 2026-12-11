@@ -67,6 +67,31 @@ var LAYOUT = {
     "w": 6,
     "pad": 4
   },
+  "mine": {
+    "h": 110,
+    "row": {
+      "badgeCx": 44,
+      "badgeDy": -20,
+      "badgeR": 24,
+      "badgeSize": 22,
+      "medalMax": 64,
+      "medalH": 58,
+      "avaCx": 112,
+      "avaR": 30,
+      "nameX": 156,
+      "nameSize": 24,
+      "namePadR": 180,
+      "valRight": 24,
+      "valSize": 22,
+      "starR": 14,
+      "hintX": 24,
+      "hintDy": 30,
+      "hintSize": 18,
+      "radius": 20,
+      "borderA": 0.35
+    }
+  },
+  "cardHint": "好友榜 · 按总星数排 · 通关的好友才会出现",
   "font": "\"PingFang SC\",\"Heiti SC\",\"Microsoft YaHei\",\"Noto Sans CJK SC\",\"Source Han Sans SC\",\"Hiragino Sans GB\",sans-serif"
 };
 
@@ -75,6 +100,7 @@ var L = { w: LAYOUT.w, h: LAYOUT.h, rowH: LAYOUT.rowH, step: LAYOUT.step, rows: 
 var ROWR = LAYOUT.row;
 var TIER = LAYOUT.starTier;
 var STAR_BOX = LAYOUT.row.starBox;
+var MINE = LAYOUT.mine;
 /* ==== LAYOUT:END ==== */
 
 /* 与 config.COLORS 对齐的一小份配色（主域每次 show 都会带 pal 过来覆盖，
@@ -152,7 +178,10 @@ function why(e) {
 /* v0.122：sx / sy = 「设计 px → 画布像素」的真实比例，由 sizeCanvas 按读回的
  * 画布尺寸算出来（不再是固定的 cfg.k）。两者不等时画布内部会变形，
  * 但主域按「整块画布 → 请求矩形」贴图，正好抵消，最终仍然是 1:1。 */
-var cfg = { w: L.w, h: L.h, k: 2, pad: 16, sx: 2, sy: 2, me: null, scrollY: 0 };
+var cfg = { w: L.w, h: L.h, k: 2, pad: 16, sx: 2, sy: 2, me: null, scrollY: 0,
+  /* v0.127：视口下面那张「我的名次」卡的高度（主域在 show 里给，0 = 不画）。
+   * 画布总高 = h + card；滚动、裁剪、滚动条都仍然只用 h。 */
+  card: 0 };
 var rows = [];            // [{nick, avatar, stars, cleared, streak, weekStars, me}]
 var state = 'init';       // init | loading | ready | error
 var errMsg = '';
@@ -164,10 +193,22 @@ var imgs = {};            // url -> Image（加载完重画）
  * 圆心在行内 56 处 → 左缘落在行外 −10 —— 主域画的时候可以溢出到卡片上，
  * 子域画在画布上就会被画布左边界切掉（用户截图里 1 号奖牌少了一角）。
  * 所以画布左右各留 pad，主域贴图时按 (V.x - pad, V.w + pad) 贴，坐标仍然 1:1。 */
+var cvRO = false;          // v0.127：画布是否只读（赋值被平台忽略）—— 只试一次
 function sizeCanvas() {
-  var W = cfg.w + cfg.pad, H = cfg.h;
+  var W = cfg.w + cfg.pad, H = cfg.h + (cfg.card | 0);
   var wantW = Math.round(W * cfg.k), wantH = Math.round(H * cfg.k);
-  if (sc.width !== wantW || sc.height !== wantH) { sc.width = wantW; sc.height = wantH; }
+  /* v0.127：**只赋值一次，认不出就认输**。
+   * 开发者工具 / 部分基础库的 sharedCanvas 是只读的：赋值被静默忽略，
+   * 于是 `sc.width !== wantW` 永远成立 —— 旧版每帧都会再赋一次，
+   * 控制台被「Cannot assign to read only canvas」刷屏（每次都带一条
+   * RangeError 堆栈），模拟器卡到页签点不动。用户 12/11 的「很卡」里，
+   * 这一条在 devtools 上占很大比重。
+   * 试一次不生效就记下只读，之后按画布**真实尺寸**铺满（几何仍然 1:1，
+   * 只是清晰度只能跟着平台给的尺寸走）。 */
+  if (!cvRO && (sc.width !== wantW || sc.height !== wantH)) {
+    try { sc.width = wantW; sc.height = wantH; } catch (e) { cvRO = true; }
+    if (sc.width !== wantW || sc.height !== wantH) cvRO = true;
+  }
   /* v0.122（真机「排名被放大了」的根因）：
    * 原来这里按 cfg.k 设变换 —— 也就是**相信画布一定是我们请求的那个尺寸**。
    * 真机实测不是：有些基础库会把 sharedCanvas 改成别的尺寸（跟着主画布的比例走），
@@ -460,6 +501,11 @@ function draw() {
   ctx.clearRect(0, 0, sc.width, sc.height);
   ctx.restore();
 
+  /* v0.127：「我的名次」卡不受加载态影响 —— 星数 / 昵称来自主域随 show 送来的
+   * cfg.me，不依赖好友列表。先画它，读好友数据时下面也不会空着一块；
+   * 加载 / 读不到时列表区留白，卡上仍然是「我 + 我的星数」。 */
+  drawMineCard();
+
   if (state === 'loading' || state === 'init') {
     /* v0.124：加载中不留任何占位文案（用户要求删掉「预测试页面」）。
      * 上面已经清过屏，这里直接返回就是一整块干净的留白 ——
@@ -588,6 +634,88 @@ function scrollBar() {
   ctx.restore();
 }
 
+/* ---------------- v0.127「我的名次」卡 ----------------
+ * 用户 12/11：「好友榜这里也应该用对应的奖牌图标」——圈的是列表下面那张卡上的「我」。
+ *
+ * 这张卡以前由主域画，主域只知道自己的星数、**不知道自己在好友里第几**
+ *（子域不能向主域发消息，这条限制 v0.120 已经确认过），所以前三名也只能画一个
+ * 「我」字圆牌。现在整张卡交给子域：它手里有完整好友列表 + 自己，名次算得出来，
+ * 第 1/2/3 名就能用 ic_medal1..3，和上面三行是同一套奖牌、同一组几何
+ *（卡内尺寸由 tools/gen_odc_layout.js 从 config.RANK.mine.row 生成）。
+ *
+ * 画在列表视口下方（y = cfg.h 起），不参与滚动；主域贴图时高度会加上 card。 */
+function drawMineCard() {
+  var M = MINE && MINE.row;
+  if (!M || !(cfg.card > 0)) return;
+  /* 卡从视口底再往下让出 gap（主域 RANK.view 底与卡顶之间那 12px 空隙）——
+   * 画布高度 = 视口 + gap + 卡高，主域按同一高度贴图，三榜的卡就在同一条线上。 */
+  var gap = Math.max(0, (cfg.card | 0) - (MINE.h | 0));
+  var y0 = cfg.h + gap, ch = MINE.h, w = cfg.w, cy = y0 + ch / 2;
+  /* 卡底 + 金边（与主域 renderMyRankCard 同一组数） */
+  ctx.save();
+  rr(0, y0, w, ch, M.radius);
+  ctx.fillStyle = K.me;
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = rgba(K.gold, M.borderA);
+  ctx.stroke();
+  ctx.restore();
+
+  /* 我在好友里第几：rows 已经按星数排过，me 那一条的下标 +1 */
+  var myRank = 0, me = null;
+  for (var i = 0; i < rows.length; i++) {
+    if (rows[i].me) { myRank = i + 1; me = rows[i]; break; }
+  }
+  var stars = me ? me.stars : (cfg.me ? num(cfg.me.stars) : 0);
+  var cleared = me ? me.cleared : (cfg.me ? num(cfg.me.cleared) : 0);
+  var nick = (me && me.nick) || (cfg.me && cfg.me.nick) || '我';
+  var ava = (me && me.avatar) || (cfg.me && cfg.me.avatar) || '';
+
+  /* 名次徽标：前三名用对应奖牌（这就是用户要的「对应的奖牌图标」） */
+  var bx = M.badgeCx, by = cy + M.badgeDy;
+  var mi = (myRank >= 1 && myRank <= 3) ? ART['ic_medal' + myRank] : null;
+  if (mi && mi.width) {
+    var ratio = mi.width / mi.height;
+    var mw = Math.min(M.medalH * ratio, M.medalMax), mh = mw / ratio;
+    ctx.save();
+    try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
+    try { ctx.drawImage(mi, bx - mw / 2, by - mh / 2, mw, mh); } catch (e1) {}
+    ctx.restore();
+  } else if (myRank > 0) {
+    ctx.beginPath();
+    ctx.arc(bx, by, M.badgeR, 0, Math.PI * 2);
+    ctx.fillStyle = K.gold;
+    ctx.fill();
+    text(myRank > 99 ? '99+' : String(myRank), bx, by + 1, myRank > 99 ? 16 : M.badgeSize,
+      '#FFFFFF', 'center', '700');
+  }
+  /* 名次还没算出来（好友数据还没回来 / 读不到）→ **什么都不画**。
+   * 旧版这里画一个「我」字圆牌，等数据回来再换成奖牌 —— 每打开一次都要闪一下，
+   * 而且那枚圆牌本身就在误导（玩家以为「我」就是名次）。空着比画错好。 */
+
+  drawAvatar(ava, M.avaCx, by, M.avaR, nick, K.gold);
+  text(fit(nick, w - M.nameX - M.namePadR, M.nameSize, '700'),
+    M.nameX, by, M.nameSize, K.meText, 'left');
+
+  /* 右侧：星图标 + 「星数 · 通关数」（与主域同一公式） */
+  var vTxt = stars + ' · ' + cleared + ' 关', vRight = w - M.valRight;
+  ctx.save();
+  ctx.font = '700 ' + M.valSize + 'px ' + LAYOUT.font;
+  var vw = ctx.measureText(vTxt).width;
+  ctx.restore();
+  var side = M.starR * STAR_BOX, sx0 = vRight - vw - M.starR * 2.2 - 6;
+  var si = ART[starKey(stars)];
+  try {
+    if (si && si.width) ctx.drawImage(si, sx0 - side / 2, by - side / 2, side, side);
+    else vstar(sx0, by, M.starR, K.gold);
+  } catch (e2) {}
+  text(vTxt, vRight, by + 1, M.valSize, starInk(stars), 'right', '700');
+
+  /* 底下一行规则说明（与主域 rankCardHint 同一句，从 config 生成过来） */
+  text(fit(LAYOUT.cardHint, w - M.hintX * 2, M.hintSize, '400'),
+    M.hintX, cy + M.hintDy, M.hintSize, K.sub, 'left');
+}
+
 /* ---------------- 消息 ---------------- */
 wx.onMessage(function (msg) {
   if (!msg) return;
@@ -614,6 +742,8 @@ wx.onMessage(function (msg) {
   if (msg.type !== 'show') return;
   cfg.w = Math.max(200, Math.round(msg.w || L.w));
   cfg.h = Math.max(200, Math.round(msg.h || L.h));
+  /* v0.127：视口下面那张「我的名次」卡的高度（主域 = config.RANK.mine.h） */
+  cfg.card = Math.max(0, Math.min(200, Math.round(msg.card || 0)));
   /* v0.122：取整 —— 小数倍会让画布尺寸每帧微变，每帧重新 width 赋值等于每帧清屏重设变换，
    * 画面会闪；1.13 这种倍率也不会比 1 倍更清楚。 */
   cfg.k = Math.max(1, Math.min(3, Math.round(msg.k || 2)));

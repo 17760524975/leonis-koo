@@ -7,7 +7,8 @@
 <style>
   html,body{margin:0;padding:0;background:#F6F3EE;}
   #wrap{width:566px;}
-  canvas{display:block;width:566px;height:557px;}
+  /* v0.127：视口 557 + gap 12 + 「我的名次」卡 110 = 679 */
+  canvas{display:block;width:566px;height:679px;}
 </style>
 </head>
 <body>
@@ -29,7 +30,7 @@
   var K = +(q.get('k') || 2);
 
   var shared = document.createElement('canvas');
-  shared.width = (566 + 16) * K; shared.height = 557 * K;
+  shared.width = (566 + 16) * K; shared.height = (557 + 122) * K;
   var sctx = shared.getContext('2d');
 
   var msgCbs = [];
@@ -90,7 +91,7 @@
   var q = new URLSearchParams(location.search);
   var out = document.getElementById('out');
   var K = window.__K;
-  out.width = (566 + 16) * K; out.height = 557 * K;
+  out.width = (566 + 16) * K; out.height = (557 + 122) * K;
   var ctx = out.getContext('2d');
 
   window.__ready = false;
@@ -103,14 +104,15 @@
 
   window.__show = function () {
     window.__send({
-      type: 'show', w: 566, h: 557, k: K, scrollY: 0, pad: 16,
+      type: 'show', w: 566, h: 557, k: K, scrollY: 0, pad: 16, card: 122,
       pal: {
         text: '#2C3A4B', sub: '#7A8A9C', rowBg: 'rgba(246,243,238,0.95)',
         rowText: '#2C3A4B', rowSub: '#4E5E72', me: '#FDE7DF', meText: '#E2624A',
         gold: '#FFB93D', line: '#E3E9F2',
         ink0: '#95580B', ink1: '#5E6A78', ink2: '#96522A', ink3: '#77654E'
       },
-      me: { nick: 'Leonis', avatar: '', cleared: 88, stars: 0, weekStars: 0, streak: 3 }
+      me: { nick: 'Leonis', avatar: '', cleared: 88, weekStars: 0, streak: 3,
+        stars: +(q.get('me') || 0) }
     });
     var n = 0;
     var iv = setInterval(function () {

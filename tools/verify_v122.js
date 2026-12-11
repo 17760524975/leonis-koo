@@ -149,7 +149,7 @@ console.log('== 1. 画布尺寸被改写时不再变形 ==');
     /rr\(0, y - L\.rowH \/ 2, cfg\.w, L\.rowH, ROWR\.radius\)/.test(SUB));
   check('子域源码按读回尺寸算 sx / sy', /cfg\.sx = aw \/ W/.test(SUB) && /cfg\.sy = ah \/ H/.test(SUB));
   check('主域把整块画布贴进请求矩形（两个缩放互相抵消）',
-    /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(CORE));
+    /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
   check('k 取整（避免小数尺寸每帧重设画布）',
     /Math\.min\(3, Math\.round\(k\)\)/.test(CORE) && /Math\.round\(msg\.k \|\| 2\)/.test(SUB));
 }

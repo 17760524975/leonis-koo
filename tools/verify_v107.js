@@ -75,7 +75,7 @@ check('主域 rankRow 用奖牌图、数字已降级为兜底',
 check('开放数据域也用奖牌图', /ART\['ic_medal' \+ \(i \+ 1\)\]/.test(odcSrc));
 check('榜单行不再用文字 ★ 作主值',
   !/text\('★' \+ item\.v/.test(coreSrc) && /drawStar\(vRight - vw/.test(coreSrc));
-check('我的名次卡星也换图标', /drawStar\(vRight - vw - starR \* 2\.2 - 6, cy - 20/.test(coreSrc));
+check('我的名次卡星也换图标', /drawStar\(vRight - vw - starR \* 2\.2 - 6, bCy \+ 1/.test(coreSrc));
 /* v0.120：图标 key 改成 starKey()（恒金星，0 星才灰），文字 ★ 仍只作兜底 */
 check('开放数据域星也换图标（文字 ★ 仅作加载失败兜底）',
   /var si = ART\[starKey\(it\.stars\)\]/.test(odcSrc) &&
@@ -113,7 +113,7 @@ check('贴图不再等回执（画完首帧就贴，80ms 门闩）',
   !/var drawn = fi &&/.test(coreSrc) &&
   /state\.friendT && waited > 80/.test(coreSrc) &&
   /* v0.121：左边多出 C.RANK.friend.pad 的出血（装 1 号奖牌外沿），贴图按 1:1 让出来 */
-  /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(coreSrc));
+  /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(coreSrc));
 /* v0.124：用户要求删掉好友榜/本周榜的加载占位页 —— 真机上「子域还没画出首帧」
  * 这一小段不再写任何字，主域也不会掉进浏览器预览的兜底文案。 */
 check('加载中不再画占位（无「正在读取好友榜」）',

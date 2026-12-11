@@ -21,7 +21,7 @@ const r = spawnSync(EDGE, [
   '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-extensions',
   '--no-first-run', '--hide-scrollbars', '--force-device-scale-factor=2',
   '--virtual-time-budget=3000',
-  '--window-size=566,557',
+  '--window-size=566,679',
   '--screenshot=' + dst,
   fileUrl(PAGE)
 ], { encoding: 'utf8', timeout: 60000 });

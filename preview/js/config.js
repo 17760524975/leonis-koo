@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.126',
+version: 'v0.127',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -337,6 +337,7 @@ tabs: ['全国榜', '好友榜', '本周榜'],
 unit: ['★', '★', '★'],
 useMock: false,
 topN: 20,
+fetchTimeout: 6000,
 list: { x: 92, w: 566, top: 632, step: 152, rowH: 136, rows: 4, h: 608,
 row: {
 rankCx: 56, avaCx: 150, nameX: 196, avaR: 34, medalH: 96,
@@ -355,11 +356,21 @@ card: { w: 660, h: 1000, cy: 812 },
 title: { y: 388, size: 40 },
 info: { x: 92, w: 566, h: 42, y: 446, size: 20 },
 tabsY: 495,
-mine: { x: 92, w: 566, h: 110, y: 1140 },
+mine: { x: 92, w: 566, h: 110, y: 1140,
+row: {
+badgeCx: 44, badgeDy: -20, badgeR: 24, badgeSize: 22,
+medalMax: 64, medalH: 58,
+avaCx: 112, avaR: 30, nameX: 156, nameSize: 24, namePadR: 180,
+valRight: 24, valSize: 22, starR: 14,
+hintX: 24, hintDy: 30, hintSize: 18,
+radius: 20, borderA: 0.35
+} },
 foot: { y: 1252, size: 18 },
 close: { y: 1260, r: 38 },
 friendNote: '好友榜只显示已授权微信好友 · 数据来自微信关系链',
-friend: { pad: 16 },
+friend: { pad: 16,
+card: true,
+cardHint: '好友榜 · 按总星数排 · 通关的好友才会出现' },
 mock: {
 0: [
 { n: '废的柴', v: 268, v2: 93, c: '#FF8A5B' },

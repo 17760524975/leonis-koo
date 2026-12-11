@@ -273,6 +273,8 @@ rankFetchAt: 0,
 rankNote: '',
 weekHealed: false,
 rankSeq: 0,
+rankInflight: null,
+rankWaitFrom: 0,
 rankMeta: { nextResetAt: 0, weekKey: '', weekStars: 0, weekCleared: 0 },
 friendRankInfo: null,
 rankTickAt: 0,
@@ -995,15 +997,28 @@ return tab === 2 ? ('2:' + (state.rankMeta.weekKey || 'na')) : String(tab);
 }
 function cloudRank(tab, force) {
 if (!cloudOn()) { state.rankLoading = false; return; }
-state.rankFetchAt = Date.now();
+var now = Date.now(), f = state.rankInflight;
+if (f && f.tab === tab && now - f.at < 800) {
+state.rankLoading = true;
+state.rankWaitFrom = f.at;
+if (state.rankTab === tab) state.rankErr = '';
+return;
+}
+state.rankFetchAt = now;
 var seq = ++state.rankSeq, ck = rankCacheKey(tab);
 state.rankLoading = true;
+state.rankWaitFrom = now;
 if (state.rankTab === tab) state.rankErr = '';
-CLOUD.rank(tab, function (err, res) {
+state.rankInflight = { tab: tab, seq: seq, at: now };
+var done = false;
+function settle(err, res) {
+if (done) return;
+done = true;
 if (seq !== state.rankSeq) {
 if (!err && res && !state.rankCache[ck]) state.rankCache[ck] = res;
 return;
 }
+state.rankInflight = null;
 state.rankLoading = false;
 if (err) {
 if (state.rankTab === tab) {
@@ -1039,7 +1054,13 @@ else delete state.rankCache[rankCacheKey(2)];
 }
 state.dirty = true;
 if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
-});
+}
+CLOUD.rank(tab, settle);
+try {
+var wd = setTimeout(function () { settle({ msg: '请求超时，点「重新加载」再试' }); },
+(C.RANK && C.RANK.fetchTimeout) || 6000);
+if (wd && wd.unref) wd.unref();
+} catch (e3) { }
 }
 function selectRankTab(tab, force) {
 state.rankTab = tab;
@@ -1076,7 +1097,7 @@ var fs = friendStats();
 var PAD = (C.RANK.friend && C.RANK.friend.pad) || 0;
 try {
 env.friend.show({
-w: L.w, h: V.h, k: k, scrollY: 0, pad: PAD,
+w: L.w, h: V.h, card: friendCardH(), k: k, scrollY: 0, pad: PAD,
 reload: !!force,
 pal: {
 text: COL.text, sub: COL.textSub, rowBg: COL.surface,
@@ -7525,6 +7546,14 @@ drawStar(vRight - vw - starR * 2.2 - 8, y, starR, true, 1, false,
 starTierKey(item.v, tab), COL.starOn);
 text(vTxt, vRight, y + 1, valSize, vInk || valInk, 'right', '700');
 }
+function friendCardH() {
+var F = C.RANK.friend || {}, M = C.RANK.mine || {};
+if (!F.card || C.RANK.useMock) return 0;
+var V = rankView();
+var top = (M.y || 0) - (M.h || 0) / 2;
+var gap = Math.max(0, Math.round(top - (V.y + V.h)));
+return gap + (M.h | 0);
+}
 function renderFriendRank(d, ry) {
 var L = C.RANK.list, V = rankView(), img = null;
 var waited = state.friendT ? (Date.now() - state.friendT) : 0;
@@ -7533,7 +7562,8 @@ try { img = env.friend.image(); } catch (e) { img = null; }
 }
 if (img) {
 var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
+try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
+ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h + friendCardH());
 return;
 }
 if (friendOn()) {
@@ -7563,42 +7593,52 @@ return '距重置 ' + mm + '分 ' + ss + '秒';
 }
 function renderMyRankCard(d) {
 var M = C.RANK.mine, x0 = M.x, w = M.w, h = M.h, cy = M.y, tab = state.rankTab;
+var MR = M.row || {};
 var bg = COL.surfaceHi;
 var ink = inkOnSurface(true, false);
 var sub = inkOnSurface(true, true);
 var valInk = bestInk(bg, COL.card, [COL.accentText, ink]);
-rr(x0, cy - h / 2, w, h, 20);
+rr(x0, cy - h / 2, w, h, MR.radius || 20);
 ctx.fillStyle = bg; ctx.fill();
-ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.35); ctx.stroke();
+ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', MR.borderA == null ? 0.35 : MR.borderA); ctx.stroke();
 var rk = d.rank || 0;
 var medal = (rk >= 1 && rk <= 3) ? (env.images && env.images['ic_medal' + rk]) : null;
+var bCx = x0 + (MR.badgeCx == null ? 44 : MR.badgeCx);
+var bCy = cy + (MR.badgeDy == null ? -20 : MR.badgeDy);
 if (medal) {
 var mratio = medal.width / medal.height;
-var mw = Math.min(58 * mratio, 64), mh = mw / mratio;
-ctx.drawImage(medal, x0 + 44 - mw / 2, cy - 20 - mh / 2, mw, mh);
+var maxW = MR.medalMax || 64, maxH = MR.medalH || 58;
+var mw = Math.min(maxH * mratio, maxW), mh = mw / mratio;
+ctx.drawImage(medal, bCx - mw / 2, bCy - mh / 2, mw, mh);
 } else {
-ctx.beginPath(); ctx.arc(x0 + 42, cy - 20, 24, 0, Math.PI * 2);
+ctx.beginPath(); ctx.arc(bCx, bCy, MR.badgeR || 24, 0, Math.PI * 2);
 ctx.fillStyle = COL.gold; ctx.fill();
 var badge = rk > 99 ? '99+' : (rk ? String(rk) : (tab === 1 ? '我' : '—'));
-text(badge, x0 + 42, cy - 19, rk > 99 ? 16 : 22, COL.btnText, 'center', '700');
+text(badge, bCx, bCy + 1, rk > 99 ? 16 : (MR.badgeSize || 22), COL.btnText, 'center', '700');
 }
-drawAvatar(x0 + 112, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
-textFit(d.mine.n, x0 + 156, cy - 20, 24, ink, 'left', '700', w - 156 - 180);
+drawAvatar(x0 + (MR.avaCx == null ? 112 : MR.avaCx), bCy, MR.avaR || 30,
+d.mine.n, d.mine.a, COL.gold);
+var nX = x0 + (MR.nameX == null ? 156 : MR.nameX);
+textFit(d.mine.n, nX, bCy, MR.nameSize || 24, ink, 'left', '700',
+w - (MR.nameX == null ? 156 : MR.nameX) - (MR.namePadR || 180));
 var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
-var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - 24, starR = 14;
-ctx.font = font(22, '700');
+var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - (MR.valRight || 24);
+var starR = MR.starR || 14, vSize = MR.valSize || 22;
+ctx.font = font(vSize, '700');
 var vw = ctx.measureText ? ctx.measureText(vTxt).width : vTxt.length * 13;
 var mInk = starTierInk(d.mine.v, tab);
-drawStar(vRight - vw - starR * 2.2 - 6, cy - 20, starR, true, 1, false,
+drawStar(vRight - vw - starR * 2.2 - 6, bCy + 1, starR, true, 1, false,
 starTierKey(d.mine.v, tab), COL.starOn);
-text(vTxt, vRight, cy - 19, 22, mInk || valInk, 'right', '700');
-text(rankCardHint(d, tab), x0 + 24, cy + 30, 18, sub, 'left');
+text(vTxt, vRight, bCy + 1, vSize, mInk || valInk, 'right', '700');
+text(rankCardHint(d, tab), x0 + (MR.hintX == null ? 24 : MR.hintX),
+cy + (MR.hintDy == null ? 30 : MR.hintDy), MR.hintSize || 18, sub, 'left');
 }
 function rankCardHint(d, tab) {
 var rows = (C.RANK.list && C.RANK.list.rows) || 4;
 if (tab === 1 && !C.RANK.useMock) {
 if (!friendOn()) return '邀请微信好友一起拼 · 真机上才能读关系链';
-return '好友榜 · 按总星数排 · 通关的好友才会出现';
+return (C.RANK.friend && C.RANK.friend.cardHint) ||
+'好友榜 · 按总星数排 · 通关的好友才会出现';
 }
 if (tab === 2) {
 if (d.empty) return '本周通关即可上榜 · 按星数累计 · 周一 00:00 重置';
@@ -7730,7 +7770,9 @@ ctx.fillRect(V0.x, V0.y + V0.h - 1.5, V0.w, 1.5);
 ctx.restore();
 }
 if (state.rankTab !== 1) rankScrollBar();
+if (!(state.rankTab === 1 && friendOn() && state.friendT && friendCardH() > 0)) {
 renderMyRankCard(d);
+}
 sheetClose(C.RANK.close.y, 'close_rank');
 ctx.restore();
 }

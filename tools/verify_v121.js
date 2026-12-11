@@ -117,9 +117,9 @@ check('画布宽度 = 行宽 + pad（566+16）', run1.sc.width === (566 + 16) * 
 check('config 里的 pad 与子域默认值一致',
   (CFG.RANK.friend && CFG.RANK.friend.pad) === 16, CFG.RANK.friend);
 check('core 贴图时往左让出 pad、宽度加 pad',
-  /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(CORE));
+  /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
 check('core 的 show 消息带上了 pad',
-  /w: L\.w, h: V\.h, k: k, scrollY: 0, pad: PAD/.test(CORE));
+  /w: L\.w, h: V\.h, card: friendCardH\(\), k: k, scrollY: 0, pad: PAD/.test(CORE));
 check('friendrank 把 pad 转发进子域（0..40 夹取）',
   /pad: Math\.max\(0, Math\.min\(40, Math\.round\(opt\.pad \|\| 0\)\)\)/.test(FRIEND));
 

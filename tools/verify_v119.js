@@ -266,16 +266,19 @@ function fakeList(n) {
   check('不再永远停在「正在读取好友榜…」',
     !rec.texts.some(t => /正在读取好友榜/.test(t.s)));
 
-  /* v0.120：回执通道不存在（官方：子域不能向主域发消息），所以常驻卡不再等回执，
-   * 改成写死这一榜的规则 —— 名次拿不到，规则是确定的。 */
+  /* v0.120：回执通道不存在（官方：子域不能向主域发消息），所以常驻卡不再等回执。
+   * v0.127：连这张卡本身都交给子域画了（子域知道我第几，前三名能用对应奖牌），
+   * 主域这里一个字都不画 —— 断言改成「不画」，文案与几何由子域那份验收覆盖。 */
   S.friendRankInfo = null;
   clearRec();
   step(16);
   const hint = rec.texts.filter(t => /好友榜 · 按总星数排/.test(t.s))[0];
-  check('常驻卡写清好友榜口径（不再永远「读取中…」）',
-    !!hint, hint ? hint.s : '缺文案');
+  check('好友榜常驻卡改由子域画（主域不再画规则文案）', !hint, hint ? hint.s : 'ok');
   check('常驻卡不再出现「好友排名读取中…」',
     !rec.texts.some(t => /好友排名读取中/.test(t.s)));
+  const odcSrc0 = fs.readFileSync(path.join(ROOT, 'miniprogram/openDataContext/index.js'), 'utf8');
+  check('规则文案在 config 里、子域读同一句（LAYOUT.cardHint）',
+    /好友榜 · 按总星数排/.test(CFG.RANK.friend.cardHint) && /LAYOUT\.cardHint/.test(odcSrc0));
   /* v0.120：没有回执 → 主域不知道子域是「读取中」还是「读不到」，
    * 所以不给一枚只在 error 时才出现的按钮，改成「点已在的页签 = 主动刷新」。
    * 页签 1 的中心 x = 375、y = RANK.tabsY（0 全服 / 1 好友 / 2 本周 三枚均分）。 */

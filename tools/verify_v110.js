@@ -291,23 +291,38 @@ check('slotTolU 0.35 → 0.22（v0.116 再收一档）',
 section('D. ⑤排行榜常驻卡：奖牌与头像不再重叠');
 {
   const M = CFG.RANK.mine;
+  /* v0.127：卡内几何搬进 RANK.mine.row（子域照它重画一张同样的卡），
+   * 断言改成从配置取数、检结果 —— 常量搬家不该让这条守卫失效。 */
+  const MR = M.row || {};
   const x0 = M.x;
+  const badgeCx = MR.badgeCx == null ? 44 : MR.badgeCx;
+  const avaCx = MR.avaCx == null ? 112 : MR.avaCx;
+  const avaR = MR.avaR || 30;
+  const nameX = MR.nameX == null ? 156 : MR.nameX;
+  const medalMax = MR.medalMax || 64, medalH = MR.medalH || 58;
   /* 三枚奖牌的长宽比（真实资源尺寸） */
   const ratios = [[1, 1.380], [2, 1.333], [3, 0.945]];
   let worst = -1e9;
   ratios.forEach(function (rr) {
-    const mw = Math.min(58 * rr[1], 64);
-    const right = x0 + 44 + mw / 2;
-    const avaLeft = x0 + 112 - 30;
+    const mw = Math.min(medalH * rr[1], medalMax);
+    const right = x0 + badgeCx + mw / 2;
+    const avaLeft = x0 + avaCx - avaR;
     const gap = avaLeft - right;
     if (gap < worst || worst === -1e9) worst = gap;
     check('第 ' + rr[0] + ' 名奖牌右缘与头像左缘至少留 4px', gap >= 4,
       'gap=' + gap.toFixed(1) + 'px（奖牌宽 ' + mw.toFixed(1) + '）');
   });
   check('奖牌按宽度封顶 64（不是固定高 64 算出 88px 宽）',
-    /var mw = Math\.min\(58 \* mratio, 64\), mh = mw \/ mratio;/.test(coreSrc));
-  check('头像右移到 x0 + 112', /drawAvatar\(x0 \+ 112, cy - 20, 30,/.test(coreSrc));
-  check('昵称跟着右移到 x0 + 156', /textFit\(d\.mine\.n, x0 \+ 156,/.test(coreSrc));
+    /var mw = Math\.min\(maxH \* mratio, maxW\), mh = mw \/ mratio;/.test(coreSrc) &&
+    medalMax === 64 && medalH === 58,
+    'medalMax=' + medalMax + ' medalH=' + medalH);
+  check('头像右移到 x0 + 112',
+    /drawAvatar\(x0 \+ \(MR\.avaCx == null \? 112 : MR\.avaCx\), bCy, MR\.avaR \|\| 30,/.test(coreSrc) &&
+    avaCx === 112);
+  check('昵称跟着右移到 x0 + 156',
+    /textFit\(d\.mine\.n, nX, bCy,/.test(coreSrc) &&
+    /var nX = x0 \+ \(MR\.nameX == null \? 156 : MR\.nameX\);/.test(coreSrc) &&
+    nameX === 156);
 }
 
 /* ================================================================

@@ -91,7 +91,7 @@ console.log('\n== 2. 全国榜 / 好友榜 / 本周榜共用 rankRow ==');
     (CORE.match(/function rankRow\(/g) || []).length === 1 &&
     /rankRow\(d\.top\[j\]/.test(CORE));
   check('好友榜不是主域另画（useMock 之外都贴子域画布）',
-    /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(CORE));
+    /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
   check('三榜共用分档上色（starTierInk / starTierKey 各只有一份）',
     (CORE.match(/function starTierInk\(/g) || []).length === 1 &&
     (CORE.match(/function starTierKey\(/g) || []).length === 1);

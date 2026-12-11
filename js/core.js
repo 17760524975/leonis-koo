@@ -405,6 +405,12 @@
       /* v0.122：本周榜「本地有星、云端 0 星」只自愈一次，避免后台没修好时反复补推 */
       weekHealed: false,
       rankSeq: 0,             // 请求序号（只认最后一次发出的请求）
+      /* v0.127：当前在途的榜单请求 {tab, seq, at} 与「这条请求什么时候发的」。
+       * 连点同一个页签时复用它（不再并发第二条 callFunction），
+       * 超时看门狗也靠 at 计时 —— 真机上 callFunction 偶发「success / fail 都不走」，
+       * 旧版就会永远停在空白（用户 12/11：「多切换几次全国榜和本周榜就出不来了」）。 */
+      rankInflight: null,
+      rankWaitFrom: 0,
       /* v0.65：周榜重置时间点（云函数给的毫秒时间戳）与当前周键，
        * 倒计时文案与「跨周自动重拉」都靠它们；拿不到时只是不显示倒计时。 */
       rankMeta: { nextResetAt: 0, weekKey: '', weekStars: 0, weekCleared: 0 },
@@ -1456,17 +1462,37 @@
        * 不做时间窗合流 —— 实测多打一次云函数的代价，远小于「点了没反应」的体感，
        * 而且迟到的响应本来就靠 rankSeq 丢弃。force 只影响好友榜那边要不要跳过
        * 1.5s 频控（子域自己管）。 */
-      state.rankFetchAt = Date.now();
+      var now = Date.now(), f = state.rankInflight;
+      /* v0.127：**连点同一个页签**（800ms 内）不再打第二条云函数。
+       * 旧版每次点击都发一条：云函数冷启动 + 每轮 DB 查询，连点 5 下就是 5 条并发，
+       * 排队越排越久，玩家看到的就是「点一下卡半天」；更糟的是个别回调真机上
+       * 永远不回来，界面直接停在空白（用户 12/11 反馈）。复用同一条在途请求既
+       * 保持「这次点击一定有一次刷新」，又把并发压回 1。 */
+      if (f && f.tab === tab && now - f.at < 800) {
+        state.rankLoading = true;
+        state.rankWaitFrom = f.at;
+        if (state.rankTab === tab) state.rankErr = '';
+        return;
+      }
+      state.rankFetchAt = now;
       var seq = ++state.rankSeq, ck = rankCacheKey(tab);
       state.rankLoading = true;
+      state.rankWaitFrom = now;
       if (state.rankTab === tab) state.rankErr = '';
-      CLOUD.rank(tab, function (err, res) {
+      state.rankInflight = { tab: tab, seq: seq, at: now };
+
+      var done = false;
+      function settle(err, res) {
+        if (done) return;                 // 超时与回调同时到：只认第一条
+        done = true;
         if (seq !== state.rankSeq) {
           /* 用户已经切走：结果只补缓存（且只补空白页签，不覆盖更新的那份），
-           * 下次切回这个页签就能直接看到，不用再等一次网络。 */
+           * 下次切回这个页签就能直接看到，不用再等一次网络。
+           * 在途标记不在这里清 —— 那是更新那条请求的事。 */
           if (!err && res && !state.rankCache[ck]) state.rankCache[ck] = res;
           return;
         }
+        state.rankInflight = null;
         state.rankLoading = false;
         if (err) {
           /* v0.124：切榜时列表已经被清空，失败就**用这个页签自己的缓存兜底**
@@ -1511,7 +1537,18 @@
         }
         state.dirty = true;          // v0.62：榜单异步到达 → 立刻重画
         if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
-      });
+      }
+
+      CLOUD.rank(tab, settle);
+      /* v0.127 看门狗：callFunction 既不走 success 也不走 fail 时（弱网 / 云函数冷启动排队 /
+       * 并发被限流），旧版会永远 rankLoading=true → 列表区一片空白，再点也没用。
+       * 6 秒没有结果就按超时结算：有缓存画缓存，没缓存摆「加载失败 + 重新加载」。 */
+      try {
+        var wd = setTimeout(function () { settle({ msg: '请求超时，点「重新加载」再试' }); },
+          (C.RANK && C.RANK.fetchTimeout) || 6000);
+        /* Node 验收环境：定时器不挡住进程退出（小程序里没有 unref，按需判断） */
+        if (wd && wd.unref) wd.unref();
+      } catch (e3) { /* 沙箱没有 setTimeout：退回旧行为 */ }
     }
 
     /* 切页签：先把缓存摆上去，再后台刷新。好友榜不走云开发（走开放数据域）。
@@ -1578,8 +1615,9 @@
       try {
         env.friend.show({
           /* v0.119：画布高度 = 视口高度（不再是写死的 608）。多出来的 45px 原来
-           * 一直被「我的名次」卡盖着 —— 那一截行永远是半截的，现在裁剪在视口里。 */
-          w: L.w, h: V.h, k: k, scrollY: 0, pad: PAD,
+           * 一直被「我的名次」卡盖着 —— 那一截行永远是半截的，现在裁剪在视口里。
+           * v0.127：card 额外告诉子域「视口下面还有一张卡要你画」（我的名次 + 奖牌） */
+          w: L.w, h: V.h, card: friendCardH(), k: k, scrollY: 0, pad: PAD,
           /* v0.120：force = 右上角 ↻，要求子域跳过 1.5s 冷却重拉 */
           reload: !!force,
           /* v0.47：把当前皮肤的一小组配色一起送进开放数据域。
@@ -10387,6 +10425,18 @@
      *   ③ 好友榜的滚动条 / 可滚距离永远是 0（主域不知道有几行）。
      * 现在全部下放给子域：它自己有 scrollY、自己夹取、自己画滚动条，
      * 主域只做三件事 —— 贴画布、转发手指位移、画一枚 ↻ 强制重拉。 */
+    /* v0.127：好友榜子域画布里「我的名次」卡占的高度（没开就跟列表视口等高）。
+     * = 视口底 → 卡顶之间那段空隙 + 卡高；贴图高度、子域画布高度、
+     * 主域是否重复画卡，三处都读它。空出来的 gap 必须算进去，否则这张卡会
+     * 整体上移 12px，和另外两个榜的卡不在同一条线上。 */
+    function friendCardH() {
+      var F = C.RANK.friend || {}, M = C.RANK.mine || {};
+      if (!F.card || C.RANK.useMock) return 0;
+      var V = rankView();
+      var top = (M.y || 0) - (M.h || 0) / 2;
+      var gap = Math.max(0, Math.round(top - (V.y + V.h)));
+      return gap + (M.h | 0);
+    }
     function renderFriendRank(d, ry) {
       var L = C.RANK.list, V = rankView(), img = null;   // L 给 useMock 分支画行用
       /* 贴图不等回执了，只等子域把第一帧画出来（80ms 够跑完 sizeCanvas + 首帧）。
@@ -10397,9 +10447,12 @@
       }
       if (img) {
         /* v0.121：画布左边多了一段出血（C.RANK.friend.pad），贴的时候要往左让出来，
-         * 否则整块列表会整体右移、行底与常驻卡对不齐。宽高按 1:1 贴，不缩放。 */
+         * 否则整块列表会整体右移、行底与常驻卡对不齐。宽高按 1:1 贴，不缩放。
+         * v0.127：子域画布现在一直画到「我的名次」卡底边（多出 friendCardH()），
+         * 贴图高度同步加上 —— 否则卡片区域会少一截、只露出上半张卡。 */
         var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-        ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
+        try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
+        ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h + friendCardH());
         return;
       }
       if (friendOn()) {
@@ -10442,13 +10495,16 @@
      * 旧版只有「我不在前 7」时才补一行，自己在榜内就看不到名次，也没有"离前 7 差多少"。 */
     function renderMyRankCard(d) {
       var M = C.RANK.mine, x0 = M.x, w = M.w, h = M.h, cy = M.y, tab = state.rankTab;
+      /* v0.127：卡内几何也走 C.RANK.mine.row（子域那份由 gen_odc_layout 生成）——
+       * 好友榜这张卡现在由开放数据域画，两边必须同一组数。 */
+      var MR = M.row || {};
       var bg = COL.surfaceHi;
       var ink = inkOnSurface(true, false);
       var sub = inkOnSurface(true, true);
       var valInk = bestInk(bg, COL.card, [COL.accentText, ink]);
-      rr(x0, cy - h / 2, w, h, 20);
+      rr(x0, cy - h / 2, w, h, MR.radius || 20);
       ctx.fillStyle = bg; ctx.fill();
-      ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', 0.35); ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = hexA(COL.gold || '#FFB93D', MR.borderA == null ? 0.35 : MR.borderA); ctx.stroke();
 
       /* 名次徽标：>99 收敛成 99+；v0.108 前三名改用与榜单同一枚奖牌图，
        * 不再出现「上面是奖牌、底下自己的卡是数字」的割裂。
@@ -10462,35 +10518,46 @@
       var rk = d.rank || 0;
       /* v0.120：好友榜的名次过去靠开放数据域回传（wx.postMessage + 主域 wx.onMessage）。
        * 官方文档写明「开放数据域不能向主域发消息」，那条回执通道从来没通过 ——
-       * 所以好友榜的名次是拿不到的，这里改画「我」，不做假名次。 */
+       * 所以好友榜的名次是拿不到的，这里改画「我」，不做假名次。
+       * v0.127：这条限制的解法不是编一个名次，而是**把这张卡交给子域画** ——
+       * 子域手里有整份好友列表，我第几名它知道，前三名就能用对应奖牌。
+       * 所以 tab=1 时本函数不再被调用（见 renderRank 的守卫）。 */
       var medal = (rk >= 1 && rk <= 3) ? (env.images && env.images['ic_medal' + rk]) : null;
+      var bCx = x0 + (MR.badgeCx == null ? 44 : MR.badgeCx);
+      var bCy = cy + (MR.badgeDy == null ? -20 : MR.badgeDy);
       if (medal) {
         var mratio = medal.width / medal.height;
-        var mw = Math.min(58 * mratio, 64), mh = mw / mratio;
-        ctx.drawImage(medal, x0 + 44 - mw / 2, cy - 20 - mh / 2, mw, mh);
+        var maxW = MR.medalMax || 64, maxH = MR.medalH || 58;
+        var mw = Math.min(maxH * mratio, maxW), mh = mw / mratio;
+        ctx.drawImage(medal, bCx - mw / 2, bCy - mh / 2, mw, mh);
       } else {
-        ctx.beginPath(); ctx.arc(x0 + 42, cy - 20, 24, 0, Math.PI * 2);
+        ctx.beginPath(); ctx.arc(bCx, bCy, MR.badgeR || 24, 0, Math.PI * 2);
         ctx.fillStyle = COL.gold; ctx.fill();
         var badge = rk > 99 ? '99+' : (rk ? String(rk) : (tab === 1 ? '我' : '—'));
-        text(badge, x0 + 42, cy - 19, rk > 99 ? 16 : 22, COL.btnText, 'center', '700');
+        text(badge, bCx, bCy + 1, rk > 99 ? 16 : (MR.badgeSize || 22), COL.btnText, 'center', '700');
       }
       /* 头像 + 昵称（v0.110：头像 x0+100 → x0+112，给左边奖牌让出 6px 空隙） */
-      drawAvatar(x0 + 112, cy - 20, 30, d.mine.n, d.mine.a, COL.gold);
-      textFit(d.mine.n, x0 + 156, cy - 20, 24, ink, 'left', '700', w - 156 - 180);
+      drawAvatar(x0 + (MR.avaCx == null ? 112 : MR.avaCx), bCy, MR.avaR || 30,
+        d.mine.n, d.mine.a, COL.gold);
+      var nX = x0 + (MR.nameX == null ? 156 : MR.nameX);
+      textFit(d.mine.n, nX, bCy, MR.nameSize || 24, ink, 'left', '700',
+        w - (MR.nameX == null ? 156 : MR.nameX) - (MR.namePadR || 180));
       /* 右侧主值：v0.107 五角星换统一美术图标（和榜单行同一颗） */
       var val = tab === 2 ? ('连胜 ' + (d.mine.v2 || 0)) : ((d.mine.v2 || 0) + ' 关');
-      var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - 24, starR = 14;
-      ctx.font = font(22, '700');
+      var vTxt = d.mine.v + ' · ' + val, vRight = x0 + w - (MR.valRight || 24);
+      var starR = MR.starR || 14, vSize = MR.valSize || 22;
+      ctx.font = font(vSize, '700');
       var vw = ctx.measureText ? ctx.measureText(vTxt).width : vTxt.length * 13;
       /* v0.119：常驻卡也按星数分档（分档只看星数，不看名次 ——
        * 自己第 2 名是金星、上面第 3 名是铜星时才不会显得矛盾）。
        * v0.120：只有数字分档，星图标恒金星。 */
       var mInk = starTierInk(d.mine.v, tab);
-      drawStar(vRight - vw - starR * 2.2 - 6, cy - 20, starR, true, 1, false,
+      drawStar(vRight - vw - starR * 2.2 - 6, bCy + 1, starR, true, 1, false,
         starTierKey(d.mine.v, tab), COL.starOn);
-      text(vTxt, vRight, cy - 19, 22, mInk || valInk, 'right', '700');
+      text(vTxt, vRight, bCy + 1, vSize, mInk || valInk, 'right', '700');
       /* 第二行：名次说明 */
-      text(rankCardHint(d, tab), x0 + 24, cy + 30, 18, sub, 'left');
+      text(rankCardHint(d, tab), x0 + (MR.hintX == null ? 24 : MR.hintX),
+        cy + (MR.hintDy == null ? 30 : MR.hintDy), MR.hintSize || 18, sub, 'left');
     }
     function rankCardHint(d, tab) {
       var rows = (C.RANK.list && C.RANK.list.rows) || 4;
@@ -10498,8 +10565,10 @@
         if (!friendOn()) return '邀请微信好友一起拼 · 真机上才能读关系链';
         /* v0.120：子域回执通道根本不存在，主域拿不到「我第几 / 一共几人 / 为什么读不到」。
          * 与其写「好友排名读取中…」一直转，不如把这一榜的规则说清楚 ——
-         * 规则是确定的，名次不是。读不到的原因由子域自己画在榜上（含 ↻ 指引）。 */
-        return '好友榜 · 按总星数排 · 通关的好友才会出现';
+         * 规则是确定的，名次不是。读不到的原因由子域自己画在榜上（含 ↻ 指引）。
+         * v0.127：这句话两端都要用（子域画的那张卡也写它），挪进 config。 */
+        return (C.RANK.friend && C.RANK.friend.cardHint) ||
+          '好友榜 · 按总星数排 · 通关的好友才会出现';
       }
       if (tab === 2) {
         /* v0.120（用户 12/10 第 3 条）：本周榜到底怎么上榜，过去只写在规格文档里，
@@ -10688,8 +10757,13 @@
       /* 滚动条画在裁剪之外（它在视口右缘内侧，压着行边也不算越界） */
       if (state.rankTab !== 1) rankScrollBar();
 
-      /* 常驻「我的名次」卡 */
-      renderMyRankCard(d);
+      /* 常驻「我的名次」卡。
+       * v0.127：好友榜那张由开放数据域一起画（子域知道我的真实名次，前三名能用
+       * 对应奖牌；主域拿不到名次，画不出奖牌）。条件写成「真的让子域画了」才跳过 ——
+       * 隐私授权没过、frienT 还没置的时候仍然由主域画，避免整块空着。 */
+      if (!(state.rankTab === 1 && friendOn() && state.friendT && friendCardH() > 0)) {
+        renderMyRankCard(d);
+      }
 
       /* v0.89：底部那行数据来源说明属于解释性小字，用户要求全站清掉。
        * 顶部信息条已经带了「本周一重置」这类真正有用的信息，这里删掉不损失什么。 */

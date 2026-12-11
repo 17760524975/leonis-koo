@@ -173,7 +173,8 @@ console.log('\n== 5. 版本与三端一致 ==');
        'adunit-f2119517e8d93953', 'adunit-47753ec92cdf3bf5'].every(id =>
         fs.readFileSync(path.join(ROOT, p), 'utf8').indexOf(id) >= 0)));
   const desc = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description;
-  check('小程序描述里写了 v0.126', /v0\.126/.test(desc));
+  /* 描述会随版本往后滚，这里只要求「不早于 v0.126」 */
+  check('小程序描述里写了 v0.126 或更新的版本', /v0\.12[6-9]/.test(desc));
 }
 
 console.log('\n==== v0.126 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');

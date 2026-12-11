@@ -202,12 +202,14 @@ function makeLogs() {
   check('再点一次「好友榜」页签 = reload:true（唯一的重试入口）',
     !!show1 && show1.reload === true, JSON.stringify(show1 && { reload: show1.reload }));
 
-  /* 常驻卡：名次不编、规则写清 */
+  /* v0.127：这张卡改由开放数据域画（子域知道我第几，前三名能用对应奖牌），
+   * 主域不再重复画 —— 所以这里断言「主域一个字都不画」，并检查子域那份几何/文案在位。 */
   clearRec();
   step(16);
-  check('常驻卡写清好友榜口径', rec.texts.some(t => /好友榜 · 按总星数排/.test(t.s)));
-  check('常驻卡不编名次（画「我」，不画「第 1 名」）',
-    rec.texts.some(t => t.s === '我') && !rec.texts.some(t => /我的名次 · 第 1 名/.test(t.s)));
+  check('好友榜常驻卡交给子域画（主域不再画规则文案）',
+    !rec.texts.some(t => /好友榜 · 按总星数排/.test(t.s)));
+  check('主域也不编名次（既不画「我」，也不画「第 1 名」）',
+    !rec.texts.some(t => t.s === '我') && !rec.texts.some(t => /我的名次 · 第 1 名/.test(t.s)));
 
   /* 子域源码：自画滚动条 / 重试 / 人话原因 / 增量拖动 */
   const odcSrc = fs.readFileSync(path.join(ROOT, 'miniprogram/openDataContext/index.js'), 'utf8');
@@ -222,6 +224,10 @@ function makeLogs() {
     /now - lastLoadAt < 1500/.test(odcSrc));
   check('子域把 errMsg 翻成人话（隐私声明 / 授权 / 频控 / 网络）',
     /function why\(e\)/.test(odcSrc) && /announce your privacy/.test(odcSrc));
+  check('子域自己画「我的名次」卡并按名次用奖牌（v0.127）',
+    /function drawMineCard\(\)/.test(odcSrc) &&
+    /ART\['ic_medal' \+ myRank\]/.test(odcSrc) &&
+    /LAYOUT\.cardHint/.test(odcSrc));
   check('子域星图标恒金星（0 星才用灰星）',
     /return \(v \| 0\) > 0 \? 'ic_star' : 'ic_star_off';/.test(odcSrc));
   check('主域转发合法：drag / reload 都走 postMessage',
