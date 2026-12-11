@@ -149,8 +149,8 @@ console.log('\n== 7. 版本与三端一致 ==');
   check('miniprogram / preview 的 core.js 与源码同语义',
     sem('miniprogram/js/core.js') === sem('js/core.js') &&
     sem('preview/js/core.js') === sem('js/core.js'));
-  check('小程序描述里写了 v0.124',
-    /v0\.124/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
+  check('小程序描述里写了当前版本（v0.124 起）',
+    /v0\.12[4-9]/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
 }
 
 console.log('\n==== v0.124 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');

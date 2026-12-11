@@ -2156,8 +2156,13 @@
         state.adWait = kind;
         env.ad.rewarded(kind, function (ok, msg) {
           state.adWait = null;
-          if (ok) adFinishKind(kind);
-          else toast(msg || '广告暂时不可用，试试用巧币复活');
+          if (ok) { adFinishKind(kind); return; }
+          /* v0.125：开发者工具里没有真实广告填充（微信只回 1004 或模拟广告），
+           * 允许退回旧的模拟播放 —— 否则本地调试时复活 / 提示 / 翻倍 / 体力
+           * 四个入口全都点不动，根本没法验收交互。
+           * 真机不会走到这里：env.ad.simFallback 在 devtools 之外恒为 false。 */
+          if (env.ad && env.ad.simFallback) { state.adSim = { kind: kind, t: 0 }; return; }
+          toast(msg || '广告暂时不可用，试试用巧币复活');
         });
         return;
       }
@@ -5000,7 +5005,9 @@
       if (state.fade < 1) state.fade = Math.min(1, state.fade + dt / C.ANIM.pageFade);
       state.pageT += dt;
       // BGM 压低：结算面板出现时 0.30→0.18，让 sfx_win 露出来；关闭后回 0.30
-      var wantDuck = state.overlay === 'result';
+      /* v0.125：真激励视频播放期间也压低 —— 广告是原生全屏，游戏音乐继续响会很吵
+       * （微信不会替我们暂停背景音乐）。state.adWait 只在「等广告回调」期间非空。 */
+      var wantDuck = state.overlay === 'result' || !!state.adWait;
       if (wantDuck !== state.bgmDuck) {
         state.bgmDuck = wantDuck;
         if (env.audio.duck) env.audio.duck(wantDuck);

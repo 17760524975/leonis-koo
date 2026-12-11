@@ -1472,8 +1472,9 @@ if (adAvailable()) {
 state.adWait = kind;
 env.ad.rewarded(kind, function (ok, msg) {
 state.adWait = null;
-if (ok) adFinishKind(kind);
-else toast(msg || '广告暂时不可用，试试用巧币复活');
+if (ok) { adFinishKind(kind); return; }
+if (env.ad && env.ad.simFallback) { state.adSim = { kind: kind, t: 0 }; return; }
+toast(msg || '广告暂时不可用，试试用巧币复活');
 });
 return;
 }
@@ -3459,7 +3460,7 @@ if (state.adSim.t >= C.ECON.adSimMs) adFinish();
 }
 if (state.fade < 1) state.fade = Math.min(1, state.fade + dt / C.ANIM.pageFade);
 state.pageT += dt;
-var wantDuck = state.overlay === 'result';
+var wantDuck = state.overlay === 'result' || !!state.adWait;
 if (wantDuck !== state.bgmDuck) {
 state.bgmDuck = wantDuck;
 if (env.audio.duck) env.audio.duck(wantDuck);
