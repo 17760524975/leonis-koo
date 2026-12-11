@@ -288,8 +288,8 @@ section('D. 复活：每关 1 次、视频与巧币共用、与提示解耦');
 {
   check('reviveMax()/reviveLeft() 暴露给验收', D.reviveMax() === 1 && D.reviveLeft() >= 0,
     `${D.reviveMax()}/${D.reviveLeft()}`);
-  check('AD_LV_KINDS 只剩 coin5（复活、提示都已各自独立）',
-    coreSrc.indexOf("var AD_LV_KINDS = { coin5: 1 };") > 0);
+  check('AD_LV_KINDS 只剩 coin10（复活、提示都已各自独立）',
+    coreSrc.indexOf("var AD_LV_KINDS = { coin10: 1 };") > 0);
   check('adStart 有复活独立闸', /kind === 'revive' && reviveLeft\(\) <= 0/.test(coreSrc));
   check('doRevive 有第二道闸（广告回调晚到/连点也拦得住）',
     /function doRevive\(byAd\)[\s\S]{0,600}?reviveLeft\(\) <= 0/.test(coreSrc));

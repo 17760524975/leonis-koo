@@ -1446,7 +1446,7 @@ state.overlay = 'skin';
 env.audio.play('sfx_win');
 toast('已解锁：' + it.name);
 }
-var AD_LV_KINDS = { coin5: 1 };
+var AD_LV_KINDS = { coin10: 1 };
 function adLvLimit() { return C.ECON.adPerLevel || 3; }
 function adLvLeft() { return Math.max(0, adLvLimit() - (state.adLv || 0)); }
 function hintAdMax() { return C.ECON.hintAdMax || 1; }
@@ -1492,10 +1492,14 @@ if (kind === 'energy') grantFreeEnergy(true);
 else if (kind === 'revive') doRevive(true);
 else if (kind === 'invite') doInviteShare();
 else if (kind === 'hint') useHint();
-else if (kind === 'coin5') grantWinAdMul();
+else if (kind === 'coin10') grantWinAdMul();
 }
 function adAvailable() {
 return !!(env.ad && env.ad.rewarded);
+}
+function warmAd(kind) {
+if (!adAvailable()) return;
+try { if (env.ad.warm) env.ad.warm(kind); } catch (e) {}
 }
 function failLevel() {
 if (state.overlay === 'fail') return;
@@ -1505,6 +1509,7 @@ clearResume();
 state.overlay = 'fail';
 state.failT = 0;
 state.selId = null;
+warmAd('revive');
 state.streakBeforeFail = s.streak || 0;
 state.seenBeforeFail = (s.streakSeen || []).slice();
 if (state.streakBeforeFail > 0 || state.seenBeforeFail.length) {
@@ -1889,6 +1894,7 @@ rememberLevelView();
 var cleared = (s.starOf[String(idx + 1)] || 0) > 0;
 if (!r && !cleared && !isTutLevel(idx) && !spendEnergy()) {
 state.overlay = 'energy';
+warmAd('energy');
 return false;
 }
 setupLevel(idx, r ? { resume: r } : null);
@@ -3072,6 +3078,7 @@ case 'hint': {
 if (state.tut && !state.free) { toast('教学关不用买提示，照着屏幕上的指令做就行'); break; }
 if ((state.save.hintItems || 0) > 0) { useHintItem(); break; }
 state.overlay = 'hint';
+warmAd('hint');
 env.audio.play('sfx_tap');
 break;
 }
@@ -3101,13 +3108,13 @@ case 'tut_dot_1': tutDotPick(1); break;
 case 'tut_dot_2': tutDotPick(2); break;
 case 'tut_dot_3': tutDotPick(3); break;
 case 'next': nextLevel(); break;
-case 'win_ad5': adStart('coin5'); break;
+case 'win_ad5': adStart('coin10'); break;
 case 'replay': setupLevel(state.levelIdx); state.overlay = null;
 setLevelScene();
 break;
 case 'to_list': state.overlay = null; gcHint(); go('levels'); break;
 case 'to_home_from_result': state.overlay = null; gcHint(); go('home'); break;
-case 'hud_energy': state.overlay = 'energy'; break;
+case 'hud_energy': state.overlay = 'energy'; warmAd('energy'); break;
 case 'entry_skin': state.overlay = 'skin'; break;
 case 'entry_invite':
 state.inviteScroll = 0;
@@ -3528,6 +3535,7 @@ state.overlay = 'result';
 state.resT = 0;
 state.starShown = 0;
 state.coinSfxDone = false;
+warmAd('coin10');
 }
 }
 if (state.overlay === 'result') {

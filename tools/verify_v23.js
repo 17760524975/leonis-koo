@@ -176,7 +176,8 @@ function resultTexts(S, D) {
 
   const cBeforeAd = S.save.coin;
   D.fireBtn('win_ad5');
-  check('广告回调 kind=coin5', adLog.rewarded.indexOf('coin5') >= 0, adLog.rewarded.join(','));
+  check('广告回调 kind=coin10（v0.126 起与后台位同名）',
+    adLog.rewarded.indexOf('coin10') >= 0, adLog.rewarded.join(','));
   check('×' + E.coinWinAdMul + ' → 补发 ' + (E.coinWinAdMul - 1) + ' 倍差额（+' + (gain0 * (E.coinWinAdMul - 1)) + '）',
     S.save.coin - cBeforeAd === gain0 * (E.coinWinAdMul - 1),
     `+${S.save.coin - cBeforeAd}`);

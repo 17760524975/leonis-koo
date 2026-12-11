@@ -2121,7 +2121,7 @@
      * 也就是说复活的额度是独立的三次，不能被"我先用了两次提示"提前吃掉；
      * 反过来，复活也不该占掉提示/翻倍的额度（那是另一件事）。
      * 复活的计数与上限见 reviveLeft() / reviveMax()。 */
-    var AD_LV_KINDS = { coin5: 1 };
+    var AD_LV_KINDS = { coin10: 1 };
     function adLvLimit() { return C.ECON.adPerLevel || 3; }
     function adLvLeft() { return Math.max(0, adLvLimit() - (state.adLv || 0)); }
     /* v0.100：提示面板的「免费一次」独立 1 次（用户 12/4：「用完不能再用」）。 */
@@ -2181,7 +2181,7 @@
       else if (kind === 'revive') doRevive(true);
       else if (kind === 'invite') doInviteShare();
       else if (kind === 'hint') useHint();          // v0.10：看完广告才给下一档提示
-      else if (kind === 'coin5') grantWinAdMul();   // v0.23：结算页 ×5
+      else if (kind === 'coin10') grantWinAdMul();   // v0.23：结算页 ×10（v0.126 起 kind 与后台位同名）
     }
 
     /* ---------------- v0.9 广告位（v0.33：banner 下线） ----------------
@@ -2189,6 +2189,14 @@
      * 激励视频 / 插屏仍走 env.ad.rewarded / env.ad.interstitial，不受影响。 */
     function adAvailable() {
       return !!(env.ad && env.ad.rewarded);
+    }
+    /* v0.126：面板一露头就预热「这个入口那一条」广告。
+     * 四个入口在后台是四个独立位，启动时全拉会四条视频一起下、和首屏抢带宽；
+     * 玩家点「看视频」之前通常有 1 秒以上（结算面板要等星级动画），足够 load 完。
+     * 老环境（浏览器预览 / 没实现 warm 的适配层）静默跳过。 */
+    function warmAd(kind) {
+      if (!adAvailable()) return;
+      try { if (env.ad.warm) env.ad.warm(kind); } catch (e) {}
     }
 
     /* ---- 失败 / 复活 ---- */
@@ -2200,6 +2208,7 @@
       state.overlay = 'fail';
       state.failT = 0;
       state.selId = null;
+      warmAd('revive');       // v0.126：失败页一出现就拉「复活」那一条
       /* v0.18：计时归零 = 本局失败，当前连胜当场中断并落盘。
        * 旧版只在「忍痛放弃」里清零：玩家直接在失败页杀掉进程，
        * 下次进来连胜还在 —— 这是连胜榜虚高的第二个来源。
@@ -2753,6 +2762,7 @@
       var cleared = (s.starOf[String(idx + 1)] || 0) > 0;
       if (!r && !cleared && !isTutLevel(idx) && !spendEnergy()) {
         state.overlay = 'energy';     // 体力不足 → 免费体力弹窗
+        warmAd('energy');             // v0.126：面板里就有「看视频领体力」
         return false;
       }
       setupLevel(idx, r ? { resume: r } : null);
@@ -4459,6 +4469,7 @@
           if (state.tut && !state.free) { toast('教学关不用买提示，照着屏幕上的指令做就行'); break; }
           if ((state.save.hintItems || 0) > 0) { useHintItem(); break; }
           state.overlay = 'hint';
+          warmAd('hint');                 // v0.126：提示面板「换提示」那一条
           env.audio.play('sfx_tap');
           break;
         }
@@ -4499,14 +4510,14 @@
         case 'tut_dot_3': tutDotPick(3); break;
         case 'next': nextLevel(); break;
         /* v0.23：结算页看视频 ×5（只作用当次通关奖励） */
-        case 'win_ad5': adStart('coin5'); break;
+        case 'win_ad5': adStart('coin10'); break;
         case 'replay': setupLevel(state.levelIdx); state.overlay = null;
           setLevelScene();
           break;
         case 'to_list': state.overlay = null; gcHint(); go('levels'); break;
         case 'to_home_from_result': state.overlay = null; gcHint(); go('home'); break;
         /* v0.5：HUD / 主页入口 / 弹窗按钮 */
-        case 'hud_energy': state.overlay = 'energy'; break;
+        case 'hud_energy': state.overlay = 'energy'; warmAd('energy'); break;
         /* v0.28：entry_desktop「添加桌面」已按用户要求下线 */
         case 'entry_skin': state.overlay = 'skin'; break;
         /* v0.111：打开面板就去云端拉真实人数（v0.41 的本地结算队列已删）。
@@ -5088,6 +5099,7 @@
           state.resT = 0;
           state.starShown = 0;
           state.coinSfxDone = false;   // v0.92：新的一盘结算，巧币音重新允许播一次
+          warmAd('coin10');            // v0.126：结算页「×10」那一条先拉
         }
       }
       if (state.overlay === 'result') {

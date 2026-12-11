@@ -141,11 +141,11 @@ function watchOnce(kind) {
 /* v0.100：用户要求「查找道具看视频免费一次改为也只能用一次」——
  * 提示那条从 adPerLevel 里摘出来，单独 1 次；这里先把翻倍的 3 次跑完，
  * 再验提示的 1 次与复活的 1 次互不串台。 */
-check('第 1 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 2, 'left=' + D.adLvLeft());
-check('第 2 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 1, 'left=' + D.adLvLeft());
-check('第 3 次翻倍看视频成功', watchOnce('coin5') && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
+check('第 1 次翻倍看视频成功', watchOnce('coin10') && D.adLvLeft() === 2, 'left=' + D.adLvLeft());
+check('第 2 次翻倍看视频成功', watchOnce('coin10') && D.adLvLeft() === 1, 'left=' + D.adLvLeft());
+check('第 3 次翻倍看视频成功', watchOnce('coin10') && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
 check('第 4 次翻倍被拦下（不启动广告、不发奖）',
-  watchOnce('coin5') === false && !S.adSim && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
+  watchOnce('coin10') === false && !S.adSim && D.adLvLeft() === 0, 'left=' + D.adLvLeft());
 check('提示看视频只有 1 次（v0.100）',
   D.hintAdLeft() === 1 && watchOnce('hint') === true && D.hintAdLeft() === 0,
   'hintLeft=' + D.hintAdLeft());

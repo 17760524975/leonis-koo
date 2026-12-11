@@ -1,20 +1,23 @@
 /* 方寸巧拼 · 广告适配层（小程序端）
  *
- * v0.125：流量主已开通，激励视频接真实广告。
- *   rewarded     激励视频：复活 / 提示 / 结算×5 / 领体力（看完才发奖，isEnded）
- *   interstitial 插屏：每 N 关弹一次（可选，没配就不弹）
+ * v0.126：四个入口各自使用后台的一个独立广告位（而不是共用一个位）：
+ *   revive  adunit-47753ec92cdf3bf5  失败页「看视频复活」
+ *   hint    adunit-f2119517e8d93953  提示面板「看视频换提示」
+ *   coin10  adunit-fa3dc5c91fc0e285  结算页「看视频巧币×10」
+ *   energy  adunit-e4b59e71a64b2218  体力面板「看视频领体力」
+ *   分位的目的：后台能按位看填充率 / eCPM，哪个入口收益差一眼看出，也能单独关掉。
  *
  * 设计要点：
- *   1. 一个广告位可以给多个场景共用（复活+奖励加倍位就是这么用的）。
- *      想按场景看分渠道数据，就在 config.ADS.rewarded.units 里给某个场景单独填位 ID，
- *      留空的场景自动落回 unitId。
- *   2. 同一个 unitId **只创建一个实例**（微信要求复用；重复 create 会拿到独立实例，
- *      onClose 串台）。实例按 unitId 缓存在模块级，多次 createAd() 共享。
- *   3. 创建后立刻 load() 一条 —— 首次点「看视频」不用等三秒。
+ *   1. 每个 unitId **只创建一个实例**（微信要求复用；重复 create 会拿到独立实例，
+ *      onClose 串台）。实例按 unitId 缓存在 slots 里，不同位的实例互不影响。
+ *   2. 创建后立刻 load() 一条 —— 首次点「看视频」不用等三秒。
+ *   3. 面板打开时调 warm(kind) 预热「这一条」：四条视频同时下载会抢启动带宽，
+ *      按需预热既有速度又不拖慢首屏。
  *   4. onError 把错误码翻成人话（1004 无填充 / 1005 审核中 / 1008 已关闭…），
  *      方便定位「是后台没生效还是网络没通」。
  *   5. 开发者工具里没有真实填充，config 允许时退回模拟播放（simFallback）；
  *      真机恒 false —— 否则没广告也白送奖励。
+ *   6. 场景没填位时落回 unitId（兜底位），新增入口不用改代码。
  *
  * v0.33：banner 广告位下线 —— 对局页顶部的预留区（LAY.AD）已让给卡纸，
  * wx.createBannerAd 相关代码全部移除。
@@ -106,7 +109,17 @@ function showReward(kind, cb) {
   });
 }
 
-/* 启动预热：把默认位那条广告先拉到本地缓存。 */
+/* 面板打开时预热「这一条」。
+ * 四个入口四个位，启动时全拉会四条视频一起下、抢首屏带宽；
+ * 现在只在玩家真正看得见按钮时拉，一次只拉一条。已建过的直接返回（实例里已 load）。 */
+function warm(kind) {
+  if (!hasUnit() || !supported()) return;
+  var unit = unitOf(kind);
+  if (unit) slotOf(unit);
+}
+
+/* 启动预热：只拉兜底位那一条（= 复活位，失败页最常用的入口）。
+ * 其余三个位由 core 在面板打开时 warm()。 */
 function preload() {
   if (!hasUnit() || !supported()) return;
   var unit = unitOf('');
@@ -130,6 +143,7 @@ function createAd() {
     placeholder: false,       // v0.33：banner 已下线，此字段仅保留兼容（core 不再读取）
     interstitial: showInterstitial,
     preload: preload,
+    warm: warm,               // v0.126：面板打开时按场景预热（四个入口四个位）
     /* v0.125：只有开发者工具里才允许「拉不到广告就退回模拟播放」，
      * 真机上是 false —— 没广告就不该发奖。 */
     simFallback: simFallback
@@ -143,4 +157,4 @@ function createAd() {
   return api;
 }
 
-module.exports = { createAd: createAd, preload: preload };
+module.exports = { createAd: createAd, preload: preload, warm: warm };
