@@ -219,9 +219,13 @@ console.log('\n== 4. 每次点开都强制刷新 ==');
     /case 'rank_t2': selectRankTab\(2, true\)/.test(CORE));
   check('点已在的好友榜 = 强制重拉', /case 'rank_t1': selectRankTab\(1, state\.rankTab === 1\)/.test(CORE));
   check('重新加载按钮也是 force', /case 'rank_retry': cloudRank\(state\.rankTab, true\)/.test(CORE));
-  /* 缓存不丢（旧数据先摆着，新数据到了再换），但请求必须真的发出去 */
-  check('切页签/刷新时不丢缓存（旧数据先摆着，只换新数据）',
-    /state\.rankList = state\.rankCache\[ck\] \|\| null;/.test(CORE) &&
+  /* v0.124：切页签不再预显旧数据（用户 12/11：「切换榜单能短暂看到不属于排行榜的
+   * 拉取信息」）。缓存保留只用于「请求失败时兜底」，列表在切过来的一瞬间被清空。 */
+  const selTab = (CORE.match(/function selectRankTab\(tab, force\)[\s\S]*?\n    \}\n/) || [''])[0];
+  check('切页签不预显旧数据（列表先清空，新数据到了才画）',
+    /state\.rankList = null;/.test(selTab) && !/state\.rankCache\[ck\]/.test(selTab), selTab.length);
+  check('缓存只用于失败兜底（错误分支里回填本页签那桶）',
+    /if \(err\) \{[\s\S]{0,400}?state\.rankList = state\.rankCache\[ck\] \|\| null;/.test(CORE) &&
     !/delete state\.rankCache\[ck\]/.test(CORE));
   check('cloudRank 每次都真发请求（不做时间窗合流）',
     /function cloudRank\(tab, force\)/.test(CORE) &&
@@ -328,8 +332,8 @@ console.log('\n== 5. 本周榜：本地周账本当兜底，能上榜了 ==');
   check('miniprogram / preview 的 config.js 与源码同语义',
     sem('miniprogram/js/config.js') === sem('js/config.js') &&
     sem('preview/js/config.js') === sem('js/config.js'));
-  check('小程序描述里写了 v0.123',
-    /v0\.123/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
+  check('小程序描述里写了当前版本（v0.123 起）',
+    /v0\.12[3-9]/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
 
   console.log('\n==== v0.123 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');
   process.exit(fail ? 1 : 0);

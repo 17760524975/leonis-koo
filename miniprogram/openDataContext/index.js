@@ -461,7 +461,10 @@ function draw() {
   ctx.restore();
 
   if (state === 'loading' || state === 'init') {
-    text('正在读取好友…', cfg.w / 2, cfg.h / 2 - 10, 24, K.sub, 'center', '500');
+    /* v0.124：加载中不留任何占位文案（用户要求删掉「预测试页面」）。
+     * 上面已经清过屏，这里直接返回就是一整块干净的留白 ——
+     * 切榜单时不会再闪一行不属于好友榜的系统提示。
+     * 真实错误仍然走下面的 error 分支（那是有用的信息，不是占位）。 */
     return;
   }
   if (state === 'error') {

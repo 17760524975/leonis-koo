@@ -306,6 +306,21 @@ async function rankOf(openid, tab, player) {
   return { list, me, totalPlayers, note };
 }
 
+/* v0.124：**一键补齐集合**。
+ * 云环境被回收重建 / 首次部署到新环境时，players、saves、invites 可能根本不存在，
+ * 而旧版只在 starEvents 里临场建过一次 —— 结果就是「函数部署成功，一调就报错」，
+ * 客户端只会显示「未开启云同步」，玩家完全看不出是表没建。
+ * 现在每个实例第一次调用时把四个集合并行补一遍：已存在的会报 -501001，静默忽略；
+ * 只跑一次（进程级），之后的调用零开销。 */
+let COLL_DONE = false;
+async function ensureCollections() {
+  if (COLL_DONE) return;
+  COLL_DONE = true;
+  await Promise.all([PLAYERS, SAVES, SEVENTS, INVITES].map(async (n) => {
+    try { await db.createCollection(n); } catch (e) { /* 已存在 / 无权限：忽略 */ }
+  }));
+}
+
 exports.main = async (event, context) => {
   const { OPENID, APPID } = cloud.getWXContext();
   if (!OPENID) return { ok: false, msg: '拿不到 openid（请在微信客户端内打开）' };
@@ -313,6 +328,7 @@ exports.main = async (event, context) => {
   const now = Date.now();
 
   try {
+    await ensureCollections();
     if (action === 'login') {
       const p = await ensurePlayer(OPENID);
       return {

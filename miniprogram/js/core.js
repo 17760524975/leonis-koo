@@ -1008,7 +1008,9 @@ state.rankLoading = false;
 if (err) {
 if (state.rankTab === tab) {
 state.rankErr = (err && err.msg) || '网络异常';
-if (!state.rankCache[ck]) { state.rankList = null; state.rankListTab = tab; }
+state.rankList = state.rankCache[ck] || null;
+state.rankListTab = tab;
+state.dirty = true;
 }
 return;
 }
@@ -1054,7 +1056,7 @@ state.dirty = true;
 return;
 }
 var ck = rankCacheKey(tab);
-state.rankList = state.rankCache[ck] || null;
+state.rankList = null;
 state.rankListTab = tab;
 state.dirty = true;
 cloudRank(tab, force);
@@ -7525,8 +7527,7 @@ var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
 ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
 return;
 }
-if (friendOn() && !state.friendT) {
-text('正在读取好友榜…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
+if (friendOn()) {
 return;
 }
 if (C.RANK.useMock) {
@@ -7672,7 +7673,6 @@ var V0 = rankView();
 if (state.rankTab === 1) {
 renderFriendRank(d, ry);
 } else if (state.rankLoading && !d.top.length) {
-text('正在加载榜单…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
 } else if (state.rankErr && !d.top.length) {
 text('榜单加载失败', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');
 text(state.rankErr, C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');

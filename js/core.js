@@ -1469,10 +1469,14 @@
         }
         state.rankLoading = false;
         if (err) {
-          /* 有缓存就继续用缓存渲染，只在「一份旧数据都没有」时才让玩家看到失败 */
+          /* v0.124：切榜时列表已经被清空，失败就**用这个页签自己的缓存兜底**
+           * （有缓存 → 画缓存，一份都没有 → 才显示失败页 + 重试按钮）。
+           * 兜底只读本页签那一桶，永远不会串出别的榜的行。 */
           if (state.rankTab === tab) {
             state.rankErr = (err && err.msg) || '网络异常';
-            if (!state.rankCache[ck]) { state.rankList = null; state.rankListTab = tab; }
+            state.rankList = state.rankCache[ck] || null;
+            state.rankListTab = tab;
+            state.dirty = true;
           }
           return;
         }
@@ -1536,10 +1540,13 @@
         return;
       }
       var ck = rankCacheKey(tab);
-      /* v0.123：force 只表示「这一次一定要新请求」（跳过 600ms 合流），
-       * **不丢掉缓存** —— 旧数据先摆着，新数据到了再换，比白屏一闪好；
-       * 请求真失败了也还有一份能看（只在连一份都没有时才显示失败页）。 */
-      state.rankList = state.rankCache[ck] || null;
+      /* v0.124：换榜**不预显任何旧数据**。
+       * v0.123 的策略是「旧数据先摆着，新数据到了再换」，用户 12/11 明确否掉：
+       * 切换的那一下能看到不属于这个榜的东西（旧行 / 旧星数），像没刷干净。
+       * 现在切过来先把列表清空（配合 renderRank 里「加载中不画占位」），
+       * 新数据到了直接定格 —— 全程只有「空白 → 本榜数据」两种状态。
+       * 缓存不再用于「预显」，只用于「请求真失败时兜底」（见 cloudRank 的 err 分支）。 */
+      state.rankList = null;
       state.rankListTab = tab;
       state.dirty = true;
       cloudRank(tab, force);
@@ -10376,8 +10383,12 @@
         ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h);
         return;
       }
-      if (friendOn() && !state.friendT) {
-        text('正在读取好友榜…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
+      if (friendOn()) {
+        /* v0.124：真机上一律留白等子域的第一帧 —— 绝不回退到下面「浏览器预览」那套文案。
+         * 旧版只在 !state.friendT 时拦一道，friendT 已经置了但子域还没画完（<80ms）
+         * 就会掉进兜底分支，主域短暂画出「好友榜要在微信小游戏里看」——
+         * 这正是用户说的「切换榜单能短暂看到不属于排行榜的拉取信息」。
+         * 加载中的占位文案也一并删掉：列表区只画真实数据，没有数据就是空的。 */
         return;
       }
       if (C.RANK.useMock) {
@@ -10588,7 +10599,11 @@
       if (state.rankTab === 1) {
         renderFriendRank(d, ry);
       } else if (state.rankLoading && !d.top.length) {
-        text('正在加载榜单…', C.DESIGN.w / 2, ry + 120, 24, COL.textSub, 'center');
+        /* v0.124：加载中**什么都不画**（用户要求删掉「预测试页面」）。
+         * 这一支必须留着占位 —— 删掉的话加载中会落到下面的 d.empty 分支，
+         * 一闪「还没有人上榜」，比原来的加载文案更误导。
+         * 切榜时列表已被清空（见 selectRankTab），所以这里是干净的空白，
+         * 不会残留上一个榜的行、也不会出现任何系统提示语。 */
       } else if (state.rankErr && !d.top.length) {
         /* 错误优先于「未开启云同步」—— 能报出具体原因的，就不该用一句笼统的降级文案盖过去 */
         text('榜单加载失败', C.DESIGN.w / 2, ry + 96, 26, COL.text, 'center', '600');

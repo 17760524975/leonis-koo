@@ -298,16 +298,19 @@ store[CFG.SAVE_KEY] = JSON.stringify({
     friendLog.shows[0].h === D.rankView().h,
     `${friendLog.shows[0].w}×${friendLog.shows[0].h} 视口=${D.rankView().h}`);
 
-  /* 切回主线：立即可用（不等网络） */
+  /* 切回主线：v0.124 起**不预显缓存**（用户 12/11：「切换榜单能短暂看到不属于排行榜的
+   * 拉取信息」）—— 切过来先空白，新数据到了才画；缓存只在请求失败时兜底。 */
   cloudLog.rankCalls.length = 0;
   D.selectRankTab(0);
-  check('切回主线：先把缓存摆上（rankList 有数据）', S.rankList === cached0, 'has=' + !!S.rankList);
+  check('切回主线：不预显旧数据（列表立即清空）', S.rankList === null, 'has=' + !!S.rankList);
   check('切回主线：后台再刷新一次', cloudLog.rankCalls.join(',') === '0', JSON.stringify(cloudLog.rankCalls));
   clearRec(); S.rankT = 999; step(16);
-  check('切回主线：不显示「加载失败」', !rec.texts.some(t => /加载失败/.test(t.s)),
-    textsOf(rec.texts.filter(t => /加载|失败/.test(t.s))));
-  check('切回主线：列表照常显示', rec.texts.some(t => t.s === '巧手0001'));
+  check('切回主线：加载中不画任何提示（无加载/读取/失败字样）',
+    !rec.texts.some(t => /加载|读取|失败/.test(t.s)),
+    textsOf(rec.texts.filter(t => /加载|读取|失败/.test(t.s))));
   await sleep(8);
+  clearRec(); S.rankT = 999; step(16);
+  check('切回主线：列表照常显示', rec.texts.some(t => t.s === '巧手0001'));
 
   /* 请求失败但有缓存 → 只降级成脚注 */
   section('4. 网络抖动：有缓存就不算失败');

@@ -114,8 +114,11 @@ check('贴图不再等回执（画完首帧就贴，80ms 门闩）',
   /state\.friendT && waited > 80/.test(coreSrc) &&
   /* v0.121：左边多出 C.RANK.friend.pad 的出血（装 1 号奖牌外沿），贴图按 1:1 让出来 */
   /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h\)/.test(coreSrc));
-check('未收到 show 时显示「正在读取好友榜」',
-  /text\('正在读取好友榜…'/.test(coreSrc));
+/* v0.124：用户要求删掉好友榜/本周榜的加载占位页 —— 真机上「子域还没画出首帧」
+ * 这一小段不再写任何字，主域也不会掉进浏览器预览的兜底文案。 */
+check('加载中不再画占位（无「正在读取好友榜」）',
+  !/正在读取好友榜/.test(coreSrc) &&
+  /if \(friendOn\(\)\) \{/.test(coreSrc));
 
 console.log('\n== G. 三端一致 ==');
 ['preview/js/core.js','miniprogram/js/core.js'].forEach(p => {
