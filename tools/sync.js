@@ -44,7 +44,9 @@ for (const f of FILES) {
 const GEN = require('./gen_odc_layout.js');
 const genSrc = fs.readFileSync(GEN.TARGET, 'utf8');
 const genNext = GEN.splice(genSrc, GEN.build().block);
-const genOk = genNext === genSrc;
+/* 比对前统一换行符：Windows 工作副本是 CRLF（.gitattributes eol=crlf），
+ * 生成块是 LF，直接比字符串会把一致判成一致性问题。 */
+const genOk = genNext.replace(/\r\n/g, '\n') === genSrc.replace(/\r\n/g, '\n');
 if (genOk) n++;
 else if (CHECK) { bad++; console.log('[XX] 开放数据域行版式与 js/config.js 不一致（跑 node tools/gen_odc_layout.js）'); }
 else { fs.writeFileSync(GEN.TARGET, genNext); n++; }

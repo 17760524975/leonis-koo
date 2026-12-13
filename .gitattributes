@@ -1,5 +1,16 @@
 # 统一换行符，避免 Windows 下每次改文件产生全文件 diff
-* text=auto eol=crlf
+#
+# v0.130：**代码一律 LF**。旧配置是 `* text=auto eol=crlf` —— 工作副本是 CRLF，
+# 而验收脚本（tools/verify_*.js）里的正则、split('\n')、生成块 splice 全按 LF 写，
+# 于是「拉一次代码就有十来个脚本假红」，每次都要手工确认红的是不是换行符。
+# 仓库里存的对象本来就是 LF（text=auto 提交时归一化），这里只改**检出**的换行符，
+# 不影响任何历史内容；Windows 上的编辑器 / 微信开发者工具都认 LF。
+* text=auto
+*.js text eol=lf
+*.wxml text eol=lf
+*.wxss text eol=lf
+*.html text eol=lf
+*.css text eol=lf
 *.md text eol=lf
 *.json text eol=lf
 *.yml text eol=lf

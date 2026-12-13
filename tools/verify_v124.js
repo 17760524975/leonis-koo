@@ -144,13 +144,13 @@ console.log('\n== 6. 云函数 player 的部署条件 ==');
 /* ================= 7. 版本与三端 ================= */
 console.log('\n== 7. 版本与三端一致 ==');
 {
-  check('config 版本 ≥ v0.124', /^v0\.12[4-9]$/.test(CFG.version), CFG.version);
+  check('config 版本 ≥ v0.124', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.124'), CFG.version);
   const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
   check('miniprogram / preview 的 core.js 与源码同语义',
     sem('miniprogram/js/core.js') === sem('js/core.js') &&
     sem('preview/js/core.js') === sem('js/core.js'));
   check('小程序描述里写了当前版本（v0.124 起）',
-    /v0\.12[4-9]/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description.indexOf(CFG.version) >= 0);
 }
 
 console.log('\n==== v0.124 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');

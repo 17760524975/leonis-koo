@@ -237,7 +237,7 @@ function loadAd(platform) {
   /* ================= 5. 版本与三端 ================= */
   console.log('\n== 5. 版本与三端一致 ==');
   {
-    check('config 版本 ≥ v0.125', /^v0\.12[5-9]$/.test(CFG.version), CFG.version);
+    check('config 版本 ≥ v0.125', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.125'), CFG.version);
     const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
     check('miniprogram / preview 的 config.js 与源码同语义',
       sem('miniprogram/js/config.js') === sem('js/config.js') &&
@@ -246,7 +246,7 @@ function loadAd(platform) {
       sem('miniprogram/js/core.js') === sem('js/core.js') &&
       sem('preview/js/core.js') === sem('js/core.js'));
     check('小程序描述里写了 v0.125 及以后',
-      /v0\.12[5-9]/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
+      JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description.indexOf(CFG.version) >= 0);
   }
 
   console.log('\n==== v0.125 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');

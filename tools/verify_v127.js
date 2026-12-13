@@ -347,7 +347,7 @@ const FRIENDS = [
   /* ================= 6. 版本与三端 ================= */
   console.log('\n== 6. 版本与三端 ==');
   {
-    check('config 版本 ≥ v0.127', /^v0\.12[7-9]$/.test(CFG.version), CFG.version);
+    check('config 版本 ≥ v0.127', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.127'), CFG.version);
     const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
     check('miniprogram / preview 的 core.js 与源码同语义',
       sem('miniprogram/js/core.js') === sem('js/core.js') &&

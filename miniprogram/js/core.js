@@ -261,7 +261,7 @@ rankBack: null,
 rankT: 0,
 rankScroll: 0,
 rankScrollMax: 0,
-net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
+net: { on: false, ready: false, nick: '', openid: '', syncing: false, ts: 0, err: '' },
 me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
 authShown: false, authBtnRect: null,
 rankList: null,
@@ -1090,7 +1090,7 @@ if (!friendOn()) return;
 var L = C.RANK.list, V = rankView();
 var k = (view.scale || 1) * (view.dpr || 1);
 if (!(k > 0)) k = 2;
-k = Math.max(1, Math.min(3, Math.round(k)));
+k = Math.max(1, Math.min(3, Math.ceil(k - 0.001)));
 state.friendT = Date.now();
 state.friendRankInfo = null;
 var fs = friendStats();
@@ -1110,8 +1110,8 @@ ink1: (C.RANK.starInk && C.RANK.starInk[1]) || '#6C7B8A',
 ink2: (C.RANK.starInk && C.RANK.starInk[2]) || '#96522A',
 ink3: (C.RANK.starInk && C.RANK.starInk[3]) || '#8C7A63'
 },
-me: { nick: meNick(), avatar: meAvatarUrl(), cleared: fs.cleared,
-stars: fs.stars, weekStars: fs.weekStars, streak: fs.streak }
+me: { openid: state.net.openid || '', nick: meNick(), avatar: meAvatarUrl(),
+cleared: fs.cleared, stars: fs.stars, weekStars: fs.weekStars, streak: fs.streak }
 });
 } catch (e) { }
 }
@@ -7753,7 +7753,11 @@ ctx.save();
 ctx.beginPath();
 ctx.rect(V0.x, V0.y, V0.w, V0.h);
 ctx.clip();
-for (var j = 0; j < d.top.length; j++) {
+var j0 = Math.floor((state.rankScroll + (V0.y - ry) - L.rowH / 2) / step) + 1;
+if (!(j0 > 0)) j0 = 0;
+var j1 = Math.ceil((state.rankScroll + (V0.y + V0.h - ry) + L.rowH / 2) / step) - 1;
+if (j1 > d.top.length - 1) j1 = d.top.length - 1;
+for (var j = j0; j <= j1; j++) {
 rankRow(d.top[j], ry + j * step - state.rankScroll, j, !!d.top[j].me);
 }
 ctx.restore();
@@ -9021,6 +9025,7 @@ state.net.ready = false;
 return;
 }
 state.net.nick = (info && info.nick) || '';
+state.net.openid = (info && info.openid) || '';
 state.net.ready = true;
 if (info && (info.nick || info.avatar)) {
 var remote = {

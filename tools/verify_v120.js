@@ -146,7 +146,7 @@ function makeLogs() {
 
   /* 画一屏全国榜：填充色只有金色，档位色只出现在文字里 */
   const list20 = Array.from({ length: 20 }, (_, i) => ({
-    nick: '玩家' + (i + 1), v: [250, 243, 120, 110, 55, 48, 40, 12, 8][i % 9],
+    nick: '玩家' + (i + 1), v: [250, 120, 55, 8, 243, 110, 48, 40, 12][i % 9],
     v2: 10 + i, me: false, avatar: '', c: '#63C88B'
   }));
   S.overlay = 'rank'; S.rankTab = 0; S.rankT = 999; S.rankErr = '';
@@ -304,7 +304,7 @@ function makeLogs() {
 
   /* ================= 5. 三端一致 / 版本 ================= */
   section('5. 三端一致 / 版本');
-  check('config 版本是 v0.120 或更高', /^v0\.12[0-9]$/.test(CFG.version), CFG.version);
+  check('config 版本是 v0.120 或更高', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.120'), CFG.version);
   const semHash = p => require('crypto').createHash('md5')
     .update(require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'))).digest('hex').slice(0, 8);
   check('preview / miniprogram 的 core.js 与源码同语义',

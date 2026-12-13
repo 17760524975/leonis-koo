@@ -150,8 +150,8 @@ console.log('== 1. 画布尺寸被改写时不再变形 ==');
   check('子域源码按读回尺寸算 sx / sy', /cfg\.sx = aw \/ W/.test(SUB) && /cfg\.sy = ah \/ H/.test(SUB));
   check('主域把整块画布贴进请求矩形（两个缩放互相抵消）',
     /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
-  check('k 取整（避免小数尺寸每帧重设画布）',
-    /Math\.min\(3, Math\.round\(k\)\)/.test(CORE) && /Math\.round\(msg\.k \|\| 2\)/.test(SUB));
+  check('k 向上取整（画布 ≥ 屏幕密度，贴图只会缩不会放）',
+    /Math\.min\(3, Math\.ceil\(k - 0\.001\)\)/.test(CORE) && /Math\.round\(msg\.k \|\| 2\)/.test(SUB));
 }
 
 console.log('\n== 2. reload 真的转发下去了 ==');
@@ -287,7 +287,7 @@ cloudFlow().then((r) => {
     fs.readFileSync(path.join(ROOT, 'miniprogram', 'js', 'cloud.js'), 'utf8')));
 
   console.log('\n== 6. 版本 / 三端 ==');
-  check('config 版本 ≥ v0.122', /^v0\.12[2-9]$/.test(CFG.version), CFG.version);
+  check('config 版本 ≥ v0.122', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.122'), CFG.version);
   const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
   const h = (p) => require('crypto').createHash('md5').update(sem(p)).digest('hex').slice(0, 8);
   check('三端 core.js 同语义',

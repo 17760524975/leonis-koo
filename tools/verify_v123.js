@@ -324,7 +324,7 @@ console.log('\n== 5. 本周榜：本地周账本当兜底，能上榜了 ==');
 
   /* ================= 6. 版本 / 三端 ================= */
   console.log('\n== 6. 版本与三端一致 ==');
-  check('config 版本 ≥ v0.123', /^v0\.12[3-9]$/.test(CFG.version), CFG.version);
+  check('config 版本 ≥ v0.123', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.123'), CFG.version);
   const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
   check('miniprogram / preview 的 core.js 与源码同语义',
     sem('miniprogram/js/core.js') === sem('js/core.js') &&
@@ -333,7 +333,7 @@ console.log('\n== 5. 本周榜：本地周账本当兜底，能上榜了 ==');
     sem('miniprogram/js/config.js') === sem('js/config.js') &&
     sem('preview/js/config.js') === sem('js/config.js'));
   check('小程序描述里写了当前版本（v0.123 起）',
-    /v0\.12[3-9]/.test(JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description));
+    JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description.indexOf(CFG.version) >= 0);
 
   console.log('\n==== v0.123 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');
   process.exit(fail ? 1 : 0);

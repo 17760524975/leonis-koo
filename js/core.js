@@ -379,8 +379,10 @@
       rankScroll: 0,
       rankScrollMax: 0,
       /* v0.9 云端：登录态 / 榜单缓存 / 同步状态。没有云环境时全部保持默认，
-       * 界面自动降级成「未开启云同步」，不影响本地玩。 */
-      net: { on: false, ready: false, nick: '', syncing: false, ts: 0, err: '' },
+       * 界面自动降级成「未开启云同步」，不影响本地玩。
+       * v0.130：openid 只用来做**身份比对**（好友榜里认出「我」那一行），
+       * 不上屏、不进存档；登录成功时由云函数 login 回包填一次。 */
+      net: { on: false, ready: false, nick: '', openid: '', syncing: false, ts: 0, err: '' },
       /* v0.14 玩家资料：nick/avatar 是展示用的一份，src 标明来源
        *   auto   云函数按 openid 生成的化名（巧手1234）
        *   wx     微信授权拿到的真实昵称 + 头像
@@ -1603,8 +1605,12 @@
       /* v0.122：取整。真机上 view.scale 通常是 0.47 左右，乘 dpr 得到 1.13 / 1.9 这种
        * 小数 —— 画布尺寸带小数时，个别基础库的 width 赋值会被改写，
        * 于是「按 k 画、画布却不是 k 倍大」，贴回来就整块变形（用户看到的「排名被放大」）。
-       * 取整 + 子域按真实尺寸铺满，两道保险。 */
-      k = Math.max(1, Math.min(3, Math.round(k)));
+       * v0.130：**必须向上取整**。round 在 dpr 被压到 2 / 2.5 的机器上会把
+       * 1.25 变成 1：画布按 1 倍画、屏幕按 1.25 倍贴 → 整块放大约 25%，
+       * 文字 / 头像 / 奖牌全部发虚（用户 12/13：「字体和图片都有点失真」）。
+       * ceil 保证画布 ≥ 屏幕密度，贴图只会缩不会放 —— 缩比放在视觉上清楚得多。
+       * 例：375×812 / scale .5 / dpr 2.5 → k=2（1.25 的屏用 2 倍画）。 */
+      k = Math.max(1, Math.min(3, Math.ceil(k - 0.001)));
       state.friendT = Date.now();
       /* v0.120：回执字段留着只为兼容（子域根本没有向主域发消息的能力），
        * 界面不再依赖它 —— 名次 / 条数 / 错误原因全部由子域自己画。 */
@@ -1637,9 +1643,11 @@
             ink2: (C.RANK.starInk && C.RANK.starInk[2]) || '#96522A',
             ink3: (C.RANK.starInk && C.RANK.starInk[3]) || '#8C7A63'
           },
-          /* v0.65：好友榜也按星数排 —— 把 stars / weekStars 一起带过去 */
-          me: { nick: meNick(), avatar: meAvatarUrl(), cleared: fs.cleared,
-            stars: fs.stars, weekStars: fs.weekStars, streak: fs.streak }
+          /* v0.65：好友榜也按星数排 —— 把 stars / weekStars 一起带过去。
+           * v0.130：带上 openid —— 子域用 idKey 认「我」那一行（好友数据里
+           * 偶尔会带着自己），这才是身份去重的硬键；昵称/头像只作兜底。 */
+          me: { openid: state.net.openid || '', nick: meNick(), avatar: meAvatarUrl(),
+            cleared: fs.cleared, stars: fs.stars, weekStars: fs.weekStars, streak: fs.streak }
         });
       } catch (e) { /* 开放数据域不可用 → 界面走降级文案 */ }
     }
@@ -10737,12 +10745,22 @@
         text('拼完一关就会出现在这里', C.DESIGN.w / 2, ry + 140, 19, COL.textSub, 'center');
       } else {
         /* v0.119：整份列表按 scroll 平移，视口外的一律裁掉。
-         * 自己进榜就高亮（旧版只高亮榜尾那条，自己排第 4 会被当成路人）。 */
+         * 自己进榜就高亮（旧版只高亮榜尾那条，自己排第 4 会被当成路人）。
+         * v0.130：**只画落进视口的那几行**。topN 20 → 100 之后，无脑整份画
+         * 等于每帧 100 行文本 + 100 张头像/奖牌，打开排行榜会明显迟滞；
+         * 裁掉视口外的行，绘制量恒等于「一屏 4~5 行」，与列表长度无关。
+         * 行 j 的中心 = ry + j*step - scroll，行高 rowH：
+         *   可见 ⇔ 行下沿 > 视口顶 且 行上沿 < 视口底
+         * 边界各让 rowH/2，滚到一半时上下那两行半截也照常画（它们确实露出来了）。 */
         ctx.save();
         ctx.beginPath();
         ctx.rect(V0.x, V0.y, V0.w, V0.h);
         ctx.clip();
-        for (var j = 0; j < d.top.length; j++) {
+        var j0 = Math.floor((state.rankScroll + (V0.y - ry) - L.rowH / 2) / step) + 1;
+        if (!(j0 > 0)) j0 = 0;
+        var j1 = Math.ceil((state.rankScroll + (V0.y + V0.h - ry) + L.rowH / 2) / step) - 1;
+        if (j1 > d.top.length - 1) j1 = d.top.length - 1;
+        for (var j = j0; j <= j1; j++) {
           rankRow(d.top[j], ry + j * step - state.rankScroll, j, !!d.top[j].me);
         }
         ctx.restore();
@@ -12527,6 +12545,11 @@
             return;
           }
           state.net.nick = (info && info.nick) || '';
+          /* v0.130：好友榜的身份键。开放数据域里「好友那条」带 openid，
+           * 「我」这条是主域发过去的 —— 不带 openid 时只能靠昵称/头像猜，
+           * 玩家改过昵称或换过头像就认不出自己，于是「我」在榜上出现两次。
+           * 这里只用于比对，不参与展示、不落盘。 */
+          state.net.openid = (info && info.openid) || '';
           state.net.ready = true;
           /* v0.14：云端的资料优先（换设备也认这个名），但有个例外——
            * 云端还是系统化名（src=auto），本地却已经是玩家自己起的名，就别把人家改回去。 */

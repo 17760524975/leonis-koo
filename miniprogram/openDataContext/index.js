@@ -266,6 +266,16 @@ function rgba(c, a) {
   return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
 }
 
+/* v0.130：图片/文字清晰度。
+ * 子域是按 cfg.k 倍超采样画的（k 由主域按屏幕密度向上取整），贴回主域时是**缩小**。
+ * 缩小时不开高质量插值，头像的圆角边、奖牌的高光会被最近邻采样拉出锯齿；
+ * 字也是同一回事（字由 canvas 自己栅格化，这里只管图片的采样质量）。
+ * 单独包一层：部分基础库的 ctx 没有这个属性，赋值会抛错。 */
+function smooth() {
+  try { ctx.imageSmoothingEnabled = true; } catch (e) {}
+  try { ctx.imageSmoothingQuality = 'high'; } catch (e2) {}
+}
+
 /* v0.121：星图标的美术图没加载出来时画矢量星（主域 drawStar 的同一条路径）。
  * 旧版这里退回文字 '★' —— 老机型 / 特殊字库里这个字形会缺，画出来是一片空白，
  * 表现就是「星星凭空消失」。矢量星零字体依赖，且 tint 恒金，与主域口径一致。 */
@@ -318,6 +328,7 @@ function drawAvatar(url, cx, cy, r, nick, color) {
     ctx.save();
     rr(cx - r, cy - r, r * 2, r * 2, Math.round(r * 0.44));
     ctx.clip();
+    smooth();      // v0.130：头像是缩小贴回来的，高质量采样才不糊边
     try { ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); } catch (e) {}
     ctx.restore();
     return;
@@ -387,6 +398,16 @@ function idKey(o) {
   if (oid) return 'id:' + String(oid);
   return 'na:' + String((o && o.nick) || '') + '|' + String((o && o.avatar) || '');
 }
+/* v0.130：头像 URL 的**归一化键**。微信头像同一个人的不同尺寸是两个 URL
+ * （末段 /0、/132、/640，有的 CDN 还会带 ?x-oss-process=…），直接拿整串比
+ * 会把同一个人认成两个。这里只留「域名 + 路径」，尺寸段和 query 都剥掉。 */
+function avaKey(u) {
+  var s = String(u || '');
+  if (!s) return '';
+  s = s.replace(/[?#].*$/, '');
+  s = s.replace(/\/\d+$/, '');
+  return s;
+}
 function mergeInto(row, v) {
   /* 星数与周星来自同一条 KV 记录，跟着「星数更高的那条」走；通关/连胜单调，取 max */
   if (v.stars > row.stars) { row.stars = v.stars; row.weekStars = v.weekStars; }
@@ -398,11 +419,17 @@ function mergeInto(row, v) {
 function build(friends) {
   var out = [], seen = {}, avIndex = {};
   function add(o, v, isMe) {
-    var key = idKey(o), av = String(o.avatar || '');
-    var ex = seen[key] || (av && avIndex[av]) || null;
-    /* 自己没头像（没授权头像 / 取不到）时，退化到「同昵称」再认一次 ——
-     * 否则「我」会在列表里以「好友那条 + cfg.me 那条」出现两次，正是本次要修的现象。 */
-    if (!ex && isMe && !av) {
+    var key = idKey(o), av = String(o.avatar || ''), avk = avaKey(av);
+    var ex = seen[key] || (avk && avIndex[avk]) || null;
+    /* v0.130：自己那条的兜底识别。
+     * 旧版只在「自己没有头像」时才拿昵称去认 —— 真机上常见的是**头像 URL 变了**
+     *（换头像 / 云端存的还是旧尺寸 / 玩家没授权头像而好友那条有），
+     * 于是 openid 和头像两个键都对不上，「我」就出现在榜上两次。
+     * 现在：先比 openid（主域 v0.130 起会把 openid 带过来），再比归一化头像，
+     * 最后才用昵称 —— 但**只有拿不到 openid 时才猜昵称**：有硬键而对不上，
+     * 说明列表里本来就没有我，这时候猜昵称只会把一个同名好友误合进来。
+     * 昵称兜底还要跳过 '好友' 这个占位名（一串没昵称的好友不能并成一行）。 */
+    if (!ex && isMe && !o.openid && o.nick && o.nick !== '好友') {
       for (var j = 0; j < out.length; j++) {
         if (out[j].nick === o.nick) { ex = out[j]; break; }
       }
@@ -423,7 +450,7 @@ function build(friends) {
       me: !!isMe
     };
     seen[key] = row;
-    if (av) avIndex[av] = row;
+    if (avk) avIndex[avk] = row;
     out.push(row);
     return row;
   }
@@ -616,6 +643,8 @@ function draw() {
     ctx.restore();
 
     var rk = i + 1, rankCx = ROWR.rankCx, avaCx = ROWR.avaCx, nameX = ROWR.nameX;
+    /* v0.130：奖牌/星图都是缩小贴回来的，统一开高质量采样 */
+    smooth();
     /* v0.108：自己进前三也用奖牌（与主域 rankRow 同步）。 */
     if (i < 3) {
       var mi = ART['ic_medal' + (i + 1)];
@@ -720,6 +749,7 @@ function drawMineCard() {
   /* 名次徽标：前三名用对应奖牌（这就是用户要的「对应的奖牌图标」） */
   var bx = M.badgeCx, by = cy + M.badgeDy;
   var mi = (myRank >= 1 && myRank <= 3) ? ART['ic_medal' + myRank] : null;
+  smooth();     // v0.130：奖牌/星图缩小贴回，高质量采样
   if (mi && mi.width) {
     var ratio = mi.width / mi.height;
     var mw = Math.min(M.medalH * ratio, M.medalMax), mh = mw / ratio;

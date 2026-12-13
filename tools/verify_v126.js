@@ -159,7 +159,7 @@ console.log('\n== 4. 启动只预热兜底位 ==');
 /* ================= 5. 版本与三端 ================= */
 console.log('\n== 5. 版本与三端一致 ==');
 {
-  check('config 版本 ≥ v0.126', /^v0\.12[6-9]$/.test(CFG.version), CFG.version);
+  check('config 版本 ≥ v0.126', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.126'), CFG.version);
   const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
   check('miniprogram / preview 的 config.js 与源码同语义',
     sem('miniprogram/js/config.js') === sem('js/config.js') &&
@@ -174,7 +174,7 @@ console.log('\n== 5. 版本与三端一致 ==');
         fs.readFileSync(path.join(ROOT, p), 'utf8').indexOf(id) >= 0)));
   const desc = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description;
   /* 描述会随版本往后滚，这里只要求「不早于 v0.126」 */
-  check('小程序描述里写了 v0.126 或更新的版本', /v0\.12[6-9]/.test(desc));
+  check('小程序描述里写了 v0.126 或更新的版本', desc.indexOf(CFG.version) >= 0);
 }
 
 console.log('\n==== v0.126 验收：' + ok + '/' + (ok + fail) + ' 通过，' + fail + ' 项未通过 ====');

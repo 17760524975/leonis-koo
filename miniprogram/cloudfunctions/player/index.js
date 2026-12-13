@@ -39,12 +39,24 @@ const SEVENTS = 'starEvents';
 const INVITES = 'invites';           // v0.111：邀请关系表（_id = 被邀请人 openid）
 const MAX_SETS_BYTES = 200 * 1024;
 const MAX_NICK = 12;                 // 与 config.js PLAYER.nickMax 一致
-const MAX_STARS = 300;               // 100 关 × 3 的余量（当前 67 关 = 201）
+/* v0.130：**上限必须跟着题库走**。当前两套题库合计 103 关
+ *（tangram7 67 + tangram4 36）→ 满星 309。旧的 300 是按 93 关写的，
+ * 会把满星玩家的星数夹掉 9 颗：好友榜 KV 写的是本地真值 309、
+ * 全国榜却是夹过的 300 —— 同一个人两榜对不上，用户 12/13 说的
+ * 「好友榜拉取的数据都比全国榜多」就是这条（越靠前的玩家越明显）。
+ * 现在 330 = 309 + 7 关余量；清关 120 > 103，暂不用动。 */
+const MAX_STARS = 330;
 const MAX_CLEARED = 120;
 const WEEK_DAY_MAX = 60;             // 单日周星增量上限（防刷）
-/* v0.123：本地周账本兜底的上限。当前 103 关（七巧）+ 36 关（四巧）= 139 关 × 3 = 417，
- * 留 420 的余量；周榜一个人一周不可能超这个数。 */
+/* v0.123：本地周账本兜底的上限。103 关 × 3 = 309，留余量到 420；
+ * 周榜一个人一周不可能超这个数。 */
 const WEEK_MAX = 420;
+/* v0.130：全服榜返回条数。旧版固定 20 条 —— 玩家人数上来之后「全国榜」
+ * 只翻得到 20 个人，好友榜却能把整份好友列表滚完，于是被读成
+ * 「全国榜记录数据不全」。现在 100 条（查询取 150 条再在函数内排稳），
+ * 客户端 config.RANK.topN 与这里是同一个数（verify_v130 会比对）。 */
+const TOP_N = 100;
+const TOP_FETCH = 150;
 const TZ = 8 * 3600 * 1000;          // 北京时间
 
 function nickOf(openid) {  /* 稳定化名：openid 做个简单的字符串哈希 → 巧手 + 4 位。
@@ -235,7 +247,10 @@ const TAB_SPEC = {
   2: { v: 'weekStars', v2: 'weekCleared', v3: 'streak' }
 };
 
-async function rankOf(openid, tab, player) {
+/* v0.130：brief=true 时**不取列表**，只算「我第几名」。
+ * `sync` 每次通关都要拿 me.rank，而它不需要那 100 条 —— 榜单条数从 20 提到 100 后，
+ * 每次上行都白读 150 条文档（按流量/耗时都亏）。brief 只走两条 count。 */
+async function rankOf(openid, tab, player, brief) {
   const spec = TAB_SPEC[tab] || TAB_SPEC[0];
   const field = spec.v, f2 = spec.v2;
   let list = [];
@@ -243,14 +258,14 @@ async function rankOf(openid, tab, player) {
    * 于是「索引没建 / 字段类型不对 / 权限」在界面上长得和「真的没人上榜」一模一样，
    * 本周榜空了三版都说不清是哪一种。现在把 errMsg 带回给客户端显示。 */
   let note = '';
-  try {
+  if (!brief) try {
     /* 云数据库的多字段 orderBy 逐级生效，但同分时仍可能乱序 →
-     * 取回 60 条在函数内再排一次，保证展示顺序与名次算法完全一致。 */
+     * 取回 TOP_FETCH 条在函数内再排一次，保证展示顺序与名次算法完全一致。 */
     const r = await db.collection(PLAYERS)
       .where({ [field]: _.gt(0) })
       .orderBy(field, 'desc')
       .orderBy(f2, 'desc')
-      .limit(60)
+      .limit(TOP_FETCH)
       .get();
     const rows = r.data.sort((a, b) => {
       if ((b[field] | 0) !== (a[field] | 0)) return (b[field] | 0) - (a[field] | 0);
@@ -258,7 +273,7 @@ async function rankOf(openid, tab, player) {
       if (spec.v3 && (b[spec.v3] | 0) !== (a[spec.v3] | 0)) return (b[spec.v3] | 0) - (a[spec.v3] | 0);
       return (a.updatedAt | 0) - (b.updatedAt | 0);      // 同分早到者靠前
     });
-    list = rows.slice(0, 20).map(p => {
+    list = rows.slice(0, TOP_N).map(p => {
       const item = {
         nick: p.nick || nickOf(p.openid),
         avatar: p.avatar || '',
@@ -291,12 +306,14 @@ async function rankOf(openid, tab, player) {
       const g0 = await db.collection(PLAYERS).where({ [field]: _.gt(0) }).count();
       rank = g0.total + 1;
     }
-  } catch (e) { rank = list.length + 1; }
+  } catch (e) { rank = brief ? 0 : list.length + 1; }
 
   let totalPlayers = 0;
-  try {
-    totalPlayers = (await db.collection(PLAYERS).where({ [field]: _.gt(0) }).count()).total;
-  } catch (e) { totalPlayers = list.length; }
+  if (!brief) {
+    try {
+      totalPlayers = (await db.collection(PLAYERS).where({ [field]: _.gt(0) }).count()).total;
+    } catch (e) { totalPlayers = list.length; }
+  }
 
   const me = {
     nick: player.nick, avatar: player.avatar || '',
@@ -403,7 +420,7 @@ exports.main = async (event, context) => {
       /* v0.18：三项都是「只增不减」的进度量，取 max 而不是直接覆盖。
        * 换设备登录、旧版本客户端晚到的上行，都不会把成绩改小。
        * streak 语义 = 历史最高连胜（榜单口径），失败不影响它。
-       * v0.65：上限按 100 关口径收紧到 300 星 / 120 关。 */
+       * v0.130：上限改为跟随题库（103 关 → 309 星；MAX_STARS 留到 330）。 */
       const stars = Math.max(p.stars | 0,
         Math.max(0, Math.min(MAX_STARS, stats.stars | 0)));
       const cleared = Math.max(p.cleared | 0,
@@ -490,7 +507,8 @@ exports.main = async (event, context) => {
         } catch (e2) { /* 忽略：下次再来 */ }
       }
       const merged = Object.assign({}, p, upd);
-      const rk = await rankOf(OPENID, 0, merged);
+      /* v0.130：只要名次，不取列表（每次通关上行都省下 150 条文档的读取） */
+      const rk = await rankOf(OPENID, 0, merged, true);
       return {
         ok: true, nick, avatar, src, auth,
         me: { nick, avatar, v: stars, v2: cleared, rank: rk.me.rank },

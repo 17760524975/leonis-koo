@@ -116,10 +116,13 @@ function main() {
   const src = readTarget();
   const next = splice(src, block);
   if (check) {
-    if (next !== src) {
+    /* Windows 工作副本是 CRLF（.gitattributes 的 eol=crlf），而生成块是 LF，
+     * 直接比字符串会把「完全一致」判成不一致。比对前统一换行符。 */
+    const norm = (s) => String(s).replace(/\r\n/g, '\n');
+    if (norm(next) !== norm(src)) {
       console.error('[x] 开放数据域的行版式与 js/config.js 不一致 —— 跑 node tools/gen_odc_layout.js 重新生成');
       /* 指出第一处差异，便于排查 */
-      const a = src.split('\n'), b = next.split('\n');
+      const a = norm(src).split('\n'), b = norm(next).split('\n');
       for (let k = 0; k < Math.max(a.length, b.length); k++) {
         if (a[k] !== b[k]) {
           console.error('   首个差异在子域第 ' + (k + 1) + ' 行：');

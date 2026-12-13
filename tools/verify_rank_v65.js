@@ -340,7 +340,8 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
 
   /* ================= 7. 防刷 ================= */
   section('7. 防刷上限');
-  check('stars ≤ 300 / cleared ≤ 120', /MAX_STARS = 300/.test(CFN) && /MAX_CLEARED = 120/.test(CFN));
+  /* v0.130：上限跟随题库（103 关 → 满星 309），330 起才夹得住满星玩家 */
+  check('stars ≤ 330 / cleared ≤ 120（≥ 309 的满星）', /MAX_STARS = 330/.test(CFN) && /MAX_CLEARED = 120/.test(CFN));
   check('周星单条只收 1~3 星', /if \(stars < 1 \|\| stars > 3\) return \{ delta: 0/.test(CFN));
   check('单日周星增量 ≤ 60', /WEEK_DAY_MAX = 60/.test(CFN) && /dayGain > WEEK_DAY_MAX/.test(CFN));
   check('只认当天事件（补刷历史不收）', /day !== dayKeyCN\(Date\.now\(\)\)/.test(CFN));

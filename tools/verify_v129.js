@@ -194,7 +194,7 @@ function unitByUnit(box, unit) { return box.insts.filter(i => i.__unit === unit)
   /* ================= 3. 版本与三端 ================= */
   console.log('\n== 3. 版本与三端 ==');
   {
-    check('config 版本 ≥ v0.129', /^v0\.12[9]$/.test(CFG.version) || /^v0\.1[3-9]/.test(CFG.version), CFG.version);
+    check('config 版本 ≥ v0.129', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.129'), CFG.version);
     const sem = (p) => require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'));
     check('miniprogram / preview 的 core.js 与源码同语义',
       sem('miniprogram/js/core.js') === sem('js/core.js') &&
@@ -207,7 +207,7 @@ function unitByUnit(box, unit) { return box.insts.filter(i => i.__unit === unit)
       /var HARD = \{ 1001: 1, 1002: 1, 1005: 1, 1006: 1, 1007: 1, 1008: 1 \}/.test(ADSRC) &&
       ADSRC.indexOf('hardBlocked(s)') >= 0);
     const desc = JSON.parse(fs.readFileSync(path.join(ROOT, 'miniprogram/project.config.json'), 'utf8')).description;
-    check('工程描述带 v0.129', /v0\.129/.test(desc));
+    check('工程描述带当前版本号', String(desc).indexOf(CFG.version) >= 0, CFG.version);
     check('本版说明文档存在',
       fs.existsSync(path.join(ROOT, 'docs', 'v0.129-分享菜单与朋友圈-广告审核中兼容.md')));
     check('README 有 v0.129 行', /v0\.129（/.test(fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8')));

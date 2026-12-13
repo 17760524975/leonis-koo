@@ -113,9 +113,11 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   settings: { sfx: false, bgm: false }, coin: 900, energy: 16
 });
 
-/* 20 条假榜：星数刻意压在全国榜四档上（250 金 / 120 银 / 55 铜 / 8 低） */
+/* 20 条假榜：星数刻意压在全国榜四档上（250 金 / 120 银 / 55 铜 / 8 低）。
+ * v0.130：四档必须落在**第一屏**（前 4 行）—— 主域现在只画视口里的行，
+ * 排在后面的行不画，断言就看不到颜色了。 */
 function fakeList(n) {
-  const vs = [250, 243, 120, 110, 55, 48, 40, 12, 8];
+  const vs = [250, 120, 55, 8, 243, 110, 48, 40, 12];
   const out = [];
   for (let i = 0; i < n; i++) {
     out.push({ nick: '玩家' + (i + 1), v: vs[i % vs.length], v2: 10 + i, me: false, avatar: '', c: '#63C88B' });
@@ -156,7 +158,7 @@ function fakeList(n) {
   check('55 星：数字用铜档色', (txt('55')[0] || {}).color === INK[2], (txt('55')[0] || {}).color);
   check('8 星：数字用最低档色', (txt('8')[0] || {}).color === INK[3], (txt('8')[0] || {}).color);
   check('同档的 243 / 250 同色（分档只看区间，不看名次）',
-    (txt('243')[0] || {}).color === (txt('250')[0] || {}).color);
+    D.starTierInk(243, 0) === D.starTierInk(250, 0) && D.starTierInk(243, 0) === INK[0]);
   /* v0.120：图标恒金星，四档色只落在数字上（用户 12/10 第三次说明）。
    * images 为空 → 走矢量兜底，此时填色必须是金星色，不能是档位色。 */
   const GOLD = CFG.COLORS.starOn;
@@ -350,7 +352,7 @@ function fakeList(n) {
 
   /* ================= 5. 三端一致 ================= */
   section('5. 三端一致 / 版本');
-  check('config 版本 ≥ v0.119', /^v0\.(11[9]|12\d)/.test(CFG.version), CFG.version);
+  check('config 版本 ≥ v0.119', require('./vercmp')(CFG.version) >= require('./vercmp')('v0.119'), CFG.version);
   const semHash = p => require('crypto').createHash('md5')
     .update(require('./lib/pack.js').strip(fs.readFileSync(path.join(ROOT, p), 'utf8'))).digest('hex').slice(0, 8);
   check('preview / miniprogram 的 core.js 与源码同语义',

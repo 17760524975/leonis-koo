@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.129',
+version: 'v0.130',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -336,7 +336,7 @@ RANK: {
 tabs: ['全国榜', '好友榜', '本周榜'],
 unit: ['★', '★', '★'],
 useMock: false,
-topN: 20,
+topN: 100,
 fetchTimeout: 6000,
 list: { x: 92, w: 566, top: 632, step: 152, rowH: 136, rows: 4, h: 608,
 row: {

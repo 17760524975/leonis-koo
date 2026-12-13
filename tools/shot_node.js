@@ -126,6 +126,18 @@ const scenes = {
     D.setupLevel(3);
     S.page = 'play'; S.fade = 1; S.pageT = 9999;
     frames(30);
+  },
+  /* v0.130：全国榜 100 条（验证按视口裁剪后仍只画一屏、行不被裁坏） */
+  rank100() {
+    const list = [];
+    for (let i = 0; i < 100; i++) {
+      list.push({ nick: '玩家' + (i + 1), v: Math.max(1, 309 - i * 3), v2: 103 - i,
+        me: i === 7, avatar: '', c: '#63C88B' });
+    }
+    S.overlay = 'rank'; S.rankBack = null; S.rankTab = 0; S.rankT = 999; S.rankErr = '';
+    S.rankList = { list, me: null, totalPlayers: 100 }; S.rankListTab = 0;
+    S.rankScroll = 0;
+    S.dirty = true; frames(20);
   }
 };
 
