@@ -31,9 +31,14 @@ function createCloud() {
   function enabled() {
     return !!(C.enabled && C.envId && hasCloud());
   }
+  /* v0.135：**先把 msg 截短，再跑正则**。
+   * 旧写法是「跑完正则、最后才 slice(0,40)」—— e.errMsg 有时候是整段 HTML 错误页
+   * 或几十 KB 的堆栈文本，几条 /a.*b|c.*d/i 在上面回溯，慢的时候会一路吃到
+   * 「Maximum call stack size exceeded」；而工具的上报器再去序列化这个超长错误，
+   * 又自己爆一次栈，最后控制台只剩「Stack overflow」，真正的报错内容全被吞掉。 */
   function errText(e) {
     var code = e && (e.errCode || e.errcode);
-    var msg = (e && (e.errMsg || e.message)) || '网络异常';
+    var msg = String((e && (e.errMsg || e.message)) || '网络异常').slice(0, 300);
     if (code === -501000 || /env.*not.*exist|invalid env/i.test(msg)) return '云环境 ID 不对';
     if (/cloudfunction|FunctionName/i.test(msg)) return '云函数未部署';
     if (/collection.*not.*exist|DATABASE_COLLECTION_NOT_EXIST|Db or Table not exist/i.test(msg)) return '数据库集合未创建';
@@ -62,7 +67,14 @@ function createCloud() {
         },
         fail: function (e) {
           lastErr = errText(e);
-          cb({ msg: lastErr, raw: e });
+          /* v0.135：**不要把底层失败对象整个挂到 err 上**。
+           * 旧写法 `raw: e` 让 wx 的回包（里面常带 request / context / 内部对象图，
+           * 甚至是循环引用）跟着错误对象一路传进核心层；平时没人读它，但只要
+           * 开发者工具/上报器对它做一次深序列化，就会「Maximum call stack size
+           * exceeded」，把真正的报错信息盖掉（用户 12/13 的截图就是这一层）。
+           * 只留两个标量，够排查、也一定能序列化。 */
+          cb({ msg: lastErr, raw: { errCode: (e && (e.errCode || e.errcode)) || 0,
+            errMsg: String((e && (e.errMsg || e.message)) || '').slice(0, 120) } });
         }
       });
     } catch (e) {

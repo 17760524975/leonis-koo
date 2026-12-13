@@ -18,6 +18,52 @@ var adLib = require('./js/ad.js');           // v0.9：banner / 激励视频 / �
 var canvas = wx.createCanvas();
 var ctx = canvas.getContext('2d');
 
+/* ---------------- 全局错误「接住」（v0.135） ----------------
+ * 用户 12/13 报「排行榜一直报错，但看不到具体内容」，截图里只有：
+ *   regular expression: /wx[0-9a-f]{16}/: Stack overflow
+ *   report error: Maximum call stack size exceeded  RangeError
+ * 栈全在工具自己身上（WAGame.js 的 errorReport + extensions/inject/documentstart
+ * 的 t.deepSerialize）。也就是说：**业务代码先抛了一个错，工具去上报它的时候，
+ * 在「把错误相关对象深序列化 + 对超长堆栈跑正则」这一步又爆了一次栈**，
+ * 原始的 message 就这么被吃掉了。
+ *
+ * 这里补两件事，规矩是「只碰字符串」：
+ *   ① 接住 wx.onError / wx.onUnhandledRejection，把内容压成 300 字以内的纯文本；
+ *   ② 只把**字符串**交给 console —— 永远不传对象 / 错误实例，避免再触发一次深序列化
+ *      （这正是工具爆栈的入口）。
+ * 排查时在控制台敲 __errDiag()，拿到最近一次错误；__errList() 看最近 20 条。
+ */
+var ERR_LOG = [], ERR_LAST = null;
+function briefMsg(e) {
+  var s = '';
+  try {
+    if (typeof e === 'string') s = e;
+    else if (e && (e.message || e.errMsg)) {
+      s = String(e.message || e.errMsg);
+      /* 堆栈只取第一帧：够定位到文件行，又不会把几千帧一起喂给正则 */
+      var st = e.stack ? String(e.stack).split('\n')[1] : '';
+      if (st) s += ' |' + st.replace(/^\s*at\s*/, ' at ');
+    } else s = String(e);
+  } catch (x) { s = '[unstringifiable]'; }
+  s = s.replace(/\s+/g, ' ').trim();
+  return s.length > 300 ? s.slice(0, 300) + '…' : s;
+}
+function catchErr(e, where) {
+  var rec = { at: where, msg: briefMsg(e), t: Date.now() };
+  ERR_LAST = rec;
+  ERR_LOG.push(rec);
+  if (ERR_LOG.length > 20) ERR_LOG.shift();
+  try { console.error('[方寸巧拼] ' + where + ' → ' + rec.msg); } catch (x) {}
+}
+try { if (wx.onError) wx.onError(function (e) { catchErr(e, 'onError'); }); } catch (e1) {}
+try {
+  if (wx.onUnhandledRejection) wx.onUnhandledRejection(function (r) { catchErr(r && r.reason, 'promise'); });
+} catch (e2) {}
+try {
+  globalThis.__errDiag = function () { return ERR_LAST ? (ERR_LAST.at + ' → ' + ERR_LAST.msg) : '(无错误)'; };
+  globalThis.__errList = function () { return ERR_LOG.slice(); };
+} catch (e3) {}
+
 /* ---------------- 系统信息（新旧 API 兼容） ---------------- */
 function sysInfo() {
   var info = null;
