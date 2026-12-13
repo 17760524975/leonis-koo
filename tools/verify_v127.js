@@ -246,12 +246,14 @@ const FRIENDS = [
   {
     check('friendCardH() = 视口底到卡顶的 gap + 卡高',
       /function friendCardH\(\)[\s\S]{0,420}?return gap \+ \(M\.h \| 0\);/.test(CORESRC));
-    check('show 消息把 card 一起发给子域',
-      /w: L\.w, h: V\.h, card: friendCardH\(\), k: k, scrollY: 0, pad: PAD/.test(CORESRC));
+    check('show 消息把 card 一起发给子域（v0.135：k 改小数，并带设备像素 pw/ph）',
+      /w: L\.w, h: V\.h, card: friendCardH\(\), k: box\.k, scrollY: 0, pad: PAD/.test(CORESRC) &&
+      /pw: box\.dw, ph: box\.dh/.test(CORESRC));
     check('friendrank 把 card 转发进开放数据域（0..200 夹取）',
       /card: Math\.max\(0, Math\.min\(200, Math\.round\(opt\.card \|\| 0\)\)\)/.test(FRIEND));
-    check('贴图高度加上卡（否则卡片少一截）',
-      /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORESRC));
+    check('贴图高度加上卡（否则卡片少一截；v0.135 在 friendBlit 里算进设备像素框）',
+      /var w = V\.w \+ PADF, h = V\.h \+ friendCardH\(\);/.test(CORESRC) &&
+      /dh: Math\.round\(h \* k\)/.test(CORESRC));
     check('好友榜不再由主域重复画卡（条件含 friendT，隐私没过时仍回退主域画）',
       /if \(!\(state\.rankTab === 1 && friendOn\(\) && state\.friendT && friendCardH\(\) > 0\)\) \{[\s\S]{0,80}?renderMyRankCard\(d\);/.test(CORESRC));
     check('主域与子域共用同一组装奖牌公式（medalMax/medalH）',
@@ -298,18 +300,20 @@ const FRIENDS = [
     ctl.calls.length = 0;
     D.fireBtn('rank_t0');
     step(16);
-    check('请求发出且列表清空（切榜不预显）', ctl.calls.join(',') === '0' && S.rankList === null,
-      JSON.stringify({ calls: ctl.calls, list: S.rankList }));
+    check('请求发出、且先把本页签缓存摆上（v0.135：不再清空）',
+      ctl.calls.join(',') === '0' && !!S.rankList && S.rankList.list.length === 2,
+      JSON.stringify({ calls: ctl.calls, n: S.rankList && S.rankList.list.length }));
     await sleep(140);
     step(16);
     check('回调一直不来 → 看门狗把 loading 收掉', S.rankLoading === false);
-    check('并给出可读的失败原因', /超时/.test(S.rankErr), S.rankErr);
+    check('有缓存时不摆失败页，只留一句轻提示', S.rankErr === '' &&
+      !!S.toast && /上次数据|超时/.test(S.toast.text), { err: S.rankErr, toast: S.toast && S.toast.text });
     /* 这个页签早就成功过一次（打开排行榜时）→ 超时后用缓存兜底，画面仍有行 */
     check('超时但有缓存：回填缓存，列表不空（不是一片空白）',
       S.rankList && S.rankList.list.length === 2, S.rankList && S.rankList.list.length);
 
     /* 没有任何缓存的页签超时 → 必须摆出「加载失败 + 重新加载」，不能空白 */
-    delete S.rankCache[S.rankCacheKey ? S.rankCacheKey(2) : '2:W1'];
+    delete S.rankCache['2'];        // v0.135：缓存键固定为页签号
     D.fireBtn('rank_t2');
     step(16);
     await sleep(140);
@@ -329,9 +333,10 @@ const FRIENDS = [
     D.fireBtn('rank_t2');
     await sleep(40);
     step(16);
-    check('请求失败但本页签有缓存：回填缓存、榜单不空', cached === 2 &&
-      S.rankList && S.rankList.list.length === 2 && /网络异常/.test(S.rankErr),
-      JSON.stringify({ list: S.rankList && S.rankList.list.length, err: S.rankErr }));
+    check('请求失败但本页签有缓存：列表保持原样、只给轻提示', cached === 2 &&
+      S.rankList && S.rankList.list.length === 2 && S.rankErr === '' &&
+      !!S.toast && /上次数据/.test(S.toast.text),
+      JSON.stringify({ list: S.rankList && S.rankList.list.length, err: S.rankErr, toast: S.toast && S.toast.text }));
     check('失败兜底只读本页签那一桶（不会串出全国榜的行）',
       S.rankList && S.rankList.list.some(r => r.nick === '连击王'));
 

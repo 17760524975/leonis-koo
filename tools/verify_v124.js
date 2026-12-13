@@ -39,8 +39,9 @@ console.log('== 1. 三个榜单的加载占位都不再画 ==');
   check('主域没有「正在加载榜单…」', !/正在加载榜单/.test(CORE));
   check('主域没有「正在读取好友榜…」', !/正在读取好友榜/.test(CORE));
   check('子域没有「正在读取好友…」', !/正在读取好友/.test(SUB));
-  check('子域 loading/init 清屏后直接 return（不留字）',
-    /if \(state === 'loading' \|\| state === 'init'\) \{[\s\S]{0,400}?\n    return;\n  \}/.test(SUB));
+  check('子域首次加载（无缓存）清屏后直接 return（不留字）',
+    /if \(state === 'init'\) \{/.test(SUB) &&
+    /if \(state === 'loading' && !rows\.length\) \{/.test(SUB));
   check('全仓交付物里也没有这两句（preview / miniprogram 同步过了）',
     !/正在加载榜单/.test(fs.readFileSync(path.join(ROOT, 'preview', 'js', 'core.js'), 'utf8')));
 }
@@ -80,17 +81,17 @@ console.log('\n== 3. 好友榜首帧未到时留白，不闪「好友榜要在�
 console.log('\n== 4. 切换页签只剩「空白 → 本榜数据」两种状态 ==');
 {
   const sel = (CORE.match(/function selectRankTab\(tab, force\)[\s\S]*?\n    \}\n/) || [''])[0];
-  check('selectRankTab 把列表清空（不再预显缓存）',
-    /state\.rankList = null;/.test(sel) &&
-    !/state\.rankList = state\.rankCache\[ck\] \|\| null;/.test(sel));
+  check('v0.135：切榜先摆本页签缓存（不再清空），随后异步刷新',
+    /state\.rankList = rankCacheOf\(tab\);/.test(sel));
   check('切榜仍会发新请求（force 传到底）', /cloudRank\(tab, force\);/.test(sel));
   check('切榜仍回到顶部', /state\.rankScroll = 0;/.test(sel));
-  check('清空后立刻重画（不会把上一榜停在屏幕上）', /state\.dirty = true;/.test(sel));
+  check('摆上缓存后立刻重画（列表马上可见）', /state\.dirty = true;/.test(sel));
 
   const cl = (CORE.match(/function cloudRank\(tab, force\)[\s\S]*?\n    \}\n/) || [''])[0];
   const errSeg = cl.slice(cl.indexOf('if (err) {'), cl.indexOf('var data = res'));
-  check('请求失败时才用本页签自己的缓存兜底',
-    /state\.rankList = state\.rankCache\[ck\] \|\| null;/.test(errSeg), errSeg.length);
+  check('请求失败时保留当前列表（有缓存就继续摆，不换失败页）',
+    /var cachedErr = rankCacheOf\(tab\);/.test(errSeg) &&
+    /state\.rankList = cachedErr;/.test(errSeg), errSeg.length);
   check('兜底用的缓存键是按页签算的（不会串榜）',
     /var seq = \+\+state\.rankSeq, ck = rankCacheKey\(tab\);/.test(cl));
   check('成功回调只在当前页签时改界面', /if \(state\.rankTab === tab\) \{ state\.rankList = data;/.test(cl));

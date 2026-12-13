@@ -112,7 +112,7 @@ check('judge 里算了 ownDist（按指派槽位，而不是最大重叠目标�
 check('judge 里算了 shapeBadN 并用它闸住原地转身',
   /res\.shapeBadN = shapeBadN/.test(judgeSrc) && /if \(shapeBadN <= spinBadMax\)/.test(judgeSrc));
 check('inBounds 里仍是 inPlaceSpin < 0（闸门还在，只是判据变了）',
-  /inPlaceSpin < 0;/.test(judgeSrc));
+  /inPlaceSpin < 0[^;]*;/.test(judgeSrc));
 check('core 注入了 rawAltCap 与 spinBadMax',
   /FJ\.rawAltCap = pick\('rawAltCap'/.test(coreSrc) &&
   /FJ\.spinBadMax = pick\('spinBadMax'/.test(coreSrc));

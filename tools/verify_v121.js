@@ -116,10 +116,13 @@ const run1 = runSub(FRIENDS, ME);
 check('画布宽度 = 行宽 + pad（566+16）', run1.sc.width === (566 + 16) * 2, run1.sc.width);
 check('config 里的 pad 与子域默认值一致',
   (CFG.RANK.friend && CFG.RANK.friend.pad) === 16, CFG.RANK.friend);
-check('core 贴图时往左让出 pad、宽度加 pad',
-  /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
-check('core 的 show 消息带上了 pad',
-  /w: L\.w, h: V\.h, card: friendCardH\(\), k: k, scrollY: 0, pad: PAD/.test(CORE));
+check('core 贴图时往左让出 pad、宽度加 pad（v0.135：改在 friendBlit 里算设备像素框）',
+  /var V = rankView\(\), PADF = \(C\.RANK\.friend && C\.RANK\.friend\.pad\) \|\| 0;/.test(CORE) &&
+  /var w = V\.w \+ PADF, h = V\.h \+ friendCardH\(\);/.test(CORE) &&
+  /dx: Math\.round\(\(view\.ox \+ \(V\.x - PADF\) \* s\) \* dpr\)/.test(CORE));
+check('core 的 show 消息带上了 pad（并把设备像素宽高 pw/ph 一起发）',
+  /w: L\.w, h: V\.h, card: friendCardH\(\), k: box\.k, scrollY: 0, pad: PAD/.test(CORE) &&
+  /pw: box\.dw, ph: box\.dh/.test(CORE));
 check('friendrank 把 pad 转发进子域（0..40 夹取）',
   /pad: Math\.max\(0, Math\.min\(40, Math\.round\(opt\.pad \|\| 0\)\)\)/.test(FRIEND));
 
@@ -136,11 +139,13 @@ check('没有把前三名降级成数字', !run1.rec.texts.some(t => /^[123]$/.t
 console.log('\n== 3. 星图标 + 数字（与主域 drawStar 同公式）==');
 const s1 = run1.rec.images.find(i => i.key === 'ic_star' && Math.abs((i.y + i.h / 2) - 68) < 2);
 check('第一行画了金星图标', !!s1, s1 && { x: +s1.x.toFixed(1), y: s1.y, w: +s1.w.toFixed(1) });
-check('星图边长 = 15 × 2.02（主域 ICON_ART.star.box）', s1 && Math.abs(s1.w - 15 * 2.02) < 0.05, s1 && s1.w);
+check('星图边长 = 15 × 2.02（主域 ICON_ART.star.box；v0.135 贴图对齐设备像素，容忍 1px）',
+  s1 && Math.abs(s1.w - 15 * 2.02) <= 1, s1 && s1.w);
 /* 主域：cx = vRight - vw - starR*2.2 - 8；左缘 = cx - side/2 */
 const vw208 = '208'.length * 15;
 const cx1 = (566 - 24) - vw208 - 15 * 2.2 - 8;
-check('星图左缘 = 主域同一落点', s1 && Math.abs(s1.x - (cx1 - 15 * 2.02 / 2)) < 0.5,
+check('星图左缘 = 主域同一落点（容忍 1px 的整像素对齐）',
+  s1 && Math.abs(s1.x - (cx1 - 15 * 2.02 / 2)) <= 1,
   s1 && [+s1.x.toFixed(1), +(cx1 - 15.2).toFixed(1)]);
 const n208 = run1.rec.texts.find(t => t.s === '208');
 check('星数 208 右对齐在 566-24 处', n208 && Math.abs(n208.x - 542) < 0.01 && n208.align === 'right', n208);

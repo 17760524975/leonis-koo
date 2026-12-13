@@ -71,8 +71,13 @@ function cleanNick(s) {
   return String(s == null ? '' : s).replace(/[\r\n\t]+/g, ' ').trim().slice(0, MAX_NICK);
 }
 function cleanAvatar(s) {
-  const v = String(s == null ? '' : s).slice(0, 300);
-  /* 只收 https：微信头像（thirdwx.qlogo.cn）与云存储 CDN 都是 https */
+  let v = String(s == null ? '' : s).trim().slice(0, 300);
+  /* v0.135：**老账号的微信头像 URL 是 http://thirdwx.qlogo.cn/…**。
+   * 旧版只收 https，于是这些玩家授权过的头像在第一次上行时就被洗成 ''，
+   * 全国榜 / 本周榜上他们永远是首字头像 —— 用户 12/13「很多玩家没有微信头像」
+   * 的一大来源，不是玩家没授权。
+   * qlogo 两种协议都通，这里统一升级成 https 再存（小游戏也只允许 https 加载）。 */
+  if (/^http:\/\//i.test(v)) v = 'https://' + v.slice(7);
   return /^https:\/\/[^\s]+$/i.test(v) ? v : '';
 }
 function cleanSrc(s) {
@@ -361,7 +366,11 @@ exports.main = async (event, context) => {
       const data = {};
       const nk = cleanNick(event.nick);
       if (nk) data.nick = nk;
-      if (event.avatar !== undefined) data.avatar = cleanAvatar(event.avatar);
+      /* v0.135：同上 —— 空 avatar 不清空已有值（清空只能由重新授权覆盖） */
+      if (event.avatar !== undefined) {
+        const av = cleanAvatar(event.avatar);
+        if (av) data.avatar = av;
+      }
       if (event.src) data.src = cleanSrc(event.src);
       if (event.auth !== undefined) data.auth = !!event.auth;
       data.updatedAt = now;
@@ -486,7 +495,16 @@ exports.main = async (event, context) => {
       let auth = !!p.auth;
       const pn = cleanNick(prof.nick);
       if (pn) nick = pn;
-      if (prof.avatar !== undefined) avatar = cleanAvatar(prof.avatar);
+      /* v0.135：**空头像不许覆盖已有头像**。
+       * 旧写是 `if (prof.avatar !== undefined) avatar = cleanAvatar(prof.avatar)`，
+       * 而客户端每次上行都会带 `avatar: meAvatarUrl()`——玩家这台设备一时读不到
+       * 微信资料（未授权 / 静默接口被收口 / 换设备还没 restore）时它就是个空串，
+       * 一次上行就把云端存着的好头像抹成 ''。头像一旦被抹，除非重新授权，
+       * 否则榜单上永远是首字 —— 这也是「很多人没头像」的另一半原因。 */
+      if (prof.avatar !== undefined) {
+        const av = cleanAvatar(prof.avatar);
+        if (av) avatar = av;
+      }
       if (prof.src) src = cleanSrc(prof.src);
       if (prof.auth !== undefined) auth = !!prof.auth;
 

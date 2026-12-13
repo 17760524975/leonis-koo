@@ -254,10 +254,16 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   /* 页签已从「全服榜」改成「全国榜」（排行榜里避开「服」这个游戏词），三档不变。 */
   check('页签文案 = 全国 / 好友 / 本周', CFG.RANK.tabs.join('/') === '全国榜/好友榜/本周榜', CFG.RANK.tabs.join('/'));
   check('三榜单位都是星星', CFG.RANK.unit.join('') === '★★★', CFG.RANK.unit.join(''));
+  /* v0.135：桶键改成固定页签号，周键跟着数据一起存（d.weekKey），跨周由 rankCacheOf 判。
+   * 旧写法把周键拼进键名（'2:2026-W48'），冷启动时周键还没从盘里读回来，算成 '2:na'，
+   * 于是「上次的本周榜」永远对不上桶 —— 用户点开就是空白。 */
   S.rankMeta.weekKey = '2026-W48';
-  check('本周榜缓存键带 weekKey', D.rankCacheKey(2) === '2:2026-W48', D.rankCacheKey(2));
+  check('本周榜缓存键固定为页签号（不拼周键）', D.rankCacheKey(2) === '2', D.rankCacheKey(2));
+  S.rankCache = { '2': { list: [{ nick: '周榜人', v: 9 }], me: null, weekKey: '2026-W48' } };
+  check('同一周：缓存命中', !!D.rankCacheOf(2), JSON.stringify(S.rankCache['2']));
   S.rankMeta.weekKey = '2026-W49';
-  check('跨周后缓存键自动换桶（旧桶不再命中）', D.rankCacheKey(2) === '2:2026-W49', D.rankCacheKey(2));
+  check('跨周后旧桶不再命中（rankCacheOf 作废）', D.rankCacheOf(2) === null, String(D.rankCacheOf(2)));
+  S.rankCache = {};
   check('全服榜缓存键与周无关', D.rankCacheKey(0) === '0' && D.rankCacheKey(1) === '1');
 
   /* 好友榜不吃云榜缓存：把云榜塞满，切到好友榜也不该显示它 */

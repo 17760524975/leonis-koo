@@ -99,7 +99,9 @@ function parsePose(spec) {
 section('2. 判定口径：漂移闸门存在，且只用同一个半径');
 const judgeSrc = fs.readFileSync(path.join(ROOT, 'js/judge.js'), 'utf8');
 const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
-check('slotTolU = 0.22u', FREE.slotTolU === 0.22, String(FREE.slotTolU));
+/* v0.131：0.22 → 0.12（用户 12/13 三条「小三角位置不对也判过」）。
+ * 依据见 config.FREE.slotTolU 的注释与 tools/sweep_judge.js / sim_drop.js。 */
+check('slotTolU = 0.12u（v0.131 由 0.22 再收一档）', FREE.slotTolU === 0.12, String(FREE.slotTolU));
 check('judge 里有单块漂移闸门（_driftU + driftOk）',
   /_driftU/.test(judgeSrc) && /res\.driftOk/.test(judgeSrc));
 check('core 把 driftTol 接成 FREE.slotTolU（两条路一个数）',
@@ -117,10 +119,10 @@ section('3. 「几块一起挪」这一族：容差以内不误伤、容差以�
    *   ≥0.24u 是肉眼可见的错位 → 必须判死（用户 12/9 的第 1/2 条）
    * 实测边界落得很干净：0.20u 100%，0.24u 起 0%（旧版 0.35u 半径时 0.30u 还是 100%）。 */
   const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.707, 0.707], [-0.707, 0.707], [0.707, -0.707], [-0.707, -0.707]];
-  const stat = { 0.15: [0, 0], 0.20: [0, 0], 0.24: [0, 0], 0.30: [0, 0] };
+  const stat = { 0.10: [0, 0], 0.14: [0, 0], 0.20: [0, 0], 0.30: [0, 0] };
   c4.S.levels.forEach(lv => {
     const base = basePose(lv);
-    [0.15, 0.20, 0.24, 0.30].forEach(d => {
+    [0.10, 0.14, 0.20, 0.30].forEach(d => {
       base.forEach((st, idx) => {
         DIRS.forEach(v => {
           const pose = base.map((o, k) => k === idx
@@ -133,10 +135,13 @@ section('3. 「几块一起挪」这一族：容差以内不误伤、容差以�
   });
   const pct = d => 100 * stat[d][0] / stat[d][1];
   const fmt = d => pct(d).toFixed(1) + '%（' + stat[d][0] + '/' + stat[d][1] + '）';
-  check('单块偏 0.15u（手摆级）判过率 ≥ 95%', pct(0.15) >= 95, fmt(0.15));
-  check('单块偏 0.20u（仍在容差内）判过率 ≥ 95%', pct(0.20) >= 95, fmt(0.20));
-  check('单块偏 0.24u（刚过容差线）判过率 ≤ 5%', pct(0.24) <= 5, fmt(0.24));
-  check('单块偏 0.30u 判过率 ≤ 5%（旧版 0.35u 半径时是 100%）', pct(0.30) <= 5, fmt(0.30));
+  /* v0.131：容差线移到 0.12u 之后，这一节的档位与结论跟着挪 ——
+   * 「0.15/0.20u 必须判过」是 v0.116 的口径（当时容差 0.22u），
+   * 而用户 12/13 恰恰要求这两档判死（截图里的缝就是 0.15~0.2u）。 */
+  check('单块偏 0.10u（容差内）判过率 ≥ 95%', pct(0.10) >= 95, fmt(0.10));
+  check('单块偏 0.14u（刚过容差线）判过率 ≤ 2%', pct(0.14) <= 2, fmt(0.14));
+  check('单块偏 0.20u（用户 12/13 截图那一档）判过率 ≤ 2%', pct(0.20) <= 2, fmt(0.20));
+  check('单块偏 0.30u 判过率 ≤ 2%', pct(0.30) <= 2, fmt(0.30));
 }
 
 section('4. 真机链路（松手走 core.snapOnOverlap）下的手摆容错');
@@ -171,8 +176,10 @@ section('4. 真机链路（松手走 core.snapOnOverlap）下的手摆容错');
       }
     });
     const pct = 100 * ok / n;
-    const need = j <= 0.20 ? 98 : 0;
-    check('抖 ±' + j.toFixed(2) + 'u 松手后 ' + (j <= 0.2 ? '通过率 ≥ 98%' : '通过率（记录）'),
+    /* v0.131：真机手摆级是 ±0.10u（吸附之后剩下的量级）；±0.20u 属于「明显放歪」，
+     * 吸附没钉住就该判否 —— 门槛跟着容差线一起挪。 */
+    const need = j <= 0.10 ? 98 : 0;
+    check('抖 ±' + j.toFixed(2) + 'u 松手后 ' + (j <= 0.1 ? '通过率 ≥ 98%' : '通过率（记录）'),
       pct >= need, pct.toFixed(1) + '%（' + ok + '/' + n + '）');
   });
 }

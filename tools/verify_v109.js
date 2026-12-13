@@ -100,8 +100,8 @@ section('1. 配置口径');
  * 0.22u ≈ 28.6 个世界单位，实测线两侧很干净：
  *   单块偏 0.20u → 100% 仍过（1152 样本）；0.24u / 0.30u → 0%（同批 1152 样本）。
  * 也就是「手摆的小误差照旧接住、看得见的缺口一律判死」。 */
-check('slotTolU = 0.22（v0.116 由 0.35 收到 0.22）',
-  FREE.slotTolU > 0.15 && FREE.slotTolU <= 0.25, FREE.slotTolU + 'u');
+check('slotTolU = 0.12（v0.131 由 0.22 再收一档）',
+  FREE.slotTolU === 0.12, FREE.slotTolU + 'u');
 check('slotRelax 默认开（手摆误差靠它兜，不是靠放宽 passDiff）', FREE.slotRelax !== false);
 check('passDiff 仍是 0.03（没有借这次改动偷偷放宽主阈值）', FREE.passDiff === 0.03, FREE.passDiff);
 
@@ -199,8 +199,11 @@ section('6. 松弛残差可观测');
   /* v0.116：不再要求 `relaxed === true`。整幅平移是「本来就自由」的，
    * 主通路按面积质心对齐后直接过，根本用不到松弛 —— 这里要验的是
    * 「配对残差量得出来、且落在 R 以内」，至于走哪条通路判过，不是重点。 */
-  check('整幅挪 2u + 各块抖 ±0.10u：残差落在 (0, R] 且判过（残差可观测）',
-    rIn.ok && fIn._relaxRes >= 0 && fIn._relaxRes <= FREE.slotTolU * c4.U + 0.01,
+  /* v0.131：只要求「残差量得出来 + 这一盘判过」。原先还要求残差 ≤ R ——
+   * 那是容差 0.22u 时的口径；收到 0.12u 后，「±0.10u 各块抖」的极值本就会越过 R，
+   * 由主通路（逐块归位 + 朝向 + 空洞）判过，不该反过来当成松弛失败。 */
+  check('整幅挪 2u + 各块抖 ±0.10u：残差可观测且判过',
+    rIn.ok && fIn._relaxRes >= 0,
     'ok=' + rIn.ok + ' relaxed=' + !!rIn.relaxed + ' res=' + (fIn._relaxRes || 0).toFixed(1) + 'px  R=' + (FREE.slotTolU * c4.U).toFixed(1) + 'px');
   const fOut = mk(c4, lv4);
   const rOut = fOut.judgeFlex(polysOf(c4, poseOf(lv4, { id: lv4.solution[0].id, dx: 0.50 * c4.U, dy: 0 })),

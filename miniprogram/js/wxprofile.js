@@ -51,10 +51,18 @@ function createProfile() {
       try { listeners[i](snap); } catch (e) { /* 单个监听器出错不影响其它 */ }
     }
   }
+  /* v0.135：老账号的微信头像是 http://thirdwx.qlogo.cn/…，小游戏里只加载 https，
+   * 原样喂 wx.createImage 会 onerror —— 排行榜那一行只剩首字头像。
+   * qlogo 两种协议都通，统一把协议升到 https，落盘/上行/加载都走同一个形态。 */
+  function httpsUrl(u) {
+    var s = String(u == null ? '' : u).trim();
+    if (/^http:\/\//i.test(s)) s = 'https://' + s.slice(7);
+    return s;
+  }
   /* 把微信 userInfo 洗成我们能存的一份；匿名数据直接判无效 */
   function normalize(ui, src) {
     var nick = (ui && ui.nickName) || '';
-    var avatar = (ui && ui.avatarUrl) || '';
+    var avatar = httpsUrl(ui && ui.avatarUrl);
     if (!nick || nick === '微信用户') return null;      // 匿名：昵称被替换成「微信用户」
     nick = String(nick).replace(/[\r\n\t]/g, ' ').trim().slice(0, NICK_MAX);
     if (!nick) return null;
@@ -158,6 +166,7 @@ function createProfile() {
    * 微信头像 URL（thirdwx.qlogo.cn）直接喂 wx.createImage；
    * 未加载完先返回 null，core 会画「首字头像」，下一帧自然补上。 */
   function imageOf(url) {
+    url = httpsUrl(url);                 // v0.135：http 头像加载不出来
     if (!url) return null;
     var rec = imgs[url];
     if (rec) return rec.ok ? rec.img : null;

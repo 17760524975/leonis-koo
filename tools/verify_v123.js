@@ -90,8 +90,9 @@ console.log('\n== 2. 全国榜 / 好友榜 / 本周榜共用 rankRow ==');
   check('本周榜没有自己另画一套行（行绘制函数只有 rankRow 一份）',
     (CORE.match(/function rankRow\(/g) || []).length === 1 &&
     /rankRow\(d\.top\[j\]/.test(CORE));
-  check('好友榜不是主域另画（useMock 之外都贴子域画布）',
-    /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
+  check('好友榜不是主域另画（useMock 之外都贴子域画布；v0.135 设备像素 1:1 贴）',
+    /drawImage\(img, box\.dx, box\.dy, iw, ih\)/.test(CORE) &&
+    /drawImage\(img, box\.dx, box\.dy, box\.dw, box\.dh\)/.test(CORE));
   check('三榜共用分档上色（starTierInk / starTierKey 各只有一份）',
     (CORE.match(/function starTierInk\(/g) || []).length === 1 &&
     (CORE.match(/function starTierKey\(/g) || []).length === 1);
@@ -201,10 +202,10 @@ const KV = (o) => [{ key: 'tangram_v2', value: JSON.stringify(o) }];
   check('150 星用第二档银', v2 && v2.color === R.starInk[1], v2 && v2.color);
 
   const si = rec.images.find(i => i.key === 'ic_star' && Math.abs(i.y + i.h / 2 - y0) < 0.5);
-  check('星图标是金色那张（ic_star），边长 = starR × starBox',
-    si && Math.abs(si.w - ROW.starR * ROW.starBox) < 0.01, si && si.w);
-  check('星图标中心 = 右边界 - 数字宽 - 2.2r - 8（与主域 drawStar 同公式）',
-    si && Math.abs(si.x + si.w / 2 - (valRight - 45 - ROW.starR * 2.2 - 8)) < 0.5,
+  check('星图标是金色那张（ic_star），边长 = starR × starBox（整像素对齐，容忍 1px）',
+    si && Math.abs(si.w - ROW.starR * ROW.starBox) <= 1, si && si.w);
+  check('星图标中心 = 右边界 - 数字宽 - 2.2r - 8（与主域 drawStar 同公式，容忍 1px）',
+    si && Math.abs(si.x + si.w / 2 - (valRight - 45 - ROW.starR * 2.2 - 8)) <= 1,
     si && si.x + si.w / 2);
   const medal = rec.images.find(i => /ic_medal1/.test(i.key || ''));
   check('1 号奖牌高 = medalH、中心在名次列', medal && Math.abs(medal.h - ROW.medalH) < 0.01 &&
@@ -222,10 +223,11 @@ console.log('\n== 4. 每次点开都强制刷新 ==');
   /* v0.124：切页签不再预显旧数据（用户 12/11：「切换榜单能短暂看到不属于排行榜的
    * 拉取信息」）。缓存保留只用于「请求失败时兜底」，列表在切过来的一瞬间被清空。 */
   const selTab = (CORE.match(/function selectRankTab\(tab, force\)[\s\S]*?\n    \}\n/) || [''])[0];
-  check('切页签不预显旧数据（列表先清空，新数据到了才画）',
-    /state\.rankList = null;/.test(selTab) && !/state\.rankCache\[ck\]/.test(selTab), selTab.length);
-  check('缓存只用于失败兜底（错误分支里回填本页签那桶）',
-    /if \(err\) \{[\s\S]{0,400}?state\.rankList = state\.rankCache\[ck\] \|\| null;/.test(CORE) &&
+  check('切页签先摆本页签缓存（v0.135：不再清空，避免云函数慢时长时间空白）',
+    /state\.rankList = rankCacheOf\(tab\);/.test(selTab), selTab.length);
+  check('刷新失败时保留缓存列表（不把整页换成失败页）',
+    /if \(err\) \{[\s\S]{0,900}?var cachedErr = rankCacheOf\(tab\);/.test(CORE) &&
+    /state\.rankList = cachedErr;/.test(CORE) &&
     !/delete state\.rankCache\[ck\]/.test(CORE));
   check('cloudRank 每次都真发请求（不做时间窗合流）',
     /function cloudRank\(tab, force\)/.test(CORE) &&

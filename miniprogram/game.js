@@ -1088,16 +1088,16 @@ function boot() {
     if (wx.onShow) wx.onShow(function (res) { applyLaunchQuery(res && res.query); });
   } catch (e) {}
 
-  /* ---------------- v0.129：右上角菜单分享（转发 / 朋友圈） ----------------
-   * 之前只做了「主动拉起」（env.share 里的 wx.shareAppMessage），从没设置过菜单：
-   *   · 没调 wx.showShareMenu → 菜单里只有默认的「发送给朋友」，「分享到朋友圈」根本不出现；
-   *   · 没注册 wx.onShareTimeline → 就算菜单项在，点了也没有内容可发（灰/无反应）；
-   *   · 没注册 wx.onShareAppMessage → 玩家自己点「发送给朋友」时走微信默认内容，
-   *     邀请码带不出去（好友点开不算邀请）。
-   * 官方限制（wx.showShareMenu）：menus 这个问题是 **Beta，暂只在 Android 平台支持**，
+  /* ---------------- v0.129 起：右上角菜单分享（转发 / 朋友圈） ----------------
+   * v0.129 之前只做了「主动拉起」（env.share 里的 wx.shareAppMessage），从没设置过菜单：
+   *   · 没调 wx.showShareMenu → 「转发」保持默认的不可点击态；
+   *   · 没注册 wx.onShareTimeline → 朋友圈项即使出现也点不动；
+   *   · 没注册 wx.onShareAppMessage → 菜单转发出去是微信默认卡片，邀请码带不出去。
+   * 官方限制（wx.showShareMenu）：menus 参数是 **Beta，暂只在 Android 平台支持**，
    * 且「显示分享到朋友圈时必须同时显示发送给朋友」。所以 iOS 上朋友圈项不会出现、
    * 出现了也点不动 —— 这不是我们没配，是平台能力。
    * 另一条硬限制：**开发版/体验版不开放朋友圈分享**，必须线上正式版。
+   * v0.132 修的是调用姿势：见下方 applyShareMenu 上方那段。
    */
   var shareInvite = '';
   var refreshShareInvite = function () {
@@ -1117,19 +1117,86 @@ function boot() {
     if (S.work) o.imageUrlId = S.work;
     return o;
   };
+  /* ---------------- v0.132：菜单转发的「一次塞两项」是置灰的元凶 ----------------
+   * v0.129 只调了一次 showShareMenu，而且 menus 一次性塞了 shareAppMessage +
+   * shareTimeline。客户端只要拒绝这个组合（iOS 未开放 shareTimeline、基础库 < 2.11.3、
+   * 账号暂无朋友圈能力、开发版/体验版），**整条调用就 fail**，菜单随即退回
+   * 「转发默认不可点击」的初始态 —— 玩家看到的正是两个按钮一起变灰、文案写着
+   * 「当前页面不可转发 / 当前页面不可分享」，不是「只少了朋友圈」。
+   * 官方两条硬规则：① 小游戏菜单里的「转发」**默认不可点击**，必须主动
+   * showShareMenu；② menus 里的 shareTimeline 是 Beta、暂只 Android 支持，且
+   * 「显示分享到朋友圈时必须同时显示发送给朋友」（只传 shareTimeline 属非法组合）。
+   * 所以顺序改成「先注册回调 → 再按能力三级降级」：两项 → 只转发 → 无 menus，
+   * 任何一级成功即止，最差也一定拿到「转发」；回前台再补一次，因为客户端会在
+   * 切后台/回前台时把菜单状态重置。
+   * 本函数自包含（只用 wxapi / st 两个入参），tools/verify_v132.js 会把它原样抠出来
+   * 用假 wx 跑真行为，所以别在里面引用外部变量。 */
+  var shareState = { level: 0, applied: '', err: '', dropped: '', sdk: '', platform: '' };
   try {
-    if (wx.showShareMenu) wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] });
+    var _si = (wx.getAppBaseInfo && wx.getAppBaseInfo()) ||
+              (wx.getSystemInfoSync && wx.getSystemInfoSync()) || {};
+    shareState.sdk = _si.SDKVersion || '';
+    shareState.platform = _si.platform || '';
   } catch (e) {}
+
+  var applyShareMenu = function (wxapi, st) {
+    if (!wxapi || !wxapi.showShareMenu) { st.err = 'no-api'; return; }
+    st.level = 0; st.applied = ''; st.err = ''; st.dropped = '';
+    var hasMenus = true;
+    try { hasMenus = !!(wxapi.canIUse && wxapi.canIUse('showShareMenu.object.menus')); }
+    catch (e) { hasMenus = false; }
+    var tries = [];
+    if (hasMenus) tries.push(['shareAppMessage+shareTimeline', ['shareAppMessage', 'shareTimeline']]);
+    if (hasMenus) tries.push(['shareAppMessage', ['shareAppMessage']]);
+    tries.push(['', null]);                       /* 不传 menus = 官方默认值 */
+    var go = function (i) {
+      if (i >= tries.length || st.level > 0) return;
+      var opt = { withShareTicket: true };
+      if (tries[i][1]) opt.menus = tries[i][1];
+      var settled = false;
+      opt.success = function () {
+        settled = true; st.level = i + 1; st.applied = tries[i][0] || 'default'; st.err = '';
+      };
+      opt.fail = function (res) {
+        if (settled) return;
+        settled = true;
+        st.err = (res && res.errMsg) || 'fail';
+        st.dropped = tries[i][0] || 'default';
+        go(i + 1);
+      };
+      try { wxapi.showShareMenu(opt); }
+      catch (e) {
+        if (!settled) { settled = true; st.err = String((e && e.message) || e); go(i + 1); }
+      }
+    };
+    go(0);
+  };
+
+  /* 必须先注册回调，再开菜单：菜单亮着却没有 onShareAppMessage，玩家转发出去的是
+   * 微信默认卡片，邀请码带不出去（点了不算邀请）。 */
+  try { if (wx.onShareAppMessage) wx.onShareAppMessage(sharePayload); } catch (e) {}
+  try { if (wx.onShareTimeline) wx.onShareTimeline(sharePayload); } catch (e) {}
+  applyShareMenu(wx, shareState);
+  /* 启动阶段同步调用有可能早于客户端菜单初始化，首帧后再补一次（幂等）。 */
+  try { setTimeout(function () { applyShareMenu(wx, shareState); }, 0); } catch (e) {}
+  /* 真机排查用：控制台 __shareDiag() 能区分「参数被拒（我们的问题）」与
+   * 「平台根本没这个能力（改不了）」——level 1/2/3 依次是 两项/仅转发/无menus。 */
   try {
-    if (wx.onShareAppMessage) wx.onShareAppMessage(sharePayload);
+    globalThis.__shareDiag = function () {
+      return { level: shareState.level, applied: shareState.applied, err: shareState.err,
+               dropped: shareState.dropped, sdk: shareState.sdk, platform: shareState.platform };
+    };
   } catch (e) {}
-  try {
-    if (wx.onShareTimeline) wx.onShareTimeline(sharePayload);
-  } catch (e) {}
+
   /* 邀请码是云函数发下来的，登录成功才有 —— 启动拿一次，回前台再补一次
    * （第一次可能还在登录中，拿到空串；onShow 时登录已完成）。 */
   refreshShareInvite();
-  try { if (wx.onShow) wx.onShow(function () { refreshShareInvite(); }); } catch (e) {}
+  try {
+    if (wx.onShow) wx.onShow(function () {
+      refreshShareInvite();
+      applyShareMenu(wx, shareState);   /* 回前台菜单状态会被重置，补一次 */
+    });
+  } catch (e) {}
   /* v0.62：官方《垃圾回收》—— 内存告警时先丢缓存（渐变/测宽/粒子），再请系统 GC。
    * 贴图与存档不动：丢图片会让首页闪白，存档丢了更不可接受。 */
   try {

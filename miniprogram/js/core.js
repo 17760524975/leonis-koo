@@ -214,6 +214,7 @@ activePointer: false,
 time: 0,
 elapsed: 0,
 running: false,
+ended: false,
 steps: 0,
 hintUsed: false,
 hintLv: 0,
@@ -729,12 +730,17 @@ toast('昵称已改为「' + n + '」');
 syncProfileButton();
 });
 }
+function imgHQ() {
+try { ctx.imageSmoothingEnabled = true; } catch (e) {}
+try { ctx.imageSmoothingQuality = 'high'; } catch (e2) {}
+}
 function drawAvatar(cx, cy, r, nick, url, color) {
 var img = (url && PROFILE && PROFILE.imageOf) ? PROFILE.imageOf(url) : null;
 var side = r * 2, cr = Math.round(side * 0.22);
 if (img) {
 ctx.save();
 rr(cx - r, cy - r, side, side, cr); ctx.clip();
+imgHQ();
 try { ctx.drawImage(img, cx - r, cy - r, side, side); ctx.restore(); return; }
 catch (e) { ctx.restore(); }
 }
@@ -993,7 +999,52 @@ cloudPush(true);
 });
 }
 function rankCacheKey(tab) {
-return tab === 2 ? ('2:' + (state.rankMeta.weekKey || 'na')) : String(tab);
+return String(tab);
+}
+function rankCacheOf(tab) {
+var d = state.rankCache[rankCacheKey(tab)];
+if (!d) return null;
+if (tab === 2 && d.weekKey && state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) {
+return null;
+}
+return d;
+}
+var RANK_CACHE_STORE = (C.RANK && C.RANK.cacheKey) || 'tangram_rank_cache_v1';
+function rankCacheTrim(d) {
+if (!d || !d.list) return null;
+var rows = d.list.slice(0, (C.RANK && C.RANK.topN) || 100);
+return {
+list: rows, me: d.me || null,
+nextResetAt: d.nextResetAt || 0, weekKey: d.weekKey || '',
+totalPlayers: d.totalPlayers || 0
+};
+}
+function rankCacheLoad() {
+if (!cloudOn()) return;
+var raw = rawGet(RANK_CACHE_STORE), o = null;
+if (!raw) return;
+try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+if (!o || typeof o !== 'object') return;
+for (var k in o) {
+var d = rankCacheTrim(o[k]);
+if (!d || !d.list.length) continue;
+state.rankCache[k] = d;
+if (k === '2' && d.weekKey && !state.rankMeta.weekKey) {
+state.rankMeta.weekKey = d.weekKey;
+state.rankMeta.nextResetAt = d.nextResetAt || 0;
+}
+}
+}
+function rankCacheSave() {
+if (!cloudOn()) return;
+var out = {}, n = 0, k, d;
+for (k in state.rankCache) {
+d = rankCacheTrim(state.rankCache[k]);
+if (!d || !d.list.length) continue;
+out[k] = d;
+if (++n >= 4) break;
+}
+try { rawSet(RANK_CACHE_STORE, JSON.stringify(out)); } catch (e) { }
 }
 function cloudRank(tab, force) {
 if (!cloudOn()) { state.rankLoading = false; return; }
@@ -1022,9 +1073,17 @@ state.rankInflight = null;
 state.rankLoading = false;
 if (err) {
 if (state.rankTab === tab) {
-state.rankErr = (err && err.msg) || '网络异常';
-state.rankList = state.rankCache[ck] || null;
+var cachedErr = rankCacheOf(tab);
+if (cachedErr && cachedErr.list && cachedErr.list.length) {
+state.rankList = cachedErr;
 state.rankListTab = tab;
+state.rankErr = '';
+toast('更新失败，显示上次数据');
+} else {
+state.rankErr = (err && err.msg) || '网络异常';
+state.rankList = null;
+state.rankListTab = tab;
+}
 state.dirty = true;
 }
 return;
@@ -1054,6 +1113,7 @@ else delete state.rankCache[rankCacheKey(2)];
 }
 state.dirty = true;
 if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
+rankCacheSave();
 }
 CLOUD.rank(tab, settle);
 try {
@@ -1076,8 +1136,7 @@ openFriendRankGated(force);
 state.dirty = true;
 return;
 }
-var ck = rankCacheKey(tab);
-state.rankList = null;
+state.rankList = rankCacheOf(tab);
 state.rankListTab = tab;
 state.dirty = true;
 cloudRank(tab, force);
@@ -1088,16 +1147,15 @@ return !!(env.friend && env.friend.available && env.friend.available());
 function openFriendRank(force) {
 if (!friendOn()) return;
 var L = C.RANK.list, V = rankView();
-var k = (view.scale || 1) * (view.dpr || 1);
-if (!(k > 0)) k = 2;
-k = Math.max(1, Math.min(3, Math.ceil(k - 0.001)));
+var box = friendBlit();
 state.friendT = Date.now();
 state.friendRankInfo = null;
 var fs = friendStats();
 var PAD = (C.RANK.friend && C.RANK.friend.pad) || 0;
 try {
 env.friend.show({
-w: L.w, h: V.h, card: friendCardH(), k: k, scrollY: 0, pad: PAD,
+w: L.w, h: V.h, card: friendCardH(), k: box.k, scrollY: 0, pad: PAD,
+pw: box.dw, ph: box.dh,
 reload: !!force,
 pal: {
 text: COL.text, sub: COL.textSub, rowBg: COL.surface,
@@ -1526,6 +1584,7 @@ function failLevel() {
 if (state.overlay === 'fail') return;
 var s = state.save;
 state.running = false;
+state.ended = true;
 clearResume();
 state.overlay = 'fail';
 state.failT = 0;
@@ -1570,6 +1629,7 @@ persist();
 if (hadBp) { cloudPush(true); publishFriend(); }
 state.overlay = null;
 state.running = true;
+state.ended = false;
 env.audio.play('sfx_snap');
 toast(byAd ? '复活成功' : ('复活成功 -' + E.coinRevive + ' 巧币'));
 setLevelScene();
@@ -1590,6 +1650,7 @@ toast('+' + r.gain + ' → +' + (r.gain * mul) + ' 巧币');
 function giveUp() {
 state.overlay = null;
 state.running = false;
+state.ended = true;
 clearResume();
 state.save.streak = 0;
 state.save.streakSeen = [];
@@ -1837,7 +1898,7 @@ return !!(T && T.on && idx < (T.levels || 1));
 function saveResume() {
 var s = state.save, i = state.levelIdx;
 if (state.page !== 'play') return;
-if (!state.running || state.win || state.tut) return;
+if (state.win || state.tut || state.ended) return;
 if (isTutLevel(i)) return;
 if ((s.starOf[String(i + 1)] || 0) > 0) return;
 if (!(state.timeLeft > 0)) return;
@@ -2059,6 +2120,7 @@ state.lastReport = null;
 state.homeRun = false;
 }
 state.running = true;
+state.ended = false;
 state.lastSnap = null;
 state.lastEdge = null;
 var tl = timeLimitOf(lv);
@@ -2281,11 +2343,11 @@ return;
 if (fitN === DS.pieceOrder.length - 1) flashMsg('还差一点点');
 }
 function scheduleAutoJudge() {
-if (!state.free || state.win || !state.running) return;
+if (!state.free || state.win || state.page !== 'play') return;
 state.autoT = C.FREE.autoDelay;
 }
 function afterTransform(p) {
-if (!state.free || state.win || !state.running || !p || !p.onBoard) return;
+if (!state.free || state.win || state.page !== 'play' || !p || !p.onBoard) return;
 state.lastSnap = null;
 var sn = snapPiece(p, false);
 if (sn) {
@@ -2318,6 +2380,10 @@ case 'PIECE_FAR':
 var fid = order[r.homeWorst] || '';
 var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
 return fnm + ' 不在这里';
+case 'PIECE_MIRROR':
+var mid = order[r.mirrorPiece] || '';
+var mnm = (DS.pieces[mid] && DS.pieces[mid].name) || '有一块';
+return mnm + ' 翻面了，翻回来';
 case 'PIECE_SPIN':
 var sid = order[r.shapeWorst] || '';
 var snm = (DS.pieces[sid] && DS.pieces[sid].name) || '有一块';
@@ -2356,7 +2422,8 @@ w: (x - x0) * CELL * WS, h: CELL * WS
 return out;
 }
 function autoJudge(force) {
-if (!state.free || state.win || !state.running || state.overlay) return;
+if (!state.free || state.win || state.page !== 'play') return;
+if (state.overlay === 'result' || state.overlay === 'fail') return;
 if (state.drag) { state.autoT = 0; return; }
 for (var ai = 0; ai < state.pieces.length; ai++) {
 var ap = state.pieces[ai];
@@ -2400,7 +2467,7 @@ state.diffRects = buildDiffRects(fj.diffMask(), r.shift);
 state.diffT = C.FREE.diffHold;
 }
 var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
-r.code === 'PIECE_SPIN' ||
+r.code === 'PIECE_SPIN' || r.code === 'PIECE_MIRROR' ||
 r.code === 'OVERLAP' ||
 r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
 r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
@@ -2425,6 +2492,9 @@ function win() {
 var lv = LEVELS[state.levelIdx];
 state.running = false;
 clearResume();
+state.overlay = null;
+state.qhint = null;
+state.hint = null;
 state.win = { t: 0 };
 state.winYesDone = false;
 state.mulFx = null;
@@ -3493,7 +3563,7 @@ if (wantDuck !== state.bgmDuck) {
 state.bgmDuck = wantDuck;
 if (env.audio.duck) env.audio.duck(wantDuck);
 }
-if (state.free && state.page === 'play' && state.running && !state.win && !state.overlay) {
+if (state.free && state.page === 'play' && !state.win && !state.overlay) {
 if (state.autoT > 0) {
 state.autoT -= dt;
 if (state.autoT <= 0) { state.autoT = 0; autoJudge(); }
@@ -4432,6 +4502,7 @@ var key = imgKey || (SA ? (filled ? SA.on : SA.off) : '');
 var simg = key && env.images && env.images[key];
 if (simg) {
 var side = r * (SA.box || 2.02) * (scale || 1);
+imgHQ();
 ctx.drawImage(simg, cx - side / 2, cy - side / 2, side, side);
 return;
 }
@@ -7523,6 +7594,7 @@ if (idx < 3) {
 var mi = env.images && env.images['ic_medal' + (idx + 1)];
 if (mi) {
 var mh = RW.medalH || 96, mw = mh * (mi.width / mi.height);
+imgHQ();
 ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
 } else {
 text(String(idx + 1), rankCx, y + 1, rankSize, '#3A2A12', 'center', '700');
@@ -7555,6 +7627,17 @@ var top = (M.y || 0) - (M.h || 0) / 2;
 var gap = Math.max(0, Math.round(top - (V.y + V.h)));
 return gap + (M.h | 0);
 }
+function friendBlit() {
+var V = rankView(), PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
+var dpr = view.dpr || 1, s = view.scale || 1, k = dpr * s;
+var w = V.w + PADF, h = V.h + friendCardH();
+return {
+dx: Math.round((view.ox + (V.x - PADF) * s) * dpr),
+dy: Math.round((view.oy + V.y * s) * dpr),
+dw: Math.round(w * k), dh: Math.round(h * k),
+w: w, h: h, k: k
+};
+}
 function renderFriendRank(d, ry) {
 var L = C.RANK.list, V = rankView(), img = null;
 var waited = state.friendT ? (Date.now() - state.friendT) : 0;
@@ -7562,9 +7645,19 @@ if (friendOn() && state.friendT && waited > 80) {
 try { img = env.friend.image(); } catch (e) { img = null; }
 }
 if (img) {
-var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
-ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h + friendCardH());
+var box = friendBlit();
+var iw = img.width | 0, ih = img.height | 0;
+ctx.save();
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+if (iw > 0 && ih > 0 && Math.abs(iw - box.dw) <= 1 && Math.abs(ih - box.dh) <= 1) {
+try { ctx.imageSmoothingEnabled = false; } catch (e1) {}
+try { ctx.drawImage(img, box.dx, box.dy, iw, ih); } catch (e2) {}
+} else {
+try { ctx.imageSmoothingEnabled = true; } catch (e3) {}
+try { ctx.imageSmoothingQuality = 'high'; } catch (e4) {}
+try { ctx.drawImage(img, box.dx, box.dy, box.dw, box.dh); } catch (e5) {}
+}
+ctx.restore();
 return;
 }
 if (friendOn()) {
@@ -7610,6 +7703,7 @@ if (medal) {
 var mratio = medal.width / medal.height;
 var maxW = MR.medalMax || 64, maxH = MR.medalH || 58;
 var mw = Math.min(maxH * mratio, maxW), mh = mw / mratio;
+imgHQ();
 ctx.drawImage(medal, bCx - mw / 2, bCy - mh / 2, mw, mh);
 } else {
 ctx.beginPath(); ctx.arc(bCx, bCy, MR.badgeR || 24, 0, Math.PI * 2);
@@ -7675,6 +7769,25 @@ try { env.friend.scroll(nv); } catch (e) {}
 }
 return true;
 }
+function rankLoadingBar(x, tabsY, w) {
+var y = tabsY + 34, h = 4, ph = 0;
+try {
+ph = ((Date.now() - (state.rankWaitFrom || Date.now())) % 1100) / 1100;
+} catch (e) { ph = 0; }
+ctx.save();
+rr(x, y, w, h, h / 2);
+ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.08);
+ctx.fill();
+ctx.save();
+rr(x, y, w, h, h / 2);
+ctx.clip();
+var bw = Math.max(48, w * 0.30), bx = x + (w + bw) * ph - bw;
+rr(bx, y, bw, h, h / 2);
+ctx.fillStyle = hexA(COL.gold || '#FFB93D', 0.80);
+ctx.fill();
+ctx.restore();
+ctx.restore();
+}
 function rankScrollBar() {
 if (!(state.rankScrollMax > 0)) return;
 var V = rankView(), B = C.RANK.bar || { x: 6, w: 6, pad: 4 };
@@ -7713,6 +7826,7 @@ var tabInk = tabOn
 text(R.tabs[i], tx, ty + 1, 24, tabInk, 'center', '700');
 addHit(tx, ty, tw + 12, 80, 'rank_t' + i);
 }
+if (state.rankLoading && state.rankTab !== 1) rankLoadingBar(tx0, R.tabsY + dy, tw * 3 + gap * 2);
 var L = R.list;
 var d = rankData();
 var rn = (state.rankTab === 1) ? 0 : d.top.length;
@@ -8980,6 +9094,7 @@ return [(cssX - view.ox) / view.scale, (cssY - view.oy) / view.scale];
 function init() {
 state.wipeCloud = wipeEpoch();
 state.save = loadSave();
+rankCacheLoad();
 state.settingsFx = state.save.settings.sfx !== false;
 state.settingsBgm = state.save.settings.bgm !== false;
 state.settingsHaptics = state.save.settings.haptics !== false;
@@ -9064,7 +9179,7 @@ state.onlineSaveT = 0;
 writeLocal(true);
 });
 if (env.onShow) env.onShow(function () {
-if (state.page === 'play' && !state.win && !state.overlay) state.running = true;
+if (state.page === 'play' && !state.win && state.timeLeft > 0) state.running = true;
 state.onlineMark = Date.now();
 lastT = 0;
 });
@@ -9126,13 +9241,15 @@ homeLayout: homeLayout, designH: DH,
 cloudPush: cloudPush, cloudPull: cloudPull, cloudRank: cloudRank,
 openRank: openRank, netText: netText, go: go,
 selectRankTab: selectRankTab, rankData: rankData, myStats: myStats,
-weekStats: weekStats, recordWeekWin: recordWeekWin, rankCacheKey: rankCacheKey,
+weekStats: weekStats, recordWeekWin: recordWeekWin,
+rankCacheKey: rankCacheKey, rankCacheOf: rankCacheOf,
 rankView: rankView, rankMaxScroll: rankMaxScroll, setRankScroll: setRankScroll,
 starTierIdx: starTierIdx, starTierInk: starTierInk, starTierKey: starTierKey,
 weekKeyCN: weekKeyCN, dayKeyCN: dayKeyCN,
 applyFriendRankInfo: applyFriendRankInfo, rankCountdown: rankCountdown,
 friendStats: friendStats, publishFriend: publishFriend, friendOn: friendOn,
 openFriendRank: openFriendRank, failLevel: failLevel,
+friendBlit: friendBlit,
 giveUp: giveUp,
 hitList: function () { return hits.slice(); },
 tutStep: tutStep, tutSkip: tutSkip,

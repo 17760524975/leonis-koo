@@ -205,8 +205,8 @@ check('画布上的手读 state.selId（跟随玩家选中的那块）',
  * ================================================================ */
 section('C. ④槽位松弛收紧（四巧板第 6 关错拼不再放过）');
 /* v0.116：0.35 → 0.22（用户 12/9「第 21/25 关摆放还很乱不能给通过」）。 */
-check('slotTolU 0.35 → 0.22（v0.116 再收一档）',
-  FREE.slotTolU > 0.15 && FREE.slotTolU <= 0.25, FREE.slotTolU + 'u');
+check('slotTolU 0.35 → 0.22 → 0.12（v0.131 再收一档）',
+  FREE.slotTolU === 0.12, FREE.slotTolU + 'u');
 {
   const it = LV6_4, U = it.UNIT;
   const base = stdPose(it);

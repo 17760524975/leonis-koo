@@ -304,6 +304,11 @@
       time: 0,
       elapsed: 0,
       running: false,
+      /* v0.131：这一局是否已经「判死」—— 放弃 / 失败后不再写续玩快照。
+       * 以前这件事靠 `!state.running` 兼职，可 running 只是「时间在走吗」，
+       * 广告 onHide 也会把它按成 false，于是复活后的返回被当成「已结束」，
+       * 暂存整份丢掉（用户 12/13 第 5 条）。分开记之后语义才不打架。 */
+      ended: false,
       steps: 0,
       hintUsed: false,      // v0.10：本局是否用过提示（只看本局，不再从存档恢复）
       hintLv: 0,            // v0.20：本关买过几次提示（只做计数，不再有档位上限）
@@ -1094,6 +1099,16 @@
       });
     }
 
+    /* v0.135：贴图采样质量。
+     * 排行榜里的头像 / 奖牌 / 星图都是「大图缩到几十像素」，默认的双线性在某些
+     * Android 基础库上只做一档插值，圆角边和高光会起锯齿（用户 12/13：
+     * 「头像和五角星图标显示模糊、失真」）。这里统一开高质量采样；
+     * 个别 ctx 没有这个属性，赋值会抛错，所以逐个 try。 */
+    function imgHQ() {
+      try { ctx.imageSmoothingEnabled = true; } catch (e) {}
+      try { ctx.imageSmoothingQuality = 'high'; } catch (e2) {}
+    }
+
     /* v0.107：头像改成微信头像那个「四角有弧边的正方形」（榜单行 / 我的名次卡 /
      * 设置页资料卡都用这一个函数，口径统一）。有图贴图，没图退回「首字 + 底色」。
      * 圆角取边长的 22%（微信头像视觉上就是轻微倒角，不是圆形也不是直角）。 */
@@ -1103,6 +1118,7 @@
       if (img) {
         ctx.save();
         rr(cx - r, cy - r, side, side, cr); ctx.clip();
+        imgHQ();
         try { ctx.drawImage(img, cx - r, cy - r, side, side); ctx.restore(); return; }
         catch (e) { ctx.restore(); }             // 图坏了就当没有，别让整帧挂掉
       }
@@ -1455,8 +1471,73 @@
      * 现在：按页签各自缓存 + 请求序号丢弃迟到回调，失败时绝不清掉已有缓存。
      * v0.65：缓存键带上周键（本周榜跨周后旧桶自动失效），并把云函数返回的
      * nextResetAt / weekKey 记进 rankMeta（倒计时与「我本周多少星」都靠它）。 */
+    /* v0.135：缓存键**按页签固定**（0 / 2），不再把周键拼进去。
+     * 旧键 `2:<weekKey>` 有个时间差问题：请求发出时还不知道云端的周键，
+     * 算出来是 '2:na'，等回包带回真周键，缓存已经写进了错的那桶 ——
+     * 下次算 '2:2026-W50' 找不到它，等于本周榜永远没有缓存可先摆。
+     * 现在周键跟着数据一起存（d.weekKey），跨周有效性由 rankCacheOf() 判断。 */
     function rankCacheKey(tab) {
-      return tab === 2 ? ('2:' + (state.rankMeta.weekKey || 'na')) : String(tab);
+      return String(tab);
+    }
+    /* 取某页签可用的缓存：本周榜跨周后旧桶不算数（周键不同且两边都知道） */
+    function rankCacheOf(tab) {
+      var d = state.rankCache[rankCacheKey(tab)];
+      if (!d) return null;
+      if (tab === 2 && d.weekKey && state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) {
+        return null;
+      }
+      return d;
+    }
+    /* ---------------- v0.135 榜单缓存落盘 ----------------
+     * 用户 12/13 第六条：「点击排行榜后，三个榜单都要先统一展示已缓存的上一次数据，
+     * 再异步拉取云数据库最新数据并刷新；加载过程中保持列表可见，避免云数据库返回慢
+     * 时出现长时间空白页面。」
+     *
+     * 只放内存是不够的 —— 杀进程再进游戏，内存里一份都没有，第一次点开还是空白。
+     * 所以每次成功拉到榜单就按页签键落一份盘（本周榜的键自带周键，跨周自动失效），
+     * 启动时再读回来。缓存只存渲染要用的四个字段，不把云函数回包整份塞进去。
+     *
+     * 落盘内容不做「新鲜度」判断：它的全部职责是「让上一屏立刻有东西看」，
+     * 真实数据下一次请求就会把它覆盖；本周榜即使跨周也只会闪一下旧名次，
+     * 比空白好，且 6 秒看门狗保证最终一定有结果。 */
+    var RANK_CACHE_STORE = (C.RANK && C.RANK.cacheKey) || 'tangram_rank_cache_v1';
+    function rankCacheTrim(d) {
+      if (!d || !d.list) return null;
+      var rows = d.list.slice(0, (C.RANK && C.RANK.topN) || 100);
+      return {
+        list: rows, me: d.me || null,
+        nextResetAt: d.nextResetAt || 0, weekKey: d.weekKey || '',
+        totalPlayers: d.totalPlayers || 0
+      };
+    }
+    function rankCacheLoad() {
+      if (!cloudOn()) return;
+      var raw = rawGet(RANK_CACHE_STORE), o = null;
+      if (!raw) return;
+      try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
+      if (!o || typeof o !== 'object') return;
+      for (var k in o) {
+        var d = rankCacheTrim(o[k]);
+        if (!d || !d.list.length) continue;
+        state.rankCache[k] = d;
+        /* 本周榜缓存带着「写它那一周」的周键：恢复周键，跨周判断（rankCacheOf）才有依据。
+         * 新数据回来时会用云端周键覆盖它。 */
+        if (k === '2' && d.weekKey && !state.rankMeta.weekKey) {
+          state.rankMeta.weekKey = d.weekKey;
+          state.rankMeta.nextResetAt = d.nextResetAt || 0;
+        }
+      }
+    }
+    function rankCacheSave() {
+      if (!cloudOn()) return;
+      var out = {}, n = 0, k, d;
+      for (k in state.rankCache) {
+        d = rankCacheTrim(state.rankCache[k]);
+        if (!d || !d.list.length) continue;
+        out[k] = d;
+        if (++n >= 4) break;                 // 三个页签，留一格余量
+      }
+      try { rawSet(RANK_CACHE_STORE, JSON.stringify(out)); } catch (e) { /* 配额满：下次再说 */ }
     }
     function cloudRank(tab, force) {
       if (!cloudOn()) { state.rankLoading = false; return; }
@@ -1497,13 +1578,22 @@
         state.rankInflight = null;
         state.rankLoading = false;
         if (err) {
-          /* v0.124：切榜时列表已经被清空，失败就**用这个页签自己的缓存兜底**
-           * （有缓存 → 画缓存，一份都没有 → 才显示失败页 + 重试按钮）。
-           * 兜底只读本页签那一桶，永远不会串出别的榜的行。 */
+          /* v0.135：有上次数据就**继续摆着**，只轻提示一句；一份都没有才走失败页。
+           * 旧逻辑（v0.124 起）虽然也拿缓存兜底，但只在列表已被清空的场景下生效，
+           * 而当时切榜是清空列表的 —— 玩家看到的就是「先空白，失败再补」。
+           * 现在列表从切换那一刻就摆着缓存，这里绝不能把它换成失败页。 */
           if (state.rankTab === tab) {
-            state.rankErr = (err && err.msg) || '网络异常';
-            state.rankList = state.rankCache[ck] || null;
-            state.rankListTab = tab;
+            var cachedErr = rankCacheOf(tab);
+            if (cachedErr && cachedErr.list && cachedErr.list.length) {
+              state.rankList = cachedErr;
+              state.rankListTab = tab;
+              state.rankErr = '';              // 有数据就不摆失败页
+              toast('更新失败，显示上次数据');
+            } else {
+              state.rankErr = (err && err.msg) || '网络异常';
+              state.rankList = null;
+              state.rankListTab = tab;
+            }
             state.dirty = true;
           }
           return;
@@ -1539,6 +1629,8 @@
         }
         state.dirty = true;          // v0.62：榜单异步到达 → 立刻重画
         if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
+        /* v0.135：成功的这一份落盘，下次冷启动点开排行榜就有东西先摆着 */
+        rankCacheSave();
       }
 
       CLOUD.rank(tab, settle);
@@ -1578,14 +1670,17 @@
         state.dirty = true;
         return;
       }
-      var ck = rankCacheKey(tab);
-      /* v0.124：换榜**不预显任何旧数据**。
-       * v0.123 的策略是「旧数据先摆着，新数据到了再换」，用户 12/11 明确否掉：
-       * 切换的那一下能看到不属于这个榜的东西（旧行 / 旧星数），像没刷干净。
-       * 现在切过来先把列表清空（配合 renderRank 里「加载中不画占位」），
-       * 新数据到了直接定格 —— 全程只有「空白 → 本榜数据」两种状态。
-       * 缓存不再用于「预显」，只用于「请求真失败时兜底」（见 cloudRank 的 err 分支）。 */
-      state.rankList = null;
+      /* v0.135：**先摆上次数据，再异步刷新**（用户 12/13 第六条）。
+       * v0.124 曾经反过来：切榜先把列表清空，只画「空白 → 本榜数据」两种状态 ——
+       * 当时是为了解决「切榜能看到别的榜的行」。但那批缓存本来就是按页签分桶的
+       * *本榜*数据，不存在串榜；代价却是云函数慢一秒就空白一秒，弱网下整页空着。
+       *
+       * 现在：切换那一刻就把本页签的缓存摆上去（含冷启动从盘里读回来的那份），
+       * rankLoading 同步置位，云函数回来再原地换新。失败也不清屏 ——
+       * 有缓存就继续显示缓存 + 一句轻提示，一份都没有才落失败页。
+       * 串榜仍然不可能：缓存键按页签（本周榜还带周键），下面 cloudRank 的
+       * settle 只把结果写进当前页签。 */
+      state.rankList = rankCacheOf(tab);
       state.rankListTab = tab;
       state.dirty = true;
       cloudRank(tab, force);
@@ -1599,18 +1694,16 @@
     function openFriendRank(force) {
       if (!friendOn()) return;
       var L = C.RANK.list, V = rankView();
-      /* 离屏画布按「设计 px × 主画布缩放 × 设备像素比」开，贴回来 1:1 不糊 */
-      var k = (view.scale || 1) * (view.dpr || 1);
-      if (!(k > 0)) k = 2;
-      /* v0.122：取整。真机上 view.scale 通常是 0.47 左右，乘 dpr 得到 1.13 / 1.9 这种
-       * 小数 —— 画布尺寸带小数时，个别基础库的 width 赋值会被改写，
-       * 于是「按 k 画、画布却不是 k 倍大」，贴回来就整块变形（用户看到的「排名被放大」）。
-       * v0.130：**必须向上取整**。round 在 dpr 被压到 2 / 2.5 的机器上会把
-       * 1.25 变成 1：画布按 1 倍画、屏幕按 1.25 倍贴 → 整块放大约 25%，
-       * 文字 / 头像 / 奖牌全部发虚（用户 12/13：「字体和图片都有点失真」）。
-       * ceil 保证画布 ≥ 屏幕密度，贴图只会缩不会放 —— 缩比放在视觉上清楚得多。
-       * 例：375×812 / scale .5 / dpr 2.5 → k=2（1.25 的屏用 2 倍画）。 */
-      k = Math.max(1, Math.min(3, Math.ceil(k - 0.001)));
+      /* v0.135：**按设备像素开画布，贴回来 1:1**（用户 12/13：好友榜文字 /
+       * 头像 / 星图标模糊、失真）。
+       * 旧版把 k 取整（ceil）后让子域按整数倍画，主域再在设计坐标系里贴 ——
+       * 两种比例（子域 k、屏幕 dpr*scale）往往不等，贴图必然被二次采样。
+       * 现在把「屏幕上一个设计 px 到底占几个设备像素」这个**小数**直接交给子域，
+       * 并把目标矩形的整数像素宽高一并传过去（pw/ph）。子域按这两个数开画布，
+       * 主域读回真实尺寸后按 1:1 贴 —— 尺寸完全一致时零重采样。
+       * 若平台把 sharedCanvas 尺寸改了（个别基础库只读），主域按真实尺寸
+       * 缩放贴到同一块矩形，几何仍然 1:1，只是清晰度跟着平台给的尺寸走。 */
+      var box = friendBlit();
       state.friendT = Date.now();
       /* v0.120：回执字段留着只为兼容（子域根本没有向主域发消息的能力），
        * 界面不再依赖它 —— 名次 / 条数 / 错误原因全部由子域自己画。 */
@@ -1623,7 +1716,9 @@
           /* v0.119：画布高度 = 视口高度（不再是写死的 608）。多出来的 45px 原来
            * 一直被「我的名次」卡盖着 —— 那一截行永远是半截的，现在裁剪在视口里。
            * v0.127：card 额外告诉子域「视口下面还有一张卡要你画」（我的名次 + 奖牌） */
-          w: L.w, h: V.h, card: friendCardH(), k: k, scrollY: 0, pad: PAD,
+          w: L.w, h: V.h, card: friendCardH(), k: box.k, scrollY: 0, pad: PAD,
+          /* v0.135：目标矩形的整数设备像素宽高（子域照它开画布，主域照它 1:1 贴） */
+          pw: box.dw, ph: box.dh,
           /* v0.120：force = 右上角 ↻，要求子域跳过 1.5s 冷却重拉 */
           reload: !!force,
           /* v0.47：把当前皮肤的一小组配色一起送进开放数据域。
@@ -2250,6 +2345,7 @@
       if (state.overlay === 'fail') return;
       var s = state.save;
       state.running = false;
+      state.ended = true;     // v0.131：时间耗尽 = 这局判死（复活会复位）
       clearResume();          // v0.26：时间耗尽 = 这局结束，不再有"续玩"
       state.overlay = 'fail';
       state.failT = 0;
@@ -2320,6 +2416,7 @@
       if (hadBp) { cloudPush(true); publishFriend(); }
       state.overlay = null;
       state.running = true;
+      state.ended = false;    // v0.131：复活 = 这一局接着打，续玩快照照常写
       env.audio.play('sfx_snap');
       toast(byAd ? '复活成功' : ('复活成功 -' + E.coinRevive + ' 巧币'));
       setLevelScene();
@@ -2352,6 +2449,7 @@
     function giveUp() {
       state.overlay = null;
       state.running = false;
+      state.ended = true;     // v0.131：主动放弃 = 这局判死，别再写续玩快照
       clearResume();                           // v0.26：主动放弃 = 这局不要了
       state.save.streak = 0;                   // 放弃 → 连胜清零
       state.save.streakSeen = [];              // v0.19：本段集合同时清空
@@ -2702,7 +2800,11 @@
     function saveResume() {
       var s = state.save, i = state.levelIdx;
       if (state.page !== 'play') return;
-      if (!state.running || state.win || state.tut) return;
+      /* v0.131：真正表示「这局已结束」的是下面三条：已通关、教学关、已判死。
+       * running 不再参与 —— 它只说明「时间在走」，广告 onHide 期间为 false，
+       * 而那恰恰是最需要保住快照的时刻（用户 12/13 第 5 条：复活后返回再进，
+       * 拼了一半的盘面全没了）。 */
+      if (state.win || state.tut || state.ended) return;
       if (isTutLevel(i)) return;                        // 教学关每次重来，不留档
       if ((s.starOf[String(i + 1)] || 0) > 0) return;   // 已通关的重玩不需要续
       if (!(state.timeLeft > 0)) return;                // 时间耗尽 = 这局已结束
@@ -3026,6 +3128,7 @@
         state.homeRun = false;      // v0.93：最后冲刺的免扣时标记，逐关重置
       }
       state.running = true;
+      state.ended = false;    // v0.131：新的一局（含续玩 / 重开）不再是判死态
       state.lastSnap = null;
       state.lastEdge = null;
       /* v0.5：每关重置倒计时 / 生命值 / 复活次数
@@ -3376,7 +3479,8 @@
      *   ③ 每按一次就送一张差异图 = 免费提示机。
      * 改为松手 600ms 后自己判，通过直接结算，不通过才弹差异图 + 理由。 */
     function scheduleAutoJudge() {
-      if (!state.free || state.win || !state.running) return;
+      /* v0.131：同上 —— 排期只看「在不在对局里」，不看计时是否在走。 */
+      if (!state.free || state.win || state.page !== 'play') return;
       state.autoT = C.FREE.autoDelay;
     }
 
@@ -3389,7 +3493,7 @@
      * 表现就是玩家看着图案已经对了，游戏一声不吭。
      * 现在统一在这里收口：动画结束（角度/翻面真正落定）→ 吸附 → 排期判定。 */
     function afterTransform(p) {
-      if (!state.free || state.win || !state.running || !p || !p.onBoard) return;
+      if (!state.free || state.win || state.page !== 'play' || !p || !p.onBoard) return;
       state.lastSnap = null;
       var sn = snapPiece(p, false);
       if (sn) {
@@ -3431,6 +3535,12 @@
           var fid = order[r.homeWorst] || '';
           var fnm = (DS.pieces[fid] && DS.pieces[fid].name) || '有一块';
           return fnm + ' 不在这里';
+        /* v0.133：这块板是「反的」—— 翻过面了。不能沿用「方向不对，转一下」：
+         * 手性件转多少度都回不来，玩家会一直转。 */
+        case 'PIECE_MIRROR':
+          var mid = order[r.mirrorPiece] || '';
+          var mnm = (DS.pieces[mid] && DS.pieces[mid].name) || '有一块';
+          return mnm + ' 翻面了，翻回来';
         /* v0.91：位置没问题，是朝向不对 —— 原地把这块转了个角度。
          * 不能沿用「放错位置了」，玩家会去搬它，其实只要转一下。 */
         case 'PIECE_SPIN':
@@ -3476,7 +3586,13 @@
     }
 
     function autoJudge(force) {
-      if (!state.free || state.win || !state.running || state.overlay) return;
+      /* v0.131：判定的守卫从「running / 任意浮层」收到「真的不该判的两件事」。
+       * 旧条件 `!state.running || state.overlay` 让两个真实场景彻底静默：
+       *   · 广告回来 running 没恢复（见 init 里 onShow 的注释）→ 拼对了也不判；
+       *   · 玩家从提示浮层里回到盘面那一下（overlay 刚清、排期已过期）→ 不补判。
+       * 结算/失败两个浮层仍然要挡：那时盘面已经封盘，再判一次只会覆盖已有结果。 */
+      if (!state.free || state.win || state.page !== 'play') return;
+      if (state.overlay === 'result' || state.overlay === 'fail') return;
       /* v0.66.1：**拖拽中绝不判**。旧版只在"松手"时排期，却没拦住"排期还没到就又按下去了"
        * 这种情形 —— 玩家拖住一块慢慢挪，600ms 一到就在拖动中途判了一次：
        * 差异图按"拖到一半"的位置画，文字也冒出来，看起来就像每动一下都有东西弹。
@@ -3558,7 +3674,7 @@
        * 「还没拼完」「已经很接近」不扣 —— 否则玩家慢慢拼会被一路扣到失败，
        * 那不是难度，是逼人乱按。 */
       var hard = r.code === 'PIECE_OUT' || r.code === 'PIECE_FAR' || r.code === 'PIECE_HOLE' ||
-        r.code === 'PIECE_SPIN' ||
+        r.code === 'PIECE_SPIN' || r.code === 'PIECE_MIRROR' ||
         r.code === 'OVERLAP' ||
         r.code === 'ROTATED' || r.code === 'MIRRORED' || r.code === 'MIRRORED_ROT' ||
         r.code === 'EXTRA' || r.code === 'MISS' || r.code === 'MISMATCH';
@@ -3596,6 +3712,14 @@
       var lv = LEVELS[state.levelIdx];
       state.running = false;
       clearResume();          // v0.26：通关后这关的续玩快照作废
+      /* v0.131：判定一旦通过，压在盘面上的提示浮层必须让路。
+       * 结算卡只在 `!state.overlay` 时才进场（见 update 里 win.t 那段），
+       * 若这一局刚好是「开着提示面板时排期到点判过」，旧代码就会卡在
+       * 「已经赢了但结算面板永远不出来」—— 用户看到的就是「拼好了没反应」。
+       * qhint / hint 之外不会有别的浮层能在对局中存活，这里一并清干净。 */
+      state.overlay = null;
+      state.qhint = null;
+      state.hint = null;
       state.win = { t: 0 };
       /* 「Yes!」人声只触发一次（时序见 C.WIN_CHECK.yesAt）。
        * 标志放在 win() 里复位而不是 render 里 —— render 会被跳帧/重绘多次调用，
@@ -5069,8 +5193,10 @@
         state.bgmDuck = wantDuck;
         if (env.audio.duck) env.audio.duck(wantDuck);
       }
-      /* v0.66：白纸模式的自动判定时钟与差异图停留 */
-      if (state.free && state.page === 'play' && state.running && !state.win && !state.overlay) {
+      /* v0.66：白纸模式的自动判定时钟与差异图停留。
+       * v0.131：去掉 `state.running` —— 只要人还在这一页、盘面没封，排期就该走完。
+       * 浮层打开期间仍然不推进（玩家此刻碰不到板子，判了也只是白弹一句）。 */
+      if (state.free && state.page === 'play' && !state.win && !state.overlay) {
         if (state.autoT > 0) {
           state.autoT -= dt;
           if (state.autoT <= 0) { state.autoT = 0; autoJudge(); }
@@ -6226,6 +6352,7 @@
       var simg = key && env.images && env.images[key];
       if (simg) {
         var side = r * (SA.box || 2.02) * (scale || 1);
+        imgHQ();     // v0.135：星图是缩放贴的，开高质量采样才不毛边
         ctx.drawImage(simg, cx - side / 2, cy - side / 2, side, side);
         return;
       }
@@ -10394,6 +10521,7 @@
         var mi = env.images && env.images['ic_medal' + (idx + 1)];
         if (mi) {
           var mh = RW.medalH || 96, mw = mh * (mi.width / mi.height);
+          imgHQ();     // v0.135：奖牌是缩放贴的，高质量采样
           ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh);
         } else {
           text(String(idx + 1), rankCx, y + 1, rankSize, '#3A2A12', 'center', '700');
@@ -10450,6 +10578,31 @@
       var gap = Math.max(0, Math.round(top - (V.y + V.h)));
       return gap + (M.h | 0);
     }
+    /* v0.135：好友榜贴图的**设备像素矩形**。
+     * 用户 12/13：「好友榜的文字、头像和五角星图标模糊、失真」。
+     *
+     * 旧做法是在设计坐标系里 drawImage(画布, V.x-pad, V.y, w, h)：
+     * 主画布的变换是 dpr*scale（常见 1.25~1.31），贴图落点和小数尺寸都会让
+     * 整块离屏画布被**再采样一次** —— 子域已经按 k 倍画好的字，被 1.31 这种
+     * 非整数比例二次插值，边界发虚；子域画布实际尺寸与预期不完全一致时还会被
+     * 拉伸，于是「失真」。
+     *
+     * 现在把落点算成**整数设备像素**，并让子域按同一组像素开画布（show 里传
+     * pw/ph）。两边完全相等时按 1:1 原样贴 —— 一个画布像素对一个屏幕像素，
+     * 不做任何重采样，字 / 头像 / 星图标就是子域栅格化出来的那一个像素。
+     * 尺寸对不上（个别基础库的 sharedCanvas 只读）才退回按设备像素缩放贴，
+     * 仍然比在设计坐标系里贴更准。 */
+    function friendBlit() {
+      var V = rankView(), PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
+      var dpr = view.dpr || 1, s = view.scale || 1, k = dpr * s;
+      var w = V.w + PADF, h = V.h + friendCardH();
+      return {
+        dx: Math.round((view.ox + (V.x - PADF) * s) * dpr),
+        dy: Math.round((view.oy + V.y * s) * dpr),
+        dw: Math.round(w * k), dh: Math.round(h * k),
+        w: w, h: h, k: k
+      };
+    }
     function renderFriendRank(d, ry) {
       var L = C.RANK.list, V = rankView(), img = null;   // L 给 useMock 分支画行用
       /* 贴图不等回执了，只等子域把第一帧画出来（80ms 够跑完 sizeCanvas + 首帧）。
@@ -10459,13 +10612,21 @@
         try { img = env.friend.image(); } catch (e) { img = null; }
       }
       if (img) {
-        /* v0.121：画布左边多了一段出血（C.RANK.friend.pad），贴的时候要往左让出来，
-         * 否则整块列表会整体右移、行底与常驻卡对不齐。宽高按 1:1 贴，不缩放。
-         * v0.127：子域画布现在一直画到「我的名次」卡底边（多出 friendCardH()），
-         * 贴图高度同步加上 —— 否则卡片区域会少一截、只露出上半张卡。 */
-        var PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-        try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
-        ctx.drawImage(img, V.x - PADF, V.y, V.w + PADF, V.h + friendCardH());
+        var box = friendBlit();
+        var iw = img.width | 0, ih = img.height | 0;
+        ctx.save();
+        /* 贴图一律在设备像素坐标系里做（frame() 设的是设计坐标变换） */
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (iw > 0 && ih > 0 && Math.abs(iw - box.dw) <= 1 && Math.abs(ih - box.dh) <= 1) {
+          /* 1:1：不做重采样，这是「清晰」的关键 */
+          try { ctx.imageSmoothingEnabled = false; } catch (e1) {}
+          try { ctx.drawImage(img, box.dx, box.dy, iw, ih); } catch (e2) {}
+        } else {
+          try { ctx.imageSmoothingEnabled = true; } catch (e3) {}
+          try { ctx.imageSmoothingQuality = 'high'; } catch (e4) {}
+          try { ctx.drawImage(img, box.dx, box.dy, box.dw, box.dh); } catch (e5) {}
+        }
+        ctx.restore();
         return;
       }
       if (friendOn()) {
@@ -10542,6 +10703,7 @@
         var mratio = medal.width / medal.height;
         var maxW = MR.medalMax || 64, maxH = MR.medalH || 58;
         var mw = Math.min(maxH * mratio, maxW), mh = mw / mratio;
+        imgHQ();     // v0.135：奖牌缩放贴，高质量采样
         ctx.drawImage(medal, bCx - mw / 2, bCy - mh / 2, mw, mh);
       } else {
         ctx.beginPath(); ctx.arc(bCx, bCy, MR.badgeR || 24, 0, Math.PI * 2);
@@ -10635,6 +10797,28 @@
       return true;
     }
     /* 列表右侧的滚动条：有得滚才画，长度按「视口 / 内容」给，最短 36 免得看不见 */
+    function rankLoadingBar(x, tabsY, w) {
+      var y = tabsY + 34, h = 4, ph = 0;
+      /* 相位取自请求发出时刻，切榜 / 刷新都会重新起跑；没有 setTimeout 的环境
+       * （Node 验收）也能跑 —— 只是停在第一相位。 */
+      try {
+        ph = ((Date.now() - (state.rankWaitFrom || Date.now())) % 1100) / 1100;
+      } catch (e) { ph = 0; }
+      ctx.save();
+      rr(x, y, w, h, h / 2);
+      ctx.fillStyle = hexA(COL.text || '#2C3A4B', 0.08);
+      ctx.fill();
+      ctx.save();
+      rr(x, y, w, h, h / 2);
+      ctx.clip();
+      var bw = Math.max(48, w * 0.30), bx = x + (w + bw) * ph - bw;
+      rr(bx, y, bw, h, h / 2);
+      ctx.fillStyle = hexA(COL.gold || '#FFB93D', 0.80);
+      ctx.fill();
+      ctx.restore();
+      ctx.restore();
+    }
+
     function rankScrollBar() {
       if (!(state.rankScrollMax > 0)) return;
       var V = rankView(), B = C.RANK.bar || { x: 6, w: 6, pad: 4 };
@@ -10684,6 +10868,11 @@
         text(R.tabs[i], tx, ty + 1, 24, tabInk, 'center', '700');
         addHit(tx, ty, tw + 12, 80, 'rank_t' + i);
       }
+      /* v0.135：刷新中的细进度条 —— 只有一条会动的 4px 条，没有一个字。
+       * 用户 12/11 要求删掉加载占位文案，12/13 又要求「加载过程中保持列表可见」，
+       * 两者并不冲突：列表照常摆缓存，进度只用在页签下面交代「正在换新数据」。
+       * 好友榜那条由子域自己画（主域拿不到它的加载状态）。 */
+      if (state.rankLoading && state.rankTab !== 1) rankLoadingBar(tx0, R.tabsY + dy, tw * 3 + gap * 2);
 
       /* v0.89：页签下面那条胶囊信息（「全服累计 · 星星越多排名越高 · 永不重置」）
        * 整条删掉 —— 属于解释性小字，用户要求清掉。列表跟着上移，不留一大块空。 */
@@ -12488,6 +12677,9 @@
        * state.save，后面再怎么清本地存储都晚了（内存里那份会再写回去）。 */
       state.wipeCloud = wipeEpoch();
       state.save = loadSave();
+      /* v0.135：把上次榜单读回内存 —— 点开排行榜那一刻就能先摆数据，
+       * 不用等云函数（冷启动后这一步尤其关键，否则第一次点开一定是空白）。 */
+      rankCacheLoad();
       state.settingsFx = state.save.settings.sfx !== false;
       state.settingsBgm = state.save.settings.bgm !== false;
       state.settingsHaptics = state.save.settings.haptics !== false;   // v0.117 震动开关
@@ -12598,7 +12790,17 @@
         writeLocal(true);            // 只记时长，不动 updatedAt
       });
       if (env.onShow) env.onShow(function () {
-        if (state.page === 'play' && !state.win && !state.overlay) state.running = true;
+        /* v0.131：**恢复条件不能再带 `!state.overlay`**。
+         * 用户 12/13 第 4/5/6 条报的是同一件事，复现路径只有三步：
+         *   ① 对局中点提示 → 面板（overlay='hint'）→「看视频换提示」；
+         *   ② 激励视频是真原生广告，播放期间 onHide 触发（running=false）；
+         *   ③ 广告结束 onShow —— 此刻 overlay 还是 'hint'，旧条件把它挡在门外，
+         *      running 永远停在 false。
+         * 后果是三连：倒计时不再走（界面停在 03:00 不动）、松手不再判定
+         * （拼对了也一声不吭）、返回时 saveResume 被 `!running` 拒绝（暂存丢失）。
+         * running 的语义只是「这一局的时间在走」，本来就不该由浮层决定 ——
+         * 「浮层打开时不计时」由 update 里那行 `!state.overlay` 负责。 */
+        if (state.page === 'play' && !state.win && state.timeLeft > 0) state.running = true;
         /* v0.15：回前台重新起表（第一次进游戏时 mark 由 init 末尾设置） */
         state.onlineMark = Date.now();
         lastT = 0;
@@ -12704,7 +12906,9 @@
         openRank: openRank, netText: netText, go: go,
         /* v0.18：页签缓存 / 好友榜 / 连胜口径，供 verify_v18 直接驱动 */
         selectRankTab: selectRankTab, rankData: rankData, myStats: myStats,
-        weekStats: weekStats, recordWeekWin: recordWeekWin, rankCacheKey: rankCacheKey,
+        weekStats: weekStats, recordWeekWin: recordWeekWin,
+        /* v0.135：缓存桶键固定成页签号，跨周作废改由 rankCacheOf 判 d.weekKey（验收脚本要驱动） */
+        rankCacheKey: rankCacheKey, rankCacheOf: rankCacheOf,
         /* v0.119：榜单滚动与星数分档的验收钩子 */
         rankView: rankView, rankMaxScroll: rankMaxScroll, setRankScroll: setRankScroll,
         starTierIdx: starTierIdx, starTierInk: starTierInk, starTierKey: starTierKey,
@@ -12712,6 +12916,8 @@
         applyFriendRankInfo: applyFriendRankInfo, rankCountdown: rankCountdown,
         friendStats: friendStats, publishFriend: publishFriend, friendOn: friendOn,
         openFriendRank: openFriendRank, failLevel: failLevel,
+        /* v0.135：好友榜贴图框（设备像素矩形）也交给验收脚本 —— 定位「双比例二次采样」那条回归 */
+        friendBlit: friendBlit,
         /* v0.19：连胜口径（段内去重）直接驱动 —— 放弃 / 复活 / 通关 三条路径 */
         giveUp: giveUp,
         /* v0.24：把当前帧的点击热区表交出去，供 verify_v24 校验"按钮是否同一排 / 是否重叠" */

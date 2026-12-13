@@ -148,10 +148,13 @@ console.log('== 1. 画布尺寸被改写时不再变形 ==');
   check('行底仍按设计坐标画（cfg.w × L.rowH = 566 × 136，不随画布缩放变）',
     /rr\(0, y - L\.rowH \/ 2, cfg\.w, L\.rowH, ROWR\.radius\)/.test(SUB));
   check('子域源码按读回尺寸算 sx / sy', /cfg\.sx = aw \/ W/.test(SUB) && /cfg\.sy = ah \/ H/.test(SUB));
-  check('主域把整块画布贴进请求矩形（两个缩放互相抵消）',
-    /drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(CORE));
-  check('k 向上取整（画布 ≥ 屏幕密度，贴图只会缩不会放）',
-    /Math\.min\(3, Math\.ceil\(k - 0\.001\)\)/.test(CORE) && /Math\.round\(msg\.k \|\| 2\)/.test(SUB));
+  check('主域把整块画布贴进请求矩形（v0.135：在设备像素里 1:1 贴）',
+    /function friendBlit\(\)/.test(CORE) &&
+    /ctx\.setTransform\(1, 0, 0, 1, 0, 0\);/.test(CORE) &&
+    /drawImage\(img, box\.dx, box\.dy, iw, ih\)/.test(CORE));
+  check('画布尺寸由主域按设备像素给定（pw/ph），不再靠 k 取整',
+    /pw: box\.dw, ph: box\.dh/.test(CORE) &&
+    /cfg\.pw > 0 \? cfg\.pw : W \* cfg\.k/.test(SUB));
 }
 
 console.log('\n== 2. reload 真的转发下去了 ==');

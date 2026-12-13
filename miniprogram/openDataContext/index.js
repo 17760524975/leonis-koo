@@ -181,7 +181,11 @@ function why(e) {
 var cfg = { w: L.w, h: L.h, k: 2, pad: 16, sx: 2, sy: 2, me: null, scrollY: 0,
   /* v0.127：视口下面那张「我的名次」卡的高度（主域在 show 里给，0 = 不画）。
    * 画布总高 = h + card；滚动、裁剪、滚动条都仍然只用 h。 */
-  card: 0 };
+  card: 0,
+  /* v0.135：主域算好的**整数设备像素**宽高（含左侧出血与名次卡）。
+   * 有它就直接按它开画布 —— 主域贴回来时是 1:1，文字/头像/星图标零重采样。
+   * 没有（老主域）时退回「逻辑尺寸 × k」。 */
+  pw: 0, ph: 0 };
 var rows = [];            // [{nick, avatar, stars, cleared, streak, weekStars, me}]
 var state = 'init';       // init | loading | ready | error
 var errMsg = '';
@@ -196,7 +200,11 @@ var imgs = {};            // url -> Image（加载完重画）
 var cvRO = false;          // v0.127：画布是否只读（赋值被平台忽略）—— 只试一次
 function sizeCanvas() {
   var W = cfg.w + cfg.pad, H = cfg.h + (cfg.card | 0);
-  var wantW = Math.round(W * cfg.k), wantH = Math.round(H * cfg.k);
+  /* v0.135：优先用主域算好的整数设备像素（pw/ph）——
+   * 它 = 主域那块贴图矩形的真实像素宽高，开成一样大就能 1:1 贴，不再重采样。
+   * 没有就退回「逻辑尺寸 × k」（老主域 / 调试）。 */
+  var wantW = Math.round(cfg.pw > 0 ? cfg.pw : W * cfg.k);
+  var wantH = Math.round(cfg.ph > 0 ? cfg.ph : H * cfg.k);
   /* v0.127：**只赋值一次，认不出就认输**。
    * 开发者工具 / 部分基础库的 sharedCanvas 是只读的：赋值被静默忽略，
    * 于是 `sc.width !== wantW` 永远成立 —— 旧版每帧都会再赋一次，
@@ -240,8 +248,28 @@ function text(s, x, y, size, color, align, weight) {
   ctx.fillStyle = color;
   ctx.textAlign = align || 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(s, x, y);
+  /* v0.135：字的位置对齐到**设备像素**再栅格化。
+   * 子域的坐标是设计 px，变换里的 sx/sy 通常不是整数（常见 1.25 / 1.31），
+   * 于是整数设计坐标落到半个设备像素上，字形边缘被抗锯齿糊掉一层。
+   * 这里把落点折到最近的整像素 —— 位移最多半个设备像素（肉眼看不出来），
+   * 但每一笔都正好压在像素格上，字会明显更实。 */
+  var sx = cfg.sx || 1, sy = cfg.sy || 1;
+  ctx.fillText(s, Math.round(x * sx) / sx, Math.round(y * sy) / sy);
   ctx.restore();
+}
+/* v0.135：贴图也按设备像素取整并铺满整数像素 —— 头像的圆角、奖牌的高光、
+ * 星图的尖角都在整像素上采样，缩放时不会出现半像素糊边。
+ * w/h 至少一个设备像素，免得极小尺寸被四舍五入成 0 后 drawImage 直接跳过。 */
+function dimg(img, x, y, w, h) {
+  var sx = cfg.sx || 1, sy = cfg.sy || 1;
+  /* 向外取整：目标矩形一定要**盖住**原矩形（向内取整会在圆角裁剪里留一圈发丝缝） */
+  var X0 = Math.floor(x * sx), Y0 = Math.floor(y * sy);
+  var X1 = Math.ceil((x + w) * sx), Y1 = Math.ceil((y + h) * sy);
+  if (X1 <= X0) X1 = X0 + 1;
+  if (Y1 <= Y0) Y1 = Y0 + 1;
+  try {
+    ctx.drawImage(img, X0 / sx, Y0 / sy, (X1 - X0) / sx, (Y1 - Y0) / sy);
+  } catch (e) {}
 }
 function fit(s, max, size, weight) {
   s = String(s == null ? '' : s);
@@ -321,7 +349,16 @@ var ART_PATH2 = 'openDataContext/img/';
 })();
 
 /* 头像：加载完再重画一次；失败就画首字 */
+/* v0.135：老账号的微信头像是 http://thirdwx.qlogo.cn/…，小游戏只允许加载 https，
+ * 原样喂给 wx.createImage 会 onerror —— 那一行就永远只有首字头像。
+ * 统一把协议升到 https（qlogo 两种协议都通），这是「没头像」的一大来源。 */
+function avaUrl(u) {
+  var s = String(u || '').trim();
+  if (/^http:\/\//i.test(s)) s = 'https://' + s.slice(7);
+  return s;
+}
 function drawAvatar(url, cx, cy, r, nick, color) {
+  url = avaUrl(url);
   var img = url ? imgs[url] : null;
   /* v0.107：四角有弧边的正方形（与主域 drawAvatar 同口径） */
   if (img && img.__ok) {
@@ -329,7 +366,7 @@ function drawAvatar(url, cx, cy, r, nick, color) {
     rr(cx - r, cy - r, r * 2, r * 2, Math.round(r * 0.44));
     ctx.clip();
     smooth();      // v0.130：头像是缩小贴回来的，高质量采样才不糊边
-    try { ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2); } catch (e) {}
+    dimg(img, cx - r, cy - r, r * 2, r * 2);   // v0.135：按设备像素整数落点
     ctx.restore();
     return;
   }
@@ -579,14 +616,16 @@ function draw() {
    * 加载 / 读不到时列表区留白，卡上仍然是「我 + 我的星数」。 */
   drawMineCard();
 
-  if (state === 'loading' || state === 'init') {
-    /* v0.124：加载中不留任何占位文案（用户要求删掉「预测试页面」）。
-     * 上面已经清过屏，这里直接返回就是一整块干净的留白 ——
-     * 切榜单时不会再闪一行不属于好友榜的系统提示。
-     * 真实错误仍然走下面的 error 分支（那是有用的信息，不是占位）。 */
+  if (state === 'init') {
+    /* 首帧：什么都还没有，清完屏就返回（不留任何占位文案） */
     return;
   }
-  if (state === 'error') {
+  if (state === 'loading' && !rows.length) {
+    /* 第一次加载、手上一条缓存都没有 → 留白。
+     * 主域在页签下面有一条会动的进度条，所以这里不是「没反馈的空白」。 */
+    return;
+  }
+  if (state === 'error' && !rows.length) {
     /* v0.120：把原因翻成人话（后台隐私声明 / 隐私授权 / 频控 / 网络），
      * 原始 errMsg 缩成一行小字垫在下面 —— 现场既看得懂也留了证据。
      * 另外明确告诉玩家「再点一次页签能重试」：主域拿不到子域的错误状态，
@@ -650,7 +689,7 @@ function draw() {
       var mi = ART['ic_medal' + (i + 1)];
       if (mi && mi.width) {
         var mh = ROWR.medalH, mw = mh * (mi.width / mi.height);
-        try { ctx.drawImage(mi, rankCx - mw / 2, y - mh / 2, mw, mh); } catch (e) {}
+        dimg(mi, rankCx - mw / 2, y - mh / 2, mw, mh);   // v0.135：整像素贴，不糊边
       } else {
         text(String(rk), rankCx, y + 1, ROWR.rankSize, '#3A2A12', 'center', '700');
       }
@@ -677,7 +716,7 @@ function draw() {
     /* v0.121：图标这一段整体兜住 —— 万一某个基础库的 ctx 少一个方法（或者图坏了），
      * 也只是一行没星，不会把后面所有行都带走。 */
     try {
-      if (si && si.width) ctx.drawImage(si, sx0 - side / 2, y - side / 2, side, side);
+      if (si && si.width) dimg(si, sx0 - side / 2, y - side / 2, side, side);
       else vstar(sx0, y, starR, K.gold);
     } catch (e) {
       try { vstar(sx0, y, starR, K.gold); } catch (e2) {}
@@ -686,6 +725,20 @@ function draw() {
   }
   ctx.restore();
   scrollBar();
+  /* v0.135：这次重拉失败、但手上有上次的数据 → 列表照旧摆着，底下补一句轻提示。
+   * 旧版直接切到整页失败文案，玩家刚看到的榜瞬间消失。 */
+  if (state === 'error') errNote();
+}
+
+function errNote() {
+  var msg = '更新失败 · 显示上次数据';
+  ctx.save();
+  var tw = Math.min(cfg.w - 32, 24 + msg.length * 15);
+  rr((cfg.w - tw) / 2, cfg.h - 46, tw, 34, 17);
+  ctx.fillStyle = rgba(K.rowText, 0.08);
+  ctx.fill();
+  ctx.restore();
+  text(msg, cfg.w / 2, cfg.h - 29, 16, K.sub, 'center', '500');
 }
 
 /* v0.120：好友榜的滚动条画在子域里。
@@ -755,7 +808,7 @@ function drawMineCard() {
     var mw = Math.min(M.medalH * ratio, M.medalMax), mh = mw / ratio;
     ctx.save();
     try { ctx.imageSmoothingQuality = 'high'; } catch (e0) {}
-    try { ctx.drawImage(mi, bx - mw / 2, by - mh / 2, mw, mh); } catch (e1) {}
+    dimg(mi, bx - mw / 2, by - mh / 2, mw, mh);
     ctx.restore();
   } else if (myRank > 0) {
     ctx.beginPath();
@@ -782,7 +835,7 @@ function drawMineCard() {
   var side = M.starR * STAR_BOX, sx0 = vRight - vw - M.starR * 2.2 - 6;
   var si = ART[starKey(stars)];
   try {
-    if (si && si.width) ctx.drawImage(si, sx0 - side / 2, by - side / 2, side, side);
+    if (si && si.width) dimg(si, sx0 - side / 2, by - side / 2, side, side);
     else vstar(sx0, by, M.starR, K.gold);
   } catch (e2) {}
   text(vTxt, vRight, by + 1, M.valSize, starInk(stars), 'right', '700');
@@ -820,9 +873,13 @@ wx.onMessage(function (msg) {
   cfg.h = Math.max(200, Math.round(msg.h || L.h));
   /* v0.127：视口下面那张「我的名次」卡的高度（主域 = config.RANK.mine.h） */
   cfg.card = Math.max(0, Math.min(200, Math.round(msg.card || 0)));
-  /* v0.122：取整 —— 小数倍会让画布尺寸每帧微变，每帧重新 width 赋值等于每帧清屏重设变换，
-   * 画面会闪；1.13 这种倍率也不会比 1 倍更清楚。 */
-  cfg.k = Math.max(1, Math.min(3, Math.round(msg.k || 2)));
+  /* v0.135：主域给的**整数设备像素**宽高。有它时 sizeCanvas 直接按它开画布，
+   * 主域贴回来就是 1:1（零重采样）—— 这是「文字 / 头像 / 星图标不糊」的根。
+   * k 只留作兜底（老主域不带 pw/ph，或平台把画布改成别的尺寸）。
+   * 注意 k 不再取整：它就是「一个设计 px 占几个设备像素」（常见 1.25/1.31）。 */
+  cfg.k = Math.max(1, Math.min(4, +msg.k || 2));
+  cfg.pw = Math.max(0, Math.round(msg.pw || 0));
+  cfg.ph = Math.max(0, Math.round(msg.ph || 0));
   /* v0.121：左侧出血（装 1 号奖牌的外沿），主域贴图时也会往左让出同样的宽度 */
   cfg.pad = Math.max(0, Math.min(40, Math.round(msg.pad == null ? 16 : msg.pad)));
   cfg.scrollY = Math.max(0, msg.scrollY | 0);   // 主域打开时的起点（一般 0）

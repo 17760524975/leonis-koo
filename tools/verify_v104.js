@@ -187,7 +187,9 @@ section('C3. 真机链路（core.snapOnOverlap：压上去 ≥65% 就钉到槽�
       }
     });
     const rate = ok / n;
-    if (r <= 0.2) {
+    /* v0.131：手摆级门槛从 ±0.20u 收到 ±0.10u —— 容差线本身从 0.22u 收到 0.12u，
+     * 0.20u 的偏差在新口径下属于「该判否的错位」，不再拿它当不误伤的基线。 */
+    if (r <= 0.1) {
       check('吸附后 ±' + r + 'u 通过率 ≥ 98%（玩家手摆级误差不许误伤）', rate >= 0.98,
         (100 * rate).toFixed(1) + '%（' + ok + '/' + n + '）');
     } else {
@@ -330,8 +332,8 @@ check('core 在 free 模式下走「重叠吸附 + 近场贴合」（三层老�
 /* v0.116：slotTolU 0.35 → 0.22（用户 12/9「乱摆不能给过」）。
  * 断言相应从「≥0.3」改成「落在 0.15~0.25 这个窗口里」—— 上限是防它被放宽回去，
  * 下限是防它被压到 0.1u 以下（那会误伤手摆，用户历史上最痛的一条）。 */
-check('config 有槽位分配半径 slotTolU（v0.116 口径 0.22u）',
-  typeof FREE.slotTolU === 'number' && FREE.slotTolU > 0.15 && FREE.slotTolU <= 0.25,
+check('config 有槽位分配半径 slotTolU（v0.131 口径 0.12u）',
+  FREE.slotTolU === 0.12,
   'slotTolU=' + FREE.slotTolU);
 const judgeSrc = fs.readFileSync(path.join(ROOT, 'js/judge.js'), 'utf8');
 check('judge 有平移松弛 relaxBySlots / judgeFlex',

@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.130',
+version: 'v0.135',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -274,7 +274,7 @@ pairOverlapTol: 0.004
 FREE: {
 on: true,
 slotRelax: true,
-slotTolU: 0.22,
+slotTolU: 0.12,
 slotTolAngle: 12,
 passDiff: 0.03,
 nearDiff: 0.06,
@@ -338,6 +338,7 @@ unit: ['★', '★', '★'],
 useMock: false,
 topN: 100,
 fetchTimeout: 6000,
+cacheKey: 'tangram_rank_cache_v1',
 list: { x: 92, w: 566, top: 632, step: 152, rowH: 136, rows: 4, h: 608,
 row: {
 rankCx: 56, avaCx: 150, nameX: 196, avaR: 34, medalH: 96,

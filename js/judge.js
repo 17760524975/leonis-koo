@@ -563,6 +563,48 @@
     return rec(0);
   }
 
+  /* v0.133：a 能不能靠**旋转 + 平移**（保持定向）盖住 b。
+   *
+   * 与 onlyShift 的唯一区别：这里允许「随便转」，但绝不允许镜像。
+   * 判据取「顶点相对质心的 (r, θ)：整块转一个 δ 之后能一一对上」——
+   * 镜像会把 θ 取反、且反向遍历，任何一个 δ 都对不上（手性件）；
+   * 而真正对称的件（本作的三角形/等腰梯形）镜像后仍与自身旋转重合，这里照样返回
+   * true —— 那不是漏判，是它几何上**就是同一块**（见 _hand 的注释）。
+   */
+  function sameUnderRotate(a, b, rtol, atol) {
+    if (!a || !b || a.length !== b.length) return false;
+    var sa = polySig(a), sb = polySig(b), n = sa.length;
+    /* 半径多重集是必要条件，先便宜地筛掉不同形的块 */
+    var ra = [], rb = [], i, j, k;
+    for (i = 0; i < n; i++) { ra.push(sa[i].r); rb.push(sb[i].r); }
+    ra.sort(function (x, y) { return x - y; });
+    rb.sort(function (x, y) { return x - y; });
+    for (i = 0; i < n; i++) if (Math.abs(ra[i] - rb[i]) > rtol) return false;
+    /* 枚举「顶点 0 对到 b 的哪个顶点」定出旋转量 δ，再逐点匹配（带回溯，
+     * 不能用贪心：四巧板的大梯形有两对等半径顶点，贪心会先占掉本该给别人用的那个） */
+    for (k = 0; k < n; k++) {
+      var d = sb[k].a - sa[0].a;
+      var used = new Array(n);
+      for (i = 0; i < n; i++) used[i] = 0;
+      var rec = function (m) {
+        if (m === n) return true;
+        for (var jj = 0; jj < n; jj++) {
+          if (used[jj]) continue;
+          if (Math.abs(sa[m].r - sb[jj].r) > rtol) continue;
+          var da = sa[m].a + d - sb[jj].a;
+          da = Math.atan2(Math.sin(da), Math.cos(da));   // 折到 (-π, π]
+          if (Math.abs(da) > atol) continue;
+          used[jj] = 1;
+          if (rec(m + 1)) return true;
+          used[jj] = 0;
+        }
+        return false;
+      };
+      if (rec(0)) return true;
+    }
+    return false;
+  }
+
   /* 求一对一配对；配得齐返回「每块都钉到槽位上」的位姿，否则 null。
    * 坐标口径：`setPieces` 把目标整幅平移到了画布中心，玩家多边形还是原始坐标，
    * 所以先把两边放进同一个帧里再比距离。
@@ -652,8 +694,40 @@
     return pi.poly;
   };
 
-  /* v0.116：**单块漂移**（u 单位）—— 「把这盘按题库那副图的摆法，每块还要挪多远」。 */
-  FreeJudge.prototype._driftU = function (polys) {
+  /* ---------- v0.133：手性闸门（「这块板是不是翻过面」） ----------
+   *
+   * 用户 12/13 第三条：平行四边形那关「这种摆法没对、还得翻面才能拼上，也通过了」。
+   * 量出来的事实是：那块翻面之后 **形状残差 shapeMax = 0.51**（阈值 0.12，超 4 倍），
+   * 可**并集差异只有 1.05%**，于是「严丝合缝铺满」那条通路（inBounds）把它放行了 ——
+   * 那条通路的职责是容纳「换一种分割的合法解」，只看面积与贴边，不看某一块的翻面。
+   *
+   * 翻面这件事，面积口径天生看不见：镜像的面积、并集覆盖、贴边比例几乎都不变。
+   * 只能换拓扑判——每块板必须能靠**旋转 + 平移**（保持定向）与某个目标槽位重合；
+   * 镜像是反定向的，翻过面的手性件对不上任何槽位。这是干净且不会误伤「另一解」的判据
+   * （换分割只是把板挪到别处、转个角度，定向不变）。
+   *
+   * 对称件（本作的三角形、等腰梯形）镜像后与自身某个旋转重合，这里不会拦 ——
+   * 不是漏判：那种板翻过来与不翻在屏幕上**逐像素相同**，拦它只会制造「明明拼对不给过」。
+   * 真正的翻面错误只可能出在手性件（大梯形 A、燕尾块 D 这类）上，那才是用户截图里
+   * 「还得翻面才拼得上」的那一块。
+   */
+  FreeJudge.prototype._hand = function (nrm) {
+    var i, j;
+    if (!this.targPolys || !this.targPolys.length) return -1;
+    for (i = 0; i < nrm.length; i++) {
+      var ai = Math.abs(G.area(nrm[i])), hit = -1;
+      for (j = 0; j < this.targPolys.length; j++) {
+        var aj = this.targArea ? this.targArea[j] : Math.abs(G.area(this.targPolys[j]));
+        if (!(aj > 0)) continue;
+        if (Math.abs(ai - aj) > 0.03 * aj) continue;        // 面积差 3% 就不可能是同一块
+        if (sameUnderRotate(nrm[i], this.targPolys[j], 2.0, 0.0175)) { hit = j; break; }
+      }
+      if (hit < 0) return i;                                 // 没有任何槽位能「只转不翻」对上
+    }
+    return -1;
+  };
+
+  /* v0.116：**单块漂移**（u 单位）—— 「把这盘按题库那副图的摆法，每块还要挪多远」。 */  FreeJudge.prototype._driftU = function (polys) {
     /* 没有 unitPx 就没法把「0.22u」换成世界单位。这时宁可让这条闸门不生效，
      * 也不能拿 0.22 个世界单位（约 0.22px）去卡人 —— 那会把拼对的盘判死，
      * 而「拼好了不给过」是历史上最不能犯的错。（verify_free 就踩过这个坑：
@@ -701,7 +775,8 @@
       ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
       code: null, pieceOutside: [], isolated: [], overlaps: [],
       n: polys.length, candPolys: null,
-      homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0
+      homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0,
+      mirrorPiece: -1
     };
     var good = [], i, j;
     for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
@@ -862,9 +937,47 @@
      * 都过不了 0.92 / 0.08 两道，仍会被判死。 */
     var rawAltCap = this.rawAltCap == null ? 0.13 : this.rawAltCap;
     var rawAltOk = res.rawDiff <= rawAltCap;
-    var inBounds = this.altTiling !== false &&
+    /* v0.133：**只有一块朝向不对 ⇒ 这不是「另一种分割」**。
+     * 用户 12/13 第 5 关那盘：小三角转了 90°（= 翻了一次面）再推 0.1u，
+     * shapeMax 0.667（超阈值 5 倍）、并集差异只有 1.42% —— 于是被这条通路放行。
+     * 原先只有 inPlaceSpin 一关，而它要求「质心离家 ≤0.08u」，这一盘刚好偏 0.1u，
+     * 从缝里漏了过去。
+     * 「换一种分割」在几何上必然是多块同时换位置/朝向（v0.108 那条注释实测：
+     * 整盘镜像、两块互换都是 ≥2 块）；**恰好一块朝向不对**,只能是这一块摆错了。
+     * 所以这条路要求超限块数 ≥2。 */
+    var altMulti = shapeBadN > spinBadMax;
+    /* v0.134：**整幅旋转不算「另一种拼法」**。
+     *
+     * 用户 12/13 第二次反馈（平行四边形关，图 7544d96a）：「这关的小梯形，多移动
+     * 几次还是能通过，没有真正解决到问题。」—— v0.133 的手性闸门只管翻面，
+     * 挡不住这条：把盘面整体转 k 度之后，**每块板的朝向都和题库不一致**，
+     * 于是 shapeBadN 直接等于板数（4~7），轻松越过「≥2 块」这道门，
+     * 而平行四边形 180° 自对称、转完剪影严丝合缝 —— 单块错摆就被当成「另一解」放行。
+     *
+     * 干净的判据：把「整幅朝向」这个自由度先消掉再数坏块。
+     * 对 8 个整幅旋转各量一次 shapeBadN，取最小值 badMin：
+     *   · 标准解被整体转过 → 某个 k 上 badMin = 0；
+     *   · 单块错摆 → 任何整幅旋转都救不了它，badMin = 1；
+     *   · 真的换了分割 / 整盘镜像 → 无论怎么转都是多块不同，badMin ≥ 2。
+     * 只有 badMin ≥ 2 才算「另一解」，与 v0.108 的原始意图完全一致，
+     * 只是把「整幅朝向」这个无关变量从计数里扣掉了。 */
+    var badMin = shapeBadN;
+    if (shapeBadN > spinBadMax && this.targPolys && nrm.length) {
+      var savedAssign = this._shapeAssign;
+      for (var rk = 45; rk < 360; rk += 45) {
+        var shs = this._shape(rotPolys(nrm, rk));
+        var bn2 = 0;
+        for (i = 0; i < shs.length; i++) if (shs[i] > tolShape) bn2++;
+        if (bn2 < badMin) badMin = bn2;
+        if (badMin <= spinBadMax) break;
+      }
+      this._shapeAssign = savedAssign;   // _shape 会覆盖指派结果，别污染 ownDist 的调用方
+    }
+    res.badMin = badMin;
+    altMulti = badMin > spinBadMax;
+    var inBounds = this.altTiling !== false && !opt.altOff &&
       res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
-      inPlaceSpin < 0;
+      inPlaceSpin < 0 && altMulti;
     res.inBounds = inBounds;
     /* v0.91：粗块差异 —— 两条通路都要过（另一解那条也受它约束）。 */
     res.chunkDiff = this._chunk(this.chunkR);
@@ -878,8 +991,23 @@
      *   ③ 粗块差异够小（没有真缺口/真多余）
      *   ④ 每块板要么在自己家附近**且朝向对**，要么整幅都在剪影里（另一解） */
     var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-    res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
+    var okCore = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
       ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
+    /* v0.133：手性闸门 —— 放在最后一道，只在「其它条件都过了」时才花那几毫秒：
+     * 已经判错的盘面不必再算。翻面件的面积/并集/贴边全都像对的，只有这一条看得见它。
+     * 注意它对**两条通路**都生效（主通路与 inBounds），因为翻面不是「另一种分割」。 */
+    res.mirrorPiece = -1;
+    /* 跑手性的时机（两个都要求「这块还在自家附近」，否则就不是「翻错」而是「换了一种分割」）：
+     *   ① 其它条件都过了 —— 要放行，必须再验手性；
+     *   ② 有块的形状残差超限 —— 先把「是谁、是不是翻面」算准，
+     *      否则会被 PIECE_SPIN 报成「方向不对」，玩家去转再转也没用，得翻回来。
+     *
+     * 为什么要卡 homeMax：v0.101 那条「另一解」的合法盘面（四巧板第 2 关绿/蓝互换）
+     * 里，绿块 C 恰好是「目标 C 的镜像姿态」—— 它其实只是**换了个区域**（ownDist 0.42u），
+     * 不是翻面。拿「镜像能不能对上」当唯一判据会把这盘误杀（实测 v0.101 直接 0/40）。
+     * 翻面件的特点是「位置没怎么动、只是反了」，所以先要求它还在家附近。 */
+    if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = this._hand(nrm);
+    res.ok = okCore && res.mirrorPiece < 0;
 
     /* v0.116：**单块漂移闸门** —— 「每块板离它该在的位置有多远」，去掉公共平移之后量。
      *
@@ -955,19 +1083,38 @@
       var rots = [90, 180, 270];
       var spin45 = this.spin45 !== false;
       if (spin45) rots = [45, 90, 135, 180, 225, 270, 315];
-      /* v0.110：整幅旋转这一招只在「整幅朝向不对」时才该用。
-       * 已经查出**某一块原地转身**（inPlaceSpin ≥ 0）时不许旋转救场 ——
-       * 否则「把一块原地转 180°」会被「整幅再转 180°」凑回去
-       * （四巧板第 1/24 关那种 180° 对称的题目实测能漏 5 例）。 */
-      var rotOkByPiece = res.inPlaceSpin == null || res.inPlaceSpin < 0;
+      /* v0.134：**先转回来，再判**。
+       *
+       * 旧写法是把**盘面**转 k 度，拿转过的盘去和「没转的目标」比：
+       *   · 转过的盘上，每块板的朝向都和题库不一致 → pieceShape 全部超限；
+       *   · 而「另一解」那条通路（inBounds）的开门条件是「超限块数 ≥2」，
+       *     于是**任何整幅旋转都被当成了一次合法的另一种分割**。
+       * 平行四边形（用户 12/13 那张图）正好 180° 自对称：剪影怎么转都一样，
+       * 所以「标准解把一块挪歪」的盘，转 180° 后剪影仍然对得上，四块全被判成
+       * 朝向不对 → inBounds 放行 → 结算卡「拼好了」。用户原话：
+       * 「这关的小梯形，多移动几次还是能通过」—— 挪几次都是这条缝。
+       *
+       * 现在改成把**盘面转回目标朝向**（rotPolys(nrm, -k)）再做一次**严格判定**
+       * （altOff 关掉另一解通路）。等价于问一句：「你这一盘，转回去之后
+       * 是不是正好就是标准解？」—— 整幅真的转过的盘，转回去逐块归位、朝向、漂移
+       * 全部为 0，照常判过；而「挪歪一块」的盘转回去还是挪歪的，严格通路判否。
+       * 这也是唯一能让「整幅旋转」和「单块错摆」在同一把尺子下量的判法：
+       * 旋转是整体性质，必须先消掉它，逐块残差才有意义。 */
       var hit = null, k2;
+      var spinBadMax2 = this.spinBadMax == null ? 1 : this.spinBadMax;
       for (k2 = 0; k2 < rots.length; k2++) {
-        if (!rotOkByPiece) break;
-        var pl = rotPolys(nrm, rots[k2]);
-        rasterUnion(pl, this.cand);
-        if (this._diff().diff > pass) continue;
-        /* 粗筛过了才走完整判定：旋转后的位姿要自己再过一遍所有闸门 */
-        var rr = this.judge(pl, { pass: pass, near: near, tryRotate: false });
+        var back = rotPolys(nrm, rots[k2]);
+        rasterUnion(back, this.cand);
+        if (this._diff().diff > pass) continue;   // 粗筛：转回来剪影都对不上，不必细判
+        /* ① 转回来正好是标准解 —— 这就是「整幅转了一下」，判过。 */
+        var rb = this.judge(back, {
+          pass: pass, near: near, tryRotate: false, altOff: true
+        });
+        if (rb.ok) { hit = { rot: rots[k2], mirror: false, res: rb }; break; }
+        /* ② 转回来的盘面若只是「单块错位」，不许走另一解通路救场（见上面 badMin 的注释）。 */
+        if (rb.badMin <= spinBadMax2) continue;
+        /* ③ 整幅转过、且转回来确实换了一种合法分割 —— 按原来的口径再判一次。 */
+        var rr = this.judge(back, { pass: pass, near: near, tryRotate: false });
         if (rr.ok) { hit = { rot: rots[k2], mirror: false, res: rr }; break; }
       }
       if (!hit) {
@@ -1424,6 +1571,14 @@
     /* 板全摊在下面还没动过：这不是「拼错了」，是「还没开始」 */
     if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
     if (res.isolated.length) { res.code = 'SPREAD'; return; }
+    /* v0.133：有块板是「反的」—— 翻过面。必须排在 PIECE_FAR / PIECE_SPIN 之前：
+     * 那两条都带 !inBounds，而翻面件往往整幅差异极小、正好走在 inBounds 通路里，
+     * 轮不到它们说话（用户 12/13 第三条那一盘就是这样：diff 1.05%、shapeMax 0.51）。 */
+    if (res.mirrorPiece >= 0) {
+      res.worstPiece = res.mirrorPiece;
+      res.code = 'PIECE_MIRROR';
+      return;
+    }
     /* v0.78：有板跑偏了。放在 OVERLAP 前面 —— 一块跑远的板必然压在别块身上，
      * 但「叠在一起了」会让玩家去找那两块，而实际要做的是把跑远的那块搬回家。
      * 也放在 NEAR 前面：这种局面整体差异往往不大，落 NEAR 会说「很接近了」，

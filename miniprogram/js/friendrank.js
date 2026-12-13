@@ -82,7 +82,13 @@ function createFriend() {
           /* v0.127：视口下面还有一张「我的名次」卡（含我的名次奖牌）要子域画。
            * 主域拿不到我的名次，只能由子域画 —— 高度一并告诉它。 */
           card: Math.max(0, Math.min(200, Math.round(opt.card || 0))),
-          k: Math.max(1, Math.min(3, opt.k || 2)),
+          /* v0.135：k 是「一个设计 px 占几个设备像素」的小数（常见 1.25 / 1.31），
+           * 不再取整；同时把主域贴图矩形的**整数设备像素**宽高带过去。
+           * 子域按 pw/ph 开画布，主域按同一组数 1:1 贴 —— 零重采样，
+           * 这是好友榜文字 / 头像 / 星图标不糊的关键。 */
+          k: Math.max(1, Math.min(4, +opt.k || 2)),
+          pw: Math.max(0, Math.round(opt.pw || 0)),
+          ph: Math.max(0, Math.round(opt.ph || 0)),
           /* v0.121：画布左侧出血（装 1 号奖牌的外沿）。不传时子域按 16 兜底，
            * 两边必须同一个数，否则整个列表会横移。 */
           pad: Math.max(0, Math.min(40, Math.round(opt.pad || 0))),

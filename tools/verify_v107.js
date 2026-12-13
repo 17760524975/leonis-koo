@@ -81,7 +81,8 @@ check('开放数据域星也换图标（文字 ★ 仅作加载失败兜底）',
   /var si = ART\[starKey\(it\.stars\)\]/.test(odcSrc) &&
   /* v0.121：落点挪到 sx0（= vRight - vw - 2.2r - 8，与主域 drawStar 同一公式），图宽 2.02r */
   /var sx0 = vRight - vw - starR \* 2\.2 - 8, side = starR \* STAR_BOX/.test(odcSrc) &&
-  /ctx\.drawImage\(si, sx0 - side \/ 2/.test(odcSrc));
+  /* v0.135：子域贴图统一走 dimg()（目标矩形向外取整到设备像素），星图也不例外。 */
+  /(?:ctx\.drawImage|dimg)\(si, sx0 - side \/ 2/.test(odcSrc));
 
 console.log('\n== E. 本周榜数据修复 ==');
 const cloudCode = cloudFn.split('\n').filter(l => !/^\s*(\/\*|\*|\/\/)/.test(l)).join('\n');
@@ -112,8 +113,11 @@ console.log('\n== F. 好友榜读取门闩 ==');
 check('贴图不再等回执（画完首帧就贴，80ms 门闩）',
   !/var drawn = fi &&/.test(coreSrc) &&
   /state\.friendT && waited > 80/.test(coreSrc) &&
-  /* v0.121：左边多出 C.RANK.friend.pad 的出血（装 1 号奖牌外沿），贴图按 1:1 让出来 */
-  /ctx\.drawImage\(img, V\.x - PADF, V\.y, V\.w \+ PADF, V\.h \+ friendCardH\(\)\)/.test(coreSrc));
+  /* v0.135：贴图改到单位变换下按设备像素 1:1 贴（原来在设计坐标系里缩 k 倍 = 二次采样发虚）。
+   * 出血宽度仍由 RANK.friend.pad 决定，落点/尺寸统一由 friendBlit() 算。 */
+  /function friendBlit\(\)/.test(coreSrc) &&
+  /ctx\.setTransform\(1, 0, 0, 1, 0, 0\)/.test(coreSrc) &&
+  /ctx\.drawImage\(img, box\.dx, box\.dy/.test(coreSrc));
 /* v0.124：用户要求删掉好友榜/本周榜的加载占位页 —— 真机上「子域还没画出首帧」
  * 这一小段不再写任何字，主域也不会掉进浏览器预览的兜底文案。 */
 check('加载中不再画占位（无「正在读取好友榜」）',

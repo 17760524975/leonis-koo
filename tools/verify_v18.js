@@ -280,15 +280,18 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   S.friendRankInfo = null;
   S.friendT = Date.now() - 200;
   clearRec(); S.rankT = 999; step(16);
-  check('好友榜把 sharedCanvas 贴进榜单区（不等回执，画完就贴）',
+  /* v0.135：贴图改到「单位变换 + 设备像素 1:1」—— 原来主域在设计坐标系里按 k 缩放贴，
+   * 子域又按整数 k 开画布，两个比例不等 → 两次重采样，字/头像/星图发虚。现在主域先算
+   * 整数设备像素框（friendBlit），子域照它开画布，两边尺寸相等就关平滑零重采样。
+   * 精确的像素落点由 verify_v135 用固定 dpr/scale 断言，这里只验「框与下发一致」。 */
+  const blitBox = D.friendBlit();
+  check('好友榜把 sharedCanvas 贴进榜单区（设备像素 1:1）',
     rec.drawImages.length === 1 &&
-    /* v0.121：画布左边留 RANK.friend.pad 的出血（1 号奖牌外沿），贴图时往左让出同样的宽度 */
-    rec.drawImages[0].x === CFG.RANK.list.x - ((CFG.RANK.friend && CFG.RANK.friend.pad) || 0) &&
-    /* v0.65：画布高度从 588 收到 532，贴图起点是「首行中心 - 行高/2」。
-     * v0.89：页签下的信息条整条删掉，列表跟着上移 42（渲染里 ry = L.top - 42）。 */
-    rec.drawImages[0].y === CFG.RANK.list.top - 42 - CFG.RANK.list.rowH / 2 &&
-    rec.drawImages[0].w === CFG.RANK.list.w + ((CFG.RANK.friend && CFG.RANK.friend.pad) || 0),
-    JSON.stringify(rec.drawImages.map(d => [d.x, d.y, d.w, d.h])));
+    rec.drawImages[0].x === blitBox.dx && rec.drawImages[0].y === blitBox.dy &&
+    rec.drawImages[0].w === blitBox.dw && rec.drawImages[0].h === blitBox.dh &&
+    /* 尺寸必须与发给子域的 pw/ph 完全相等，否则子域画布被拉伸 = 又失真了 */
+    friendLog.shows[0].pw === blitBox.dw && friendLog.shows[0].ph === blitBox.dh,
+    JSON.stringify(rec.drawImages.map(d => [d.x, d.y, d.w, d.h])) + ' box=' + JSON.stringify(blitBox));
   check('好友榜带自己的资料（好友列表里没有自己）',
     friendLog.shows[0].me && friendLog.shows[0].me.nick === D.meNick(),
     JSON.stringify(friendLog.shows[0].me));
@@ -298,11 +301,13 @@ store[CFG.SAVE_KEY] = JSON.stringify({
     friendLog.shows[0].h === D.rankView().h,
     `${friendLog.shows[0].w}×${friendLog.shows[0].h} 视口=${D.rankView().h}`);
 
-  /* 切回主线：v0.124 起**不预显缓存**（用户 12/11：「切换榜单能短暂看到不属于排行榜的
-   * 拉取信息」）—— 切过来先空白，新数据到了才画；缓存只在请求失败时兜底。 */
+  /* v0.135：切榜**先摆缓存再刷新**（用户 12/13：「点开排行榜要先看到上次的数据，
+   * 别在云库慢的时候空白半天」）。v0.124 当初是「切过来先清空」，那条口径已作废：
+   * 现在缓存是主路径，只有请求失败且无缓存才落到错误页。 */
   cloudLog.rankCalls.length = 0;
   D.selectRankTab(0);
-  check('切回主线：不预显旧数据（列表立即清空）', S.rankList === null, 'has=' + !!S.rankList);
+  check('切回主线：先把上次缓存摆上（不等云库）', S.rankList !== null,
+    'has=' + !!S.rankList);
   check('切回主线：后台再刷新一次', cloudLog.rankCalls.join(',') === '0', JSON.stringify(cloudLog.rankCalls));
   clearRec(); S.rankT = 999; step(16);
   check('切回主线：加载中不画任何提示（无加载/读取/失败字样）',
@@ -527,9 +532,10 @@ store[CFG.SAVE_KEY] = JSON.stringify({
   check('检测到开放数据域', FR.available() === true);
   check('image() 就是 sharedCanvas', FR.image() === fakeCanvas);
   FR.show({ w: 566, h: 588, k: 9, me: { nick: '古月三金', cleared: 12 } });
-  check('postMessage 带上尺寸（k 夹在 1..3）',
+  /* v0.135：k 的上限从 3 放到 4（高分屏 dpr 2.5 × scale 1.25 会到 3.1，夹到 3 就是缩小采样）。 */
+  check('postMessage 带上尺寸（k 夹在 1..4）',
     posted.length === 1 && posted[0].type === 'show' && posted[0].w === 566 &&
-    posted[0].h === 588 && posted[0].k === 3,
+    posted[0].h === 588 && posted[0].k === 4,
     JSON.stringify(posted[0]));
   check('把自己的资料带过去', posted[0].me && posted[0].me.nick === '古月三金');
 

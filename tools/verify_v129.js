@@ -76,8 +76,10 @@ function unitByUnit(box, unit) { return box.insts.filter(i => i.__unit === unit)
   /* ================= 1. 分享菜单（源码契约） ================= */
   console.log('\n== 1. 分享菜单：转发 / 朋友圈 ==');
   {
-    check('调用了 wx.showShareMenu 并同时申请两项菜单',
-      GAME.indexOf("wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })") >= 0);
+    check('菜单申请了两项菜单，且 v0.132 起带三级降级（两项 → 只转发 → 无 menus）',
+      /tries\.push\(\['shareAppMessage\+shareTimeline', \['shareAppMessage', 'shareTimeline'\]\]\)/.test(GAME) &&
+      /tries\.push\(\['shareAppMessage', \['shareAppMessage'\]\]\)/.test(GAME) &&
+      /tries\.push\(\['', null\]\)/.test(GAME));
     check('注册了 wx.onShareAppMessage（右上角「发送给朋友」才有我们的内容）',
       GAME.indexOf('wx.onShareAppMessage(sharePayload)') >= 0);
     check('注册了 wx.onShareTimeline（不注册，朋友圈项点了也没内容）',
@@ -91,8 +93,9 @@ function unitByUnit(box, unit) { return box.insts.filter(i => i.__unit === unit)
     check('启动刷新一次 + 回前台再刷一次（首次可能还在登录中）',
       (GAME.match(/refreshShareInvite\(\);/g) || []).length >= 2);
     check('每个 wx.share* 调用都在 try/catch 里（低版本基础库没有这些 API）',
-      /try \{\s*\n\s*if \(wx\.showShareMenu\)/.test(GAME) &&
-      /try \{\s*\n\s*if \(wx\.onShareTimeline\)/.test(GAME));
+      /try \{ wxapi\.showShareMenu\(opt\); \}/.test(GAME) &&
+      /try \{ if \(wx\.onShareAppMessage\)/.test(GAME) &&
+      /try \{ if \(wx\.onShareTimeline\)/.test(GAME));
     check('注释写明了 iOS / 开发版限制（后来人别再当 bug 修一遍）',
       /暂只在 Android/.test(GAME) || /只在 Android/.test(GAME));
   }

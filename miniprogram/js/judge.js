@@ -327,6 +327,36 @@ return false;
 }
 return rec(0);
 }
+function sameUnderRotate(a, b, rtol, atol) {
+if (!a || !b || a.length !== b.length) return false;
+var sa = polySig(a), sb = polySig(b), n = sa.length;
+var ra = [], rb = [], i, j, k;
+for (i = 0; i < n; i++) { ra.push(sa[i].r); rb.push(sb[i].r); }
+ra.sort(function (x, y) { return x - y; });
+rb.sort(function (x, y) { return x - y; });
+for (i = 0; i < n; i++) if (Math.abs(ra[i] - rb[i]) > rtol) return false;
+for (k = 0; k < n; k++) {
+var d = sb[k].a - sa[0].a;
+var used = new Array(n);
+for (i = 0; i < n; i++) used[i] = 0;
+var rec = function (m) {
+if (m === n) return true;
+for (var jj = 0; jj < n; jj++) {
+if (used[jj]) continue;
+if (Math.abs(sa[m].r - sb[jj].r) > rtol) continue;
+var da = sa[m].a + d - sb[jj].a;
+da = Math.atan2(Math.sin(da), Math.cos(da));
+if (Math.abs(da) > atol) continue;
+used[jj] = 1;
+if (rec(m + 1)) return true;
+used[jj] = 0;
+}
+return false;
+};
+if (rec(0)) return true;
+}
+return false;
+}
 FreeJudge.prototype._pairSlots = function (polys, seed) {
 var good = [], i, j;
 for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
@@ -387,6 +417,21 @@ if (!pi) return null;
 if (pi.res > R) return null;
 return pi.poly;
 };
+FreeJudge.prototype._hand = function (nrm) {
+var i, j;
+if (!this.targPolys || !this.targPolys.length) return -1;
+for (i = 0; i < nrm.length; i++) {
+var ai = Math.abs(G.area(nrm[i])), hit = -1;
+for (j = 0; j < this.targPolys.length; j++) {
+var aj = this.targArea ? this.targArea[j] : Math.abs(G.area(this.targPolys[j]));
+if (!(aj > 0)) continue;
+if (Math.abs(ai - aj) > 0.03 * aj) continue;
+if (sameUnderRotate(nrm[i], this.targPolys[j], 2.0, 0.0175)) { hit = j; break; }
+}
+if (hit < 0) return i;
+}
+return -1;
+};
 FreeJudge.prototype._driftU = function (polys) {
 if (!(this.unitPx > 0)) return null;
 var U = this.unitPx;
@@ -415,7 +460,8 @@ var res = {
 ok: false, diff: 1, extra: 1, miss: 1, rot: 0, mirror: false,
 code: null, pieceOutside: [], isolated: [], overlaps: [],
 n: polys.length, candPolys: null,
-homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0
+homeMax: 0, homeWorst: -1, homeDist: [], outAbs: 0, gridDev: 0,
+mirrorPiece: -1
 };
 var good = [], i, j;
 for (i = 0; i < polys.length; i++) if (polys[i] && polys[i].length >= 3) good.push(polys[i]);
@@ -495,16 +541,34 @@ res.gridDev = this._gridDev(nrm);
 var gridOk = res.gridDev <= (this.gridTolDeg == null ? 1.5 : this.gridTolDeg);
 var rawAltCap = this.rawAltCap == null ? 0.13 : this.rawAltCap;
 var rawAltOk = res.rawDiff <= rawAltCap;
-var inBounds = this.altTiling !== false &&
+var altMulti = shapeBadN > spinBadMax;
+var badMin = shapeBadN;
+if (shapeBadN > spinBadMax && this.targPolys && nrm.length) {
+var savedAssign = this._shapeAssign;
+for (var rk = 45; rk < 360; rk += 45) {
+var shs = this._shape(rotPolys(nrm, rk));
+var bn2 = 0;
+for (i = 0; i < shs.length; i++) if (shs[i] > tolShape) bn2++;
+if (bn2 < badMin) badMin = bn2;
+if (badMin <= spinBadMax) break;
+}
+this._shapeAssign = savedAssign;
+}
+res.badMin = badMin;
+altMulti = badMin > spinBadMax;
+var inBounds = this.altTiling !== false && !opt.altOff &&
 res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
-inPlaceSpin < 0;
+inPlaceSpin < 0 && altMulti;
 res.inBounds = inBounds;
 res.chunkDiff = this._chunk(this.chunkR);
 var tolChunk = this.chunkTol == null ? 1 : this.chunkTol;
 var chunkOk = res.chunkDiff <= tolChunk;
 var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
-res.ok = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
+var okCore = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
 ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
+res.mirrorPiece = -1;
+if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = this._hand(nrm);
+res.ok = okCore && res.mirrorPiece < 0;
 res.drift = null;
 res.driftOk = true;
 if (this.unitPx > 0 && (res.ok || opt.tryRotate !== false)) {
@@ -532,14 +596,18 @@ if (!res.ok && opt.tryRotate !== false && res.driftOk !== false) {
 var rots = [90, 180, 270];
 var spin45 = this.spin45 !== false;
 if (spin45) rots = [45, 90, 135, 180, 225, 270, 315];
-var rotOkByPiece = res.inPlaceSpin == null || res.inPlaceSpin < 0;
 var hit = null, k2;
+var spinBadMax2 = this.spinBadMax == null ? 1 : this.spinBadMax;
 for (k2 = 0; k2 < rots.length; k2++) {
-if (!rotOkByPiece) break;
-var pl = rotPolys(nrm, rots[k2]);
-rasterUnion(pl, this.cand);
+var back = rotPolys(nrm, rots[k2]);
+rasterUnion(back, this.cand);
 if (this._diff().diff > pass) continue;
-var rr = this.judge(pl, { pass: pass, near: near, tryRotate: false });
+var rb = this.judge(back, {
+pass: pass, near: near, tryRotate: false, altOff: true
+});
+if (rb.ok) { hit = { rot: rots[k2], mirror: false, res: rb }; break; }
+if (rb.badMin <= spinBadMax2) continue;
+var rr = this.judge(back, { pass: pass, near: near, tryRotate: false });
 if (rr.ok) { hit = { rot: rots[k2], mirror: false, res: rr }; break; }
 }
 if (!hit) {
@@ -854,6 +922,11 @@ if (res.pieceBad[i] > worst) { worst = res.pieceBad[i]; wi = i; }
 if (res.ok) { res.code = 'OK'; return; }
 if (res.allBelow) { res.code = 'NOT_STARTED'; return; }
 if (res.isolated.length) { res.code = 'SPREAD'; return; }
+if (res.mirrorPiece >= 0) {
+res.worstPiece = res.mirrorPiece;
+res.code = 'PIECE_MIRROR';
+return;
+}
 if (!res.inBounds && res.homeMax > (self.homeTol == null ? 1 : self.homeTol)) {
 res.worstPiece = res.homeWorst;
 res.code = 'PIECE_FAR';

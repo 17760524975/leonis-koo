@@ -295,10 +295,14 @@ const KV = (o) => [{ key: 'tangram_v2', value: JSON.stringify(o) }];
     const show = friendLog.shows[0] || {};
     check('好友榜 show 里带上了 openid',
       show.me && show.me.openid === 'o_me', show.me && show.me.openid);
-    /* scale 0.5 × dpr 2.5 = 1.25 → 旧版 round 是 1（放大 25% 发虚），新版 ceil 是 2 */
-    check('画布倍率向上取整（1.25 → 2，不再放大发虚）', show.k === 2, show.k);
-    check('主域源码用的是 ceil（不是 round）',
-      /Math\.ceil\(k - 0\.001\)/.test(CORESRC) && !/Math\.round\(k\)/.test(CORESRC));
+    /* v0.135：不再取整 —— 直接把 1.25（一个设计 px 占 1.25 设备像素）交给子域，
+     * 子域按主域给的整数像素宽高开画布，主域 1:1 贴（零重采样）。 */
+    check('画布倍率是真实设备像素比（1.25，不取整）', show.k === 1.25, show.k);
+    check('主域把整数像素宽高 pw/ph 一起下发',
+      /pw: box\.dw, ph: box\.dh/.test(CORESRC) && show.pw > 0 && show.ph > 0,
+      { pw: show.pw, ph: show.ph });
+    check('子域不再对 k 取整（保留小数，供无 pw/ph 时兜底）',
+      /\+msg\.k/.test(SUBSRC) && !/Math\.round\(msg\.k/.test(SUBSRC));
 
     /* 按视口裁剪：100 条也只画落在视口里的行 */
     check('全服榜绘制按视口算行区间（不是 for 0..length）',
