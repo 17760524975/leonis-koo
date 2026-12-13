@@ -27,11 +27,14 @@ var ctx = canvas.getContext('2d');
  * 在「把错误相关对象深序列化 + 对超长堆栈跑正则」这一步又爆了一次栈**，
  * 原始的 message 就这么被吃掉了。
  *
- * 这里补两件事，规矩是「只碰字符串」：
+ * 这里补三件事，规矩是「只碰字符串」：
  *   ① 接住 wx.onError / wx.onUnhandledRejection，把内容压成 300 字以内的纯文本；
  *   ② 只把**字符串**交给 console —— 永远不传对象 / 错误实例，避免再触发一次深序列化
- *      （这正是工具爆栈的入口）。
- * 排查时在控制台敲 __errDiag()，拿到最近一次错误；__errList() 看最近 20 条。
+ *      （这正是工具爆栈的入口）；
+ *   ③ **主通道写 storage，不写 console**：工具「调试器 → Storage」面板只看值，
+ *      不经过注入扩展的 deepSerialize，所以就算它再炸，诊断也不会丢。
+ * 排查：Storage 里看 `__diag`（最近 16 条带阶段标记的记录）；
+ *       控制台敲 __errDiag() / __errList() 也行（返回的都是纯字符串）。
  */
 var ERR_LOG = [], ERR_LAST = null;
 function briefMsg(e) {
@@ -48,11 +51,22 @@ function briefMsg(e) {
   s = s.replace(/\s+/g, ' ').trim();
   return s.length > 300 ? s.slice(0, 300) + '…' : s;
 }
+/* 诊断环形缓冲：全部是标量，落 storage（`__diag`），不落 console */
+var DIAG = [];
+function diag(tag, extra) {
+  var rec = { ms: Date.now(), tag: String(tag) };
+  if (extra !== undefined && extra !== null) rec.info = String(extra).slice(0, 160);
+  DIAG.push(rec);
+  if (DIAG.length > 16) DIAG.shift();
+  try { storage.set('__diag', JSON.stringify(DIAG)); } catch (x) {}
+}
 function catchErr(e, where) {
   var rec = { at: where, msg: briefMsg(e), t: Date.now() };
   ERR_LAST = rec;
   ERR_LOG.push(rec);
   if (ERR_LOG.length > 20) ERR_LOG.shift();
+  diag('err:' + where, rec.msg);
+  /* 只传字符串。工具那条爆栈的路子就是从「console 参数深序列化」进来的 */
   try { console.error('[方寸巧拼] ' + where + ' → ' + rec.msg); } catch (x) {}
 }
 try { if (wx.onError) wx.onError(function (e) { catchErr(e, 'onError'); }); } catch (e1) {}
@@ -993,6 +1007,28 @@ function boot() {
   /* v0.111：邀请有礼和云存档共用同一个云实例（两次 createCloud 会各自持有一份
    * openid / 昵称缓存，登出登录后会不一致）。 */
   var cloudApi = cloudLib.createCloud();
+  /* v0.135：**榜单链路探针**（用户 12/13 那张「reporter error」截图）。
+   * 工具那条爆栈的栈是 console → 注入扩展 deepSerialize → JSON.stringify，
+   * 说明「某个 wx API 回调里抛了异常，基础库打完日志再上报时就二次爆栈」。
+   * 我们无法从控制台看到原始 message，所以在进入核心层之前把 rank 的回调包一层：
+   *   · 打点（发出去 / 回来了 / 结算到哪一步）只写 storage；
+   *   · settle 里抛出的异常在这里被接住，记成一条纯文本。
+   * 排查：调试器 → Storage → `__diag`。 */
+  (function traceRank() {
+    var raw = cloudApi.rank;
+    if (typeof raw !== 'function') return;
+    cloudApi.rank = function (tab, cb) {
+      diag('rank.send', 'tab=' + tab);
+      return raw.call(cloudApi, tab, function (err, res) {
+        diag('rank.back', err ? ('err=' + ((err && err.msg) || ''))
+          : ('n=' + ((res && res.list && res.list.length) || 0) +
+             ' me=' + ((res && res.me && res.me.rank) || 0)));
+        if (typeof cb !== 'function') return;
+        try { cb(err, res); diag('rank.settle.ok', 'tab=' + tab); }
+        catch (e) { catchErr(e, 'rank.settle'); }
+      });
+    };
+  })();
   var game = core({
     ctx: ctx,
     size: viewportSize,
