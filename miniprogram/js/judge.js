@@ -556,6 +556,28 @@ this._shapeAssign = savedAssign;
 }
 res.badMin = badMin;
 altMulti = badMin > spinBadMax;
+var relocMax = 0;
+var tgT = this.targPolys || [], tgA = this.targArea || [];
+var tgC = new Array(tgT.length), tgi;
+for (tgi = 0; tgi < tgT.length; tgi++) tgC[tgi] = G.centroid(tgT[tgi]);
+var uPx = this.unitPx > 0 ? this.unitPx : 1;
+for (i = 0; i < nrm.length; i++) {
+if (!nrm[i] || nrm[i].length < 3) continue;
+var pc = G.centroid(nrm[i]), ai = Math.abs(G.area(nrm[i])), near = 99;
+for (tgi = 0; tgi < tgT.length; tgi++) {
+if (!tgA[tgi] || Math.abs(tgA[tgi] - ai) / ai > 0.10) continue;
+var ddx = pc[0] - tgC[tgi][0], ddy = pc[1] - tgC[tgi][1];
+var dd = Math.sqrt(ddx * ddx + ddy * ddy) / uPx;
+if (dd < near) near = dd;
+}
+if (near > relocMax) relocMax = near;
+}
+res.relocMax = relocMax;
+var relocMinU = this.relocMinU == null ? 0.5 : this.relocMinU;
+var altBaseOk = res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk;
+var altReloc = shapeBadN === 0 && altBaseOk && relocMax >= relocMinU;
+res.altReloc = altReloc;
+altMulti = altMulti || altReloc;
 var inBounds = this.altTiling !== false && !opt.altOff &&
 res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
 inPlaceSpin < 0 && altMulti;
@@ -574,7 +596,7 @@ res.driftOk = true;
 if (this.unitPx > 0 && (res.ok || opt.tryRotate !== false)) {
 var driftU = this._driftU(nrm);
 res.drift = driftU;
-if (driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
+if (!res.altReloc && driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
 res.ok = false; res.driftOk = false;
 }
 }

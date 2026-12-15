@@ -414,7 +414,8 @@ const RANK_CACHE_STORE = CFG.RANK.cacheKey;
   /* ================= 6. 版本与三端 ================= */
   section('6. 版本与三端一致');
   {
-    check('config.version = v0.135', CFG.version === 'v0.135', CFG.version);
+    /* v0.136 起改成「不早于 v0.135」：每升一版不必回来改这条旧断言 */
+    check('config.version ≥ v0.135', (function () { const m = /v(\d+)\.(\d+)/.exec(CFG.version || ''); return !!m && (+m[1] > 0 || +m[2] >= 135); })(), CFG.version);
     check('缓存键写在 config（主域与验收同一处）', !!CFG.RANK.cacheKey, CFG.RANK.cacheKey);
     const sem = (p) => require(path.join(ROOT, 'tools', 'lib', 'pack.js')).strip(
       fs.readFileSync(path.join(ROOT, p), 'utf8'));

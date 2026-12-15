@@ -139,6 +139,12 @@ function rnd(seed) { const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453; retu
       if (!r) return;
       r.p.x += (rnd(id * 13 + i * 3 + 1) * 2 - 1) * 0.12 * 96;
       r.p.y += (rnd(id * 13 + i * 3 + 2) * 2 - 1) * 0.12 * 96;
+      /* v0.136 补：v0.131~134 把单块漂移闸门收到 0.12u（0.14u 起判死，见 verify_v133），
+       * 而「每块各自 ±0.12u 抖动」的合成位移可到 0.17u —— 旧用例直接把这些板交给判定，
+       * 绕过了真机「松手→snapOnOverlap 钉回槽位」这一步，在 v0.131 之后本来就不再匹配
+       * 真实链路（HEAD v0.135 上它已经失败，不是本轮判定改动造成）。
+       * 按配置注释里量过的真实链路补上吸附：抖 ±0.12u → 松手吸附 → 判。 */
+      D.snapOnOverlap(r.p);
     });
     S.lastJudgeAt = 0; S.msg = ''; S.msgT = 0;
     D.autoJudge();

@@ -2101,6 +2101,7 @@ FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);
 FJ.gridTolDeg = pick('gridTolDeg', 1.5);
 FJ.inPlaceTol = pick('inPlaceTol', 0.12);
 FJ.spinBadMax = pick('spinBadMax', 1);
+FJ.relocMinU = pick('relocMinU', 0.5);
 FJ.spin45 = pick('wholeRot', 1) !== 0;
 FJ.altMinPieces = C.FREE.altMinPieces == null ? 5 : C.FREE.altMinPieces;
 FJ.altTiling = DS.pieceOrder.length >= FJ.altMinPieces;

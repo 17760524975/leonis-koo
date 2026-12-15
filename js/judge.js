@@ -975,6 +975,55 @@
     }
     res.badMin = badMin;
     altMulti = badMin > spinBadMax;
+    /* v0.136：**「每块朝向都对、只是换了位置」的另一种合法铺法**。
+     *
+     * 用户 12/15 七巧板第 8 关（直角梯形）：玩家拼的是另一种铺法 —— T1/T3/T4/P 留在原位，
+     * T2、S、T5 三块互换到别的空位，七块严丝合缝铺满同一个剪影（实测并集对称差 0、
+     * 两两重叠 0）。但换位之后每块都还在它自己那种「形状 + 朝向」的标准姿态上
+     *（T2 angle90、S 正方形、T5 angle90 恰好都与题库里某个同形槽位同向），
+     * 于是 shapeBadN = 0、badMin = 0 —— 被 v0.133 那条「另一解必须 ≥2 块朝向不对」
+     * 的闸门整条挡死，报了「大三角② 不在这里」。
+     *
+     * 单块轻微错摆（0.14u）同样是 shapeBadN = 0，区别只在**位移量级**：
+     *   · 手摆错位是手抖量级：把全部关卡逐块逐方向扫一遍（tools/_tmp_sweep.js 口径），
+     *     能过「越界 / 贴边 / 网格 / 裸差」这组面积闸的单块错位最大只到 0.3u，0.5u 起 0 样本能过；
+     *   · 换一种铺法必然把若干块整块搬到另一个空位：本关实测 2.0u / 2.0u / 4.0u。
+     * 所以给这一类另一解再开一条口：**0 块朝向不对 + 至少有一块离「所有同形槽位」
+     * 都 ≥ relocMinU（0.5u）+ 已经过了 inBounds 的那组面积闸**。
+     *
+     * 距离取「到最近同形槽位的距离」，不能用 _shapeAssign 的 ownDist：
+     * 同形板（两块大三角 / 两块小三角）经质心对齐后与两个槽位的形状残差都是 0，
+     * 贪心指派会在「一块挪了 0.25u」时把两块同形板互换成对方槽位 → ownDist 虚高到 3u，
+     * 把 v0.134 的「整幅旋转 + 单块错摆」110 例又放过去（实测 71 例漏网）。
+     * 最近同形槽位距离对「挪了 0.25u」恒为 0.25，对「真搬走」才是 2~4u，不受指派影响。
+     * 它也必须过了 altBaseOk（越界/贴边/网格/裸差）才算 —— 否则单块 0.25u 错位盘
+     *（贴边 0.78 本来就不过）会因为 relocMax 虚高而提前把 drift 闸门关掉。 */
+    var relocMax = 0;
+    var tgT = this.targPolys || [], tgA = this.targArea || [];
+    var tgC = new Array(tgT.length), tgi;
+    for (tgi = 0; tgi < tgT.length; tgi++) tgC[tgi] = G.centroid(tgT[tgi]);
+    var uPx = this.unitPx > 0 ? this.unitPx : 1;
+    for (i = 0; i < nrm.length; i++) {
+      if (!nrm[i] || nrm[i].length < 3) continue;
+      var pc = G.centroid(nrm[i]), ai = Math.abs(G.area(nrm[i])), near = 99;
+      for (tgi = 0; tgi < tgT.length; tgi++) {
+        if (!tgA[tgi] || Math.abs(tgA[tgi] - ai) / ai > 0.10) continue;
+        var ddx = pc[0] - tgC[tgi][0], ddy = pc[1] - tgC[tgi][1];
+        var dd = Math.sqrt(ddx * ddx + ddy * ddy) / uPx;
+        if (dd < near) near = dd;
+      }
+      if (near > relocMax) relocMax = near;
+    }
+    res.relocMax = relocMax;
+    var relocMinU = this.relocMinU == null ? 0.5 : this.relocMinU;
+    var altBaseOk = res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk;
+    /* 必须**原朝向**下就已经 0 块不对（shapeBadN===0），不能用 badMin：
+     * 整幅转 90/180/270° + 单块错摆 0.25u 的盘，在「转回来」的那个帧里 badMin 也是 0
+     *（v0.134 的 110 例），但它原帧 7 块全部朝向不符 —— 那种盘要交给下面的旋转救场
+     *（先转正、再严格判 altOff）处理，不能算另一解。 */
+    var altReloc = shapeBadN === 0 && altBaseOk && relocMax >= relocMinU;
+    res.altReloc = altReloc;
+    altMulti = altMulti || altReloc;
     var inBounds = this.altTiling !== false && !opt.altOff &&
       res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk &&
       inPlaceSpin < 0 && altMulti;
@@ -1037,7 +1086,10 @@
     if (this.unitPx > 0 && (res.ok || opt.tryRotate !== false)) {
       var driftU = this._driftU(nrm);
       res.drift = driftU;
-      if (driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
+      /* v0.136：altReloc 的盘面天然「每块都离家很远」—— 配对若成功量出来的就是
+       * 「换了位置的距离」而不是「摆散了」，不能拿 driftTol 当错。放它进 inBounds 的
+       * 面积闸去判（那条通路本来就要求越界/贴边/网格/裸差全过）。 */
+      if (!res.altReloc && driftU != null && driftU > (this.driftTol == null ? 0.22 : this.driftTol)) {
         res.ok = false; res.driftOk = false;
       }
     }

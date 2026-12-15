@@ -3099,6 +3099,8 @@
         FJ.inPlaceTol = pick('inPlaceTol', 0.12);
         /* v0.108：原地转身闸门只对「单块朝向不对」生效；整盘镜像属于合法另一解。 */
         FJ.spinBadMax = pick('spinBadMax', 1);
+        /* v0.136：另一解「离家距离」门槛 —— 每块朝向都对、只换位置的合法铺法（见 judge.js altReloc）。 */
+        FJ.relocMinU = pick('relocMinU', 0.5);
         /* v0.110：整幅旋转不再只是"解释为什么错"，而是判过 —— 45° 步进也试。
          * 关掉就退回「只认 90/180/270 且一律判错」的旧口径（config 里留了开关）。 */
         FJ.spin45 = pick('wholeRot', 1) !== 0;
