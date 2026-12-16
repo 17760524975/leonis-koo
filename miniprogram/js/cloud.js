@@ -46,40 +46,69 @@ function createCloud() {
     if (/timeout/i.test(msg)) return '网络超时';
     return String(msg).slice(0, 40);
   }
-  function call(action, payload, cb) {
+  /* v0.137：call 增加可选的「瞬态重试次数」。
+   * 榜单是只读请求，失败多为云函数冷启动排队 / 弱网抖动 / 并发限流，
+   * 重试一次就能拿到数据；旧版一次失败就弹「更新失败，显示上次数据」，
+   * 用户体感是「点进去经常更新失败」。其他 action（尤其 save）默认不重试，
+   * 避免重复写库。 */
+  function call(action, payload, cb, retry) {
     cb = cb || function () {};
     if (!hasCloud()) { cb({ msg: '当前环境不支持云开发' }); return; }
     var data = { action: action }, k;
     for (k in (payload || {})) data[k] = payload[k];
-    try {
-      wx.cloud.callFunction({
-        name: FN,
-        data: data,
-        success: function (res) {
-          var r = res && res.result;
-          if (!r || r.ok === false) {
-            var msg = (r && r.msg) || '云函数返回异常';
-            lastErr = msg;
-            cb({ msg: msg });
-            return;
-          }
-          cb(null, r);
-        },
-        fail: function (e) {
-          lastErr = errText(e);
-          /* v0.135：**不要把底层失败对象整个挂到 err 上**。
-           * 旧写法 `raw: e` 让 wx 的回包（里面常带 request / context / 内部对象图，
-           * 甚至是循环引用）跟着错误对象一路传进核心层；平时没人读它，但只要
-           * 开发者工具/上报器对它做一次深序列化，就会「Maximum call stack size
-           * exceeded」，把真正的报错信息盖掉（用户 12/13 的截图就是这一层）。
-           * 只留两个标量，够排查、也一定能序列化。 */
-          cb({ msg: lastErr, raw: { errCode: (e && (e.errCode || e.errcode)) || 0,
-            errMsg: String((e && (e.errMsg || e.message)) || '').slice(0, 120) } });
-        }
-      });
-    } catch (e) {
-      cb({ msg: String((e && e.message) || e) });
+    var tries = (retry | 0) + 1, used = 0, finished = false;
+    function finish(err, res) {
+      if (finished) return;
+      finished = true;
+      cb(err, res);
     }
+    function later(fn) {
+      if (typeof setTimeout === 'function') setTimeout(fn, 400);
+      else fn();
+    }
+    function once() {
+      used++;
+      var fired = false;
+      try {
+        wx.cloud.callFunction({
+          name: FN,
+          data: data,
+          success: function (res) {
+            if (fired || finished) return;
+            fired = true;
+            var r = res && res.result;
+            if (!r || r.ok === false) {
+              var msg = (r && r.msg) || '云函数返回异常';
+              if (used < tries) { later(once); return; }
+              lastErr = msg;
+              finish({ msg: msg });
+              return;
+            }
+            finish(null, r);
+          },
+          fail: function (e) {
+            if (fired || finished) return;
+            fired = true;
+            lastErr = errText(e);
+            if (used < tries) { later(once); return; }
+            /* v0.135：**不要把底层失败对象整个挂到 err 上**。
+             * 旧写法 `raw: e` 让 wx 的回包（里面常带 request / context / 内部对象图，
+             * 甚至是循环引用）跟着错误对象一路传进核心层；平时没人读它，但只要
+             * 开发者工具/上报器对它做一次深序列化，就会「Maximum call stack size
+             * exceeded」，把真正的报错信息盖掉（用户 12/13 的截图就是这一层）。
+             * 只留两个标量，够排查、也一定能序列化。 */
+            finish({ msg: lastErr, raw: { errCode: (e && (e.errCode || e.errcode)) || 0,
+              errMsg: String((e && (e.errMsg || e.message)) || '').slice(0, 120) } });
+          }
+        });
+      } catch (e) {
+        if (fired) return;
+        fired = true;
+        if (used < tries) { later(once); return; }
+        finish({ msg: String((e && e.message) || e) });
+      }
+    }
+    once();
   }
 
   return {
@@ -151,6 +180,7 @@ function createCloud() {
         cb(null, { list: [], me: null, note: 'friend' });
         return;
       }
+      /* v0.137：只读榜单失败自动重试一次（冷启动 / 弱网 / 并发限流大多是瞬态） */
       call('rank', { tab: tab }, function (err, res) {
         if (err) { cb(err); return; }
         cb(null, {
@@ -158,7 +188,7 @@ function createCloud() {
           nextResetAt: res.nextResetAt || 0, weekKey: res.weekKey || '',
           totalPlayers: res.totalPlayers || 0
         });
-      });
+      }, 1);
     },
 
     /* ---------------- v0.111 邀请有礼（真邀请） ----------------

@@ -23,6 +23,13 @@ const path = require('path');
 const vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 const CFG = require(path.join(ROOT, 'js', 'config.js'));
+/* v0.137：本周榜缓存按本机当前周校验，假云的 weekKey 不能再用 'W1' 糊弄。 */
+const NOW_WEEK = (() => {
+  const d = new Date(Date.now() + 8 * 3600e3), day = d.getUTCDay() || 7;
+  const thu = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 4 - day));
+  const y0 = Date.UTC(thu.getUTCFullYear(), 0, 1);
+  return thu.getUTCFullYear() + '-W' + String(Math.ceil(((thu - y0) / 86400000 + 1) / 7)).padStart(2, '0');
+})();
 let CORE = null;   // 等 levels/geom/judge 先加载（core 顶层会解析关卡）
 const CORESRC = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8');
 const SUB = fs.readFileSync(path.join(ROOT, 'miniprogram', 'openDataContext', 'index.js'), 'utf8');
@@ -71,7 +78,7 @@ const store = {};
 const ctl = { mode: 'ok', calls: [], drop: [] };
 const LISTS = {
   0: { list: [{ nick: '巧手01', v: 26 }, { nick: '我', v: 12, me: true }], me: { nick: '我', v: 12, rank: 2 }, weekKey: 'W1' },
-  2: { list: [{ nick: '连击王', v: 9 }, { nick: '我', v: 3, me: true }], me: { nick: '我', v: 3, rank: 2 }, weekKey: 'W1' }
+  2: { list: [{ nick: '连击王', v: 9 }, { nick: '我', v: 3, me: true }], me: { nick: '我', v: 3, rank: 2 }, weekKey: NOW_WEEK }
 };
 const fakeCloud = {
   enabled: () => true,
@@ -303,9 +310,10 @@ const FRIENDS = [
     check('请求发出、且先把本页签缓存摆上（v0.135：不再清空）',
       ctl.calls.join(',') === '0' && !!S.rankList && S.rankList.list.length === 2,
       JSON.stringify({ calls: ctl.calls, n: S.rankList && S.rankList.list.length }));
-    await sleep(140);
+    /* v0.137：沉默超时会先自动重发一次（只读请求），所以要等两轮看门狗 */
+    await sleep(2 * 80 + 60);
     step(16);
-    check('回调一直不来 → 看门狗把 loading 收掉', S.rankLoading === false);
+    check('回调一直不来 → 两次看门狗后把 loading 收掉', S.rankLoading === false);
     check('有缓存时不摆失败页，只留一句轻提示', S.rankErr === '' &&
       !!S.toast && /上次数据|超时/.test(S.toast.text), { err: S.rankErr, toast: S.toast && S.toast.text });
     /* 这个页签早就成功过一次（打开排行榜时）→ 超时后用缓存兜底，画面仍有行 */
@@ -316,7 +324,7 @@ const FRIENDS = [
     delete S.rankCache['2'];        // v0.135：缓存键固定为页签号
     D.fireBtn('rank_t2');
     step(16);
-    await sleep(140);
+    await sleep(2 * 80 + 60);
     step(16);
     check('超时且无缓存：列出「榜单加载失败」', rec.texts.some(t => /榜单加载失败/.test(t)));
     check('同时给出「重新加载」按钮（玩家有自救动作）',

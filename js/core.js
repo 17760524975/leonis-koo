@@ -1479,12 +1479,17 @@
     function rankCacheKey(tab) {
       return String(tab);
     }
-    /* 取某页签可用的缓存：本周榜跨周后旧桶不算数（周键不同且两边都知道） */
+    /* 取某页签可用的缓存：本周榜跨周后旧桶不算数。
+     * v0.137：**本地周键也是裁判** —— 旧版只比 d.weekKey 与 state.rankMeta.weekKey，
+     * 而 rankMeta.weekKey 恰好是从同一份旧缓存里恢复的（见 rankCacheLoad），
+     * 两边都写着上周 → 跨周后旧榜照样命中，玩家看到的就是「新的一周旧分没清」。
+     * 现在只要缓存周键 != 本机当前周键（或干脆没带周键）就直接作废。 */
     function rankCacheOf(tab) {
       var d = state.rankCache[rankCacheKey(tab)];
       if (!d) return null;
-      if (tab === 2 && d.weekKey && state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) {
-        return null;
+      if (tab === 2) {
+        if (!d.weekKey || d.weekKey !== weekKeyCN()) return null;
+        if (state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) return null;
       }
       return d;
     }
@@ -1516,9 +1521,15 @@
       if (!raw) return;
       try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
       if (!o || typeof o !== 'object') return;
+      var nowWeek = weekKeyCN();
       for (var k in o) {
         var d = rankCacheTrim(o[k]);
         if (!d || !d.list.length) continue;
+        /* v0.137：跨周的上周榜单**根本不读回内存**。
+         * 旧版不但把它摆上屏，还拿它的 weekKey 去初始化 rankMeta.weekKey ——
+         * 于是跨周判断的双方都是上周，旧榜永远有效，云函数失败时更会一直留在屏上。
+         * 没带周键的老缓存同样不认（无法证明属于哪一周）。 */
+        if (k === '2' && (!d.weekKey || d.weekKey !== nowWeek)) continue;
         state.rankCache[k] = d;
         /* 本周榜缓存带着「写它那一周」的周键：恢复周键，跨周判断（rankCacheOf）才有依据。
          * 新数据回来时会用云端周键覆盖它。 */
@@ -1633,16 +1644,40 @@
         rankCacheSave();
       }
 
-      CLOUD.rank(tab, settle);
-      /* v0.127 看门狗：callFunction 既不走 success 也不走 fail 时（弱网 / 云函数冷启动排队 /
-       * 并发被限流），旧版会永远 rankLoading=true → 列表区一片空白，再点也没用。
-       * 6 秒没有结果就按超时结算：有缓存画缓存，没缓存摆「加载失败 + 重新加载」。 */
-      try {
-        var wd = setTimeout(function () { settle({ msg: '请求超时，点「重新加载」再试' }); },
-          (C.RANK && C.RANK.fetchTimeout) || 6000);
-        /* Node 验收环境：定时器不挡住进程退出（小程序里没有 unref，按需判断） */
-        if (wd && wd.unref) wd.unref();
-      } catch (e3) { /* 沙箱没有 setTimeout：退回旧行为 */ }
+      /* v0.127 看门狗 + v0.137 自动重试：callFunction 既不走 success 也不走 fail 时
+       *（弱网 / 云函数冷启动排队 / 并发被限流），旧版会永远 rankLoading=true →
+       * 列表区一片空白，6 秒后也只有一次「更新失败」。现在沉默超时先重发一次
+       * 只读请求；两次都超时才按失败结算（有缓存画缓存，没缓存摆「重新加载」）。
+       * cloud.js 那一层还会对明确的 fail / ok:false 重试一次，两者都是幂等读。 */
+      var attempt = 0, fired = false, wd = null;
+      function clearWatch() { if (wd) { clearTimeout(wd); wd = null; } }
+      function attemptCall() {
+        if (done) return;
+        attempt++;
+        fired = false;
+        clearWatch();
+        if (state.rankInflight && state.rankInflight.seq === seq) state.rankInflight.at = Date.now();
+        CLOUD.rank(tab, function (err, res) {
+          if (done || fired) return;
+          fired = true;
+          clearWatch();
+          settle(err, res);
+        });
+        try {
+          wd = setTimeout(function () {
+            if (done || fired) return;
+            fired = true;
+            if (attempt < 2 && seq === state.rankSeq) {
+              attemptCall();
+            } else {
+              settle({ msg: '请求超时，点「重新加载」再试' });
+            }
+          }, (C.RANK && C.RANK.fetchTimeout) || 6000);
+          /* Node 验收环境：定时器不挡住进程退出（小程序里没有 unref，按需判断） */
+          if (wd && wd.unref) wd.unref();
+        } catch (e3) { /* 沙箱没有 setTimeout：退回旧行为 */ }
+      }
+      attemptCall();
     }
 
     /* 切页签：先把缓存摆上去，再后台刷新。好友榜不走云开发（走开放数据域）。

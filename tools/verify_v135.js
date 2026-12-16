@@ -24,6 +24,13 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ROOT = path.join(__dirname, '..');
+/* v0.137：冷启动缓存必须用「本机当前周」，写死 2026-W50 一到下周就假红。 */
+const NOW_WEEK = (() => {
+  const d = new Date(Date.now() + 8 * 3600e3), day = d.getUTCDay() || 7;
+  const thu = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 4 - day));
+  const y0 = Date.UTC(thu.getUTCFullYear(), 0, 1);
+  return thu.getUTCFullYear() + '-W' + String(Math.ceil(((thu - y0) / 86400000 + 1) / 7)).padStart(2, '0');
+})();
 const CFG = require(path.join(ROOT, 'js', 'config.js'));
 const CORE_SRC = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8').replace(/\r\n/g, '\n');
 const SUB = fs.readFileSync(path.join(ROOT, 'miniprogram', 'openDataContext', 'index.js'), 'utf8');
@@ -228,7 +235,7 @@ const RANK_CACHE_STORE = CFG.RANK.cacheKey;
       '0': { list: [{ nick: '盘里甲', v: 12, v2: 4 }], me: null, weekKey: '' },
       '2': {
         list: [{ nick: '盘里周', v: 9, v2: 3, v3: 1 }], me: null,
-        weekKey: '2026-W50', nextResetAt: 123456
+        weekKey: NOW_WEEK, nextResetAt: 123456
       }
     });
     const p = makeEnv({ store });
@@ -240,7 +247,7 @@ const RANK_CACHE_STORE = CFG.RANK.cacheKey;
     const S2 = g2.state;
     check('全国榜缓存已从存储读回', !!S2.rankCache['0'] && S2.rankCache['0'].list[0].nick === '盘里甲');
     check('本周榜周键一并恢复（rankCacheKey 才指得回这桶）',
-      S2.rankMeta.weekKey === '2026-W50', S2.rankMeta.weekKey);
+      S2.rankMeta.weekKey === NOW_WEEK, S2.rankMeta.weekKey);
     g2._debug.fireBtn('rank_t2');
     step(16);
     check('冷启动切本周榜也立刻有数据', !!S2.rankList && S2.rankList.list[0].nick === '盘里周');

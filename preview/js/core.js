@@ -1004,8 +1004,9 @@ return String(tab);
 function rankCacheOf(tab) {
 var d = state.rankCache[rankCacheKey(tab)];
 if (!d) return null;
-if (tab === 2 && d.weekKey && state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) {
-return null;
+if (tab === 2) {
+if (!d.weekKey || d.weekKey !== weekKeyCN()) return null;
+if (state.rankMeta.weekKey && d.weekKey !== state.rankMeta.weekKey) return null;
 }
 return d;
 }
@@ -1025,9 +1026,11 @@ var raw = rawGet(RANK_CACHE_STORE), o = null;
 if (!raw) return;
 try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { return; }
 if (!o || typeof o !== 'object') return;
+var nowWeek = weekKeyCN();
 for (var k in o) {
 var d = rankCacheTrim(o[k]);
 if (!d || !d.list.length) continue;
+if (k === '2' && (!d.weekKey || d.weekKey !== nowWeek)) continue;
 state.rankCache[k] = d;
 if (k === '2' && d.weekKey && !state.rankMeta.weekKey) {
 state.rankMeta.weekKey = d.weekKey;
@@ -1115,12 +1118,34 @@ state.dirty = true;
 if (state.rankTab === tab) { state.rankList = data; state.rankListTab = tab; }
 rankCacheSave();
 }
-CLOUD.rank(tab, settle);
+var attempt = 0, fired = false, wd = null;
+function clearWatch() { if (wd) { clearTimeout(wd); wd = null; } }
+function attemptCall() {
+if (done) return;
+attempt++;
+fired = false;
+clearWatch();
+if (state.rankInflight && state.rankInflight.seq === seq) state.rankInflight.at = Date.now();
+CLOUD.rank(tab, function (err, res) {
+if (done || fired) return;
+fired = true;
+clearWatch();
+settle(err, res);
+});
 try {
-var wd = setTimeout(function () { settle({ msg: '请求超时，点「重新加载」再试' }); },
-(C.RANK && C.RANK.fetchTimeout) || 6000);
+wd = setTimeout(function () {
+if (done || fired) return;
+fired = true;
+if (attempt < 2 && seq === state.rankSeq) {
+attemptCall();
+} else {
+settle({ msg: '请求超时，点「重新加载」再试' });
+}
+}, (C.RANK && C.RANK.fetchTimeout) || 6000);
 if (wd && wd.unref) wd.unref();
 } catch (e3) { }
+}
+attemptCall();
 }
 function selectRankTab(tab, force) {
 state.rankTab = tab;

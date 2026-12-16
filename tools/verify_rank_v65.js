@@ -18,6 +18,14 @@ const path = require('path');
 const vm = require('vm');
 const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
+/* v0.137：周键不能写死 —— 写死 2026-W48 的用例跨周后必红，
+ * 而且正好掩盖「旧周缓存被当成本周」的真 bug。 */
+const NOW_WEEK = (() => {
+  const d = new Date(Date.now() + 8 * 3600e3), day = d.getUTCDay() || 7;
+  const thu = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 4 - day));
+  const y0 = Date.UTC(thu.getUTCFullYear(), 0, 1);
+  return thu.getUTCFullYear() + '-W' + String(Math.ceil(((thu - y0) / 86400000 + 1) / 7)).padStart(2, '0');
+})();
 
 /* ---------- 记录型 ctx ---------- */
 const rec = { texts: [], fills: [], drawImages: [] };
@@ -214,8 +222,9 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   /* v0.123：排序口径调整 —— 周星↓ 周通关↓ 连胜↓（原来次键是跟本周无关的连胜） */
   check('本周榜主键 weekStars、次键 weekCleared、三键 streak',
     /2: \{ v: 'weekStars', v2: 'weekCleared', v3: 'streak' \}/.test(CFN));
+  /* v0.137：本周榜的 count 都带 weekWhere（Object.assign）；全服榜仍可直接 where。 */
   check('名次用复合 count（主值更高 + 主值相等且次值更高）',
-    /where\(\{ \[field\]: _\.gt\(mv\) \}\)\.count\(\)/.test(CFN) &&
+    /\[field\]: _\.gt\(mv\)[^;]{0,40}\.count\(\)/.test(CFN) &&
     /\[field\]: _\.eq\(mv\), \[f2\]: _\.gt\(m2\)/.test(CFN));
   check('同分早到者靠前（updatedAt 升序兜底）',
     /a\.updatedAt \| 0\) - \(b\.updatedAt \| 0\)/.test(CFN));
@@ -257,11 +266,11 @@ const weekKeyOf = sandbox.__wk, nextResetAt = sandbox.__reset, dayKeyCN = sandbo
   /* v0.135：桶键改成固定页签号，周键跟着数据一起存（d.weekKey），跨周由 rankCacheOf 判。
    * 旧写法把周键拼进键名（'2:2026-W48'），冷启动时周键还没从盘里读回来，算成 '2:na'，
    * 于是「上次的本周榜」永远对不上桶 —— 用户点开就是空白。 */
-  S.rankMeta.weekKey = '2026-W48';
+  S.rankMeta.weekKey = NOW_WEEK;
   check('本周榜缓存键固定为页签号（不拼周键）', D.rankCacheKey(2) === '2', D.rankCacheKey(2));
-  S.rankCache = { '2': { list: [{ nick: '周榜人', v: 9 }], me: null, weekKey: '2026-W48' } };
+  S.rankCache = { '2': { list: [{ nick: '周榜人', v: 9 }], me: null, weekKey: NOW_WEEK } };
   check('同一周：缓存命中', !!D.rankCacheOf(2), JSON.stringify(S.rankCache['2']));
-  S.rankMeta.weekKey = '2026-W49';
+  S.rankMeta.weekKey = '2000-W01';
   check('跨周后旧桶不再命中（rankCacheOf 作废）', D.rankCacheOf(2) === null, String(D.rankCacheOf(2)));
   S.rankCache = {};
   check('全服榜缓存键与周无关', D.rankCacheKey(0) === '0' && D.rankCacheKey(1) === '1');

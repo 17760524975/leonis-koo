@@ -254,10 +254,16 @@ const TAB_SPEC = {
 
 /* v0.130：brief=true 时**不取列表**，只算「我第几名」。
  * `sync` 每次通关都要拿 me.rank，而它不需要那 100 条 —— 榜单条数从 20 提到 100 后，
- * 每次上行都白读 150 条文档（按流量/耗时都亏）。brief 只走两条 count。 */
-async function rankOf(openid, tab, player, brief) {
+ * 每次上行都白读 150 条文档（按流量/耗时都亏）。brief 只走两条 count。
+ *
+ * v0.137：本周榜的所有查询都带上 `weekKey = 当前周`。
+ * 旧版只筛 `weekStars > 0`，而 weekStars 只有玩家自己 sync / 点开本周榜时才归零；
+ * 新的一周里那些没上线的人，上一周的分数还留在库里 → 榜上依旧是上周排名。
+ * 「谁该清零」不该靠逐人登录：排行榜本身就是按周分桶读的。 */
+async function rankOf(openid, tab, player, brief, wk) {
   const spec = TAB_SPEC[tab] || TAB_SPEC[0];
   const field = spec.v, f2 = spec.v2;
+  const weekWhere = tab === 2 ? { weekKey: wk || weekKeyOf(Date.now()) } : {};
   let list = [];
   /* v0.122：查询失败原来是**静默吞掉**（catch 里 list = []）。
    * 于是「索引没建 / 字段类型不对 / 权限」在界面上长得和「真的没人上榜」一模一样，
@@ -267,7 +273,7 @@ async function rankOf(openid, tab, player, brief) {
     /* 云数据库的多字段 orderBy 逐级生效，但同分时仍可能乱序 →
      * 取回 TOP_FETCH 条在函数内再排一次，保证展示顺序与名次算法完全一致。 */
     const r = await db.collection(PLAYERS)
-      .where({ [field]: _.gt(0) })
+      .where(Object.assign({}, weekWhere, { [field]: _.gt(0) }))
       .orderBy(field, 'desc')
       .orderBy(f2, 'desc')
       .limit(TOP_FETCH)
@@ -296,27 +302,37 @@ async function rankOf(openid, tab, player, brief) {
 
   /* 名次 = 主值更高的人数 + 主值相等但次值更高的人数 + 1（复合条件，不能只数主值） */
   const mv = player[field] | 0, m2 = player[f2] | 0;
-  let rank = 1;
+  let rank = 1, above = 0;
   try {
     if (mv > 0) {
-      const g1 = await db.collection(PLAYERS).where({ [field]: _.gt(mv) }).count();
+      const g1 = await db.collection(PLAYERS)
+        .where(Object.assign({}, weekWhere, { [field]: _.gt(mv) })).count();
       rank = g1.total + 1;
+      above = g1.total;
       if (m2 > 0) {
         const g2 = await db.collection(PLAYERS)
-          .where({ [field]: _.eq(mv), [f2]: _.gt(m2) }).count();
+          .where(Object.assign({}, weekWhere, { [field]: _.eq(mv), [f2]: _.gt(m2) })).count();
         rank += g2.total;
+        above += g2.total;
       }
     } else {
       /* 还没上榜：排在所有上榜者之后 */
-      const g0 = await db.collection(PLAYERS).where({ [field]: _.gt(0) }).count();
+      const g0 = await db.collection(PLAYERS)
+        .where(Object.assign({}, weekWhere, { [field]: _.gt(0) })).count();
       rank = g0.total + 1;
+      above = g0.total;
     }
   } catch (e) { rank = brief ? 0 : list.length + 1; }
 
   let totalPlayers = 0;
   if (!brief) {
     try {
-      totalPlayers = (await db.collection(PLAYERS).where({ [field]: _.gt(0) }).count()).total;
+      /* v0.137：没上榜时 g0 就是「本周上榜人数」，直接复用，少一次 count：
+       * 榜单打开每次少一轮数据库往返，弱网下少一个超时点。 */
+      totalPlayers = mv > 0
+        ? (await db.collection(PLAYERS)
+            .where(Object.assign({}, weekWhere, { [field]: _.gt(0) })).count()).total
+        : above;
     } catch (e) { totalPlayers = list.length; }
   }
 
@@ -526,7 +542,7 @@ exports.main = async (event, context) => {
       }
       const merged = Object.assign({}, p, upd);
       /* v0.130：只要名次，不取列表（每次通关上行都省下 150 条文档的读取） */
-      const rk = await rankOf(OPENID, 0, merged, true);
+      const rk = await rankOf(OPENID, 0, merged, true, wk);
       return {
         ok: true, nick, avatar, src, auth,
         me: { nick, avatar, v: stars, v2: cleared, rank: rk.me.rank },
@@ -544,8 +560,9 @@ exports.main = async (event, context) => {
           nextResetAt: nextResetAt(now), weekKey: weekKeyOf(now) };
       }
       let p = await ensurePlayer(OPENID);
+      const wk = weekKeyOf(now);
       if (tab === 2) p = await rollWeek(p, now);      // 周榜先做周切换再排
-      const rk = await rankOf(OPENID, tab, p);
+      const rk = await rankOf(OPENID, tab, p, false, wk);
       return {
         ok: true, list: rk.list, me: rk.me,
         /* v0.122：把查询错误（索引/字段/权限）带回界面，别和「真的没人上榜」混在一起 */
