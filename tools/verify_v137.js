@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
+const ge = require('./vercmp');
 const CFG = require(path.join(ROOT, 'js', 'config.js'));
 const CORE_SRC = fs.readFileSync(path.join(ROOT, 'js', 'core.js'), 'utf8').replace(/\r\n/g, '\n');
 const CLOUD_SRC = fs.readFileSync(path.join(ROOT, 'miniprogram/js/cloud.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -48,7 +49,7 @@ console.log('v0.137 验收：本周榜按周分桶 / 跨周缓存 / 刷新重试
 /* ================= 1. 配置与实现 ================= */
 section('1. 版本、三端同步与实现特征');
 {
-  check('config.version = v0.137', CFG.version === 'v0.137', CFG.version);
+  check('config.version ≥ v0.137', ge(CFG.version) >= ge('v0.137'), CFG.version);
   check('本周榜列表查询带 weekKey', /weekWhere/.test(FN_SRC) &&
     /Object\.assign\(\{\}, weekWhere, \{ \[field\]: _\.gt\(0\) \}\)/.test(FN_SRC));
   check('三条名次 count 也带 weekKey',

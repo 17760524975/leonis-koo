@@ -697,6 +697,22 @@
     function rawGet(k) { try { return env.storage.get(k); } catch (e) { return null; } }
     function rawSet(k, v) { try { env.storage.set(k, v); } catch (e) { /* 隐私模式静默降级 */ } }
 
+    /* 本机是否已经有真实进度。全新安装一台设备时本地存档一个字都没有 ——
+     * 这种设备绝不能去清云端：那上面很可能正是手机刚打好的档。 */
+    function hasLocalProgress() {
+      var ks = saveKeys(), i, o, lv;
+      for (i = 0; i < ks.length; i++) {
+        o = readSaveByKey(ks[i]);
+        if (!o) continue;
+        if ((o.unlockedMax || 1) > 1) return true;
+        for (lv in (o.starOf || {})) if ((o.starOf[lv] || 0) > 0) return true;
+        if (o.weekQ && o.weekQ.length) return true;
+      }
+      var w = loadWallet();
+      if (w && (w.coin || 0) > (C.ECON.coinInit || 0)) return true;
+      return false;
+    }
+
     /* 返回 true = 需要清云端（本机刚清完，或上次云端没清成功） */
     function wipeEpoch() {
       var D = C.DATA || {};
@@ -704,6 +720,14 @@
       var okLocal = String(rawGet(EPOCH_KEY)) === String(D.epoch);
       var pending = String(rawGet(WIPE_PENDING)) === '1';
       if (okLocal) return pending;               // 本机已清过 → 只看云端有没有欠账
+      /* v0.138：全新设备（本地没有任何进度）不能清云端。
+       * 旧版把「没有纪元标记」一律当成「旧版本升级要清档」，电脑端第一次登录
+       * 就把手机上已打好的云端存档 reset 掉 —— 用户看到「关卡又清零了，要重新玩」。
+       * 新装设备只落本机纪元标记，云端原样留给随后的 cloudPull 合并。 */
+      if (!pending && !hasLocalProgress()) {
+        rawSet(EPOCH_KEY, String(D.epoch));
+        return false;
+      }
       /* 音效 / 背景 / 板件样式这类**设备偏好**刻意保留：清档是为了让进度和榜
        * 从零开始，不是把玩家的听感设置也恢复出厂。 */
       var ks = saveKeys(), i, extra = [WALLET_KEY, ONLINE_KEY, SHOP_KEY];
@@ -12701,7 +12725,18 @@
         ctx.fillRect(0, 0, cv0.width, cv0.height);
       }
       ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
+      /* v0.138：把设计坐标系**裁剪到设计框**再画。宽屏 / 电脑端时 scale 由高度定，
+       * 左右各有一段 ox>0 的 letterbox，上面那层 bgDeep 本来就是给它们当底色的。
+       * 但 drawBg / renderBoot 的 cover 图会按 max(w, h) 等比放大到 dw 远大于 750，
+       * 手机上超出部分正好被画布边缘吃掉；电脑端画布更宽，照片就沿着侧边一路铺出去，
+       * 把游戏宽度撑大、连留白都盖掉（用户截图就是这种）。这里统一裁到
+       * [0, DESIGN.w] × [0, DH()]：侧边恢复成纯底色，游戏仍是居中的竖版。 */
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, C.DESIGN.w, DH());
+      ctx.clip();
       render();
+      ctx.restore();
       rafFn(frame);
     }
 

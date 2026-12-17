@@ -471,12 +471,29 @@ var EPOCH_KEY = 'tangram_data_epoch';
 var WIPE_PENDING = 'tangram_wipe_pending';
 function rawGet(k) { try { return env.storage.get(k); } catch (e) { return null; } }
 function rawSet(k, v) { try { env.storage.set(k, v); } catch (e) { } }
+function hasLocalProgress() {
+var ks = saveKeys(), i, o, lv;
+for (i = 0; i < ks.length; i++) {
+o = readSaveByKey(ks[i]);
+if (!o) continue;
+if ((o.unlockedMax || 1) > 1) return true;
+for (lv in (o.starOf || {})) if ((o.starOf[lv] || 0) > 0) return true;
+if (o.weekQ && o.weekQ.length) return true;
+}
+var w = loadWallet();
+if (w && (w.coin || 0) > (C.ECON.coinInit || 0)) return true;
+return false;
+}
 function wipeEpoch() {
 var D = C.DATA || {};
 if (!D.epoch) return false;
 var okLocal = String(rawGet(EPOCH_KEY)) === String(D.epoch);
 var pending = String(rawGet(WIPE_PENDING)) === '1';
 if (okLocal) return pending;
+if (!pending && !hasLocalProgress()) {
+rawSet(EPOCH_KEY, String(D.epoch));
+return false;
+}
 var ks = saveKeys(), i, extra = [WALLET_KEY, ONLINE_KEY, SHOP_KEY];
 for (i = 0; i < ks.length; i++) rawSet(ks[i], '');
 for (i = 0; i < extra.length; i++) rawSet(extra[i], '');
@@ -9111,7 +9128,12 @@ ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
 ctx.fillRect(0, 0, cv0.width, cv0.height);
 }
 ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
+ctx.save();
+ctx.beginPath();
+ctx.rect(0, 0, C.DESIGN.w, DH());
+ctx.clip();
 render();
+ctx.restore();
 rafFn(frame);
 }
 function toDesign(cssX, cssY) {
