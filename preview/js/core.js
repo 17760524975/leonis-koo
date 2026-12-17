@@ -1813,6 +1813,8 @@ try {
 env.share({
 title: '缺的那块，留给你',
 invite: code || '',
+kind: 'invite',
+imageUrl: (C.SHARE_IMG && C.SHARE_IMG.invite) || '',
 imageUrlId: (C.SHARE && C.SHARE.invite) || ''
 });
 } catch (e) {}
@@ -7960,11 +7962,69 @@ if (env.share) {
 try {
 env.share({
 title: title, text: title, capture: true,
+kind: 'work',
+shareBg: env.images && env.images.share_work,
+shareLayout: C.SHARE_IMG && C.SHARE_IMG.workLayout,
 query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
 });
 } catch (err) { }
 }
 toast('已唤起分享');
+}
+function sharePuzzlePolys() {
+var lv = LEVELS[state.levelIdx] || { solution: [] };
+var polys = [], i, p;
+var src = boardPieces();
+for (i = 0; i < src.length; i++) {
+p = src[i];
+if (!DS.pieces[p.id]) continue;
+polys.push({ id: p.id, pts: piecePoly(p) });
+}
+if (polys.length < 3) {
+polys = [];
+for (i = 0; i < (lv.solution || []).length; i++) {
+var st = lv.solution[i];
+if (!DS.pieces[st.id]) continue;
+polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
+}
+}
+return polys;
+}
+function drawSharePuzzleAt(g, cx, cy, availW, availH, lineW) {
+var polys = sharePuzzlePolys(), i, j;
+if (!polys.length || !g) return false;
+var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+for (i = 0; i < polys.length; i++) {
+for (j = 0; j < polys[i].pts.length; j++) {
+var v = polys[i].pts[j];
+if (v[0] < x0) x0 = v[0];
+if (v[0] > x1) x1 = v[0];
+if (v[1] < y0) y0 = v[1];
+if (v[1] > y1) y1 = v[1];
+}
+}
+var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
+var sc = Math.min(Math.max(1, availW) / spanW, Math.max(1, availH) / spanH);
+var ox = cx - ((x0 + x1) / 2) * sc;
+var oy = cy - ((y0 + y1) / 2) * sc;
+for (i = 0; i < polys.length; i++) {
+var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
+g.beginPath();
+for (j = 0; j < q.pts.length; j++) {
+var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
+if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
+}
+g.closePath();
+g.fillStyle = col;
+g.fill();
+g.lineWidth = Math.max(0.5, lineW || 2);
+g.strokeStyle = col;
+g.stroke();
+}
+return true;
+}
+function paintSharePuzzle(g, cx, cy, availW, availH, lineW) {
+return drawSharePuzzleAt(g, cx, cy, availW, availH, lineW);
 }
 function paintShareCard(g, W, H) {
 W = Math.max(200, Math.round(W || 500));
@@ -8022,53 +8082,7 @@ g.restore();
 g.lineWidth = 1.6 * k;
 g.strokeStyle = 'rgba(214,178,124,0.55)';
 box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.stroke();
-var polys = [], i, j, p;
-var src = boardPieces();
-for (i = 0; i < src.length; i++) {
-p = src[i];
-if (!DS.pieces[p.id]) continue;
-polys.push({ id: p.id, pts: piecePoly(p) });
-}
-if (polys.length < 3) {
-polys = [];
-for (i = 0; i < (lv.solution || []).length; i++) {
-var st = lv.solution[i];
-if (!DS.pieces[st.id]) continue;
-polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
-}
-}
-if (polys.length) {
-var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-for (i = 0; i < polys.length; i++) {
-for (j = 0; j < polys[i].pts.length; j++) {
-var v = polys[i].pts[j];
-if (v[0] < x0) x0 = v[0];
-if (v[0] > x1) x1 = v[0];
-if (v[1] < y0) y0 = v[1];
-if (v[1] > y1) y1 = v[1];
-}
-}
-var availW = (420 - 24) * k, availH = (218 - 24) * k;
-var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
-var sc = Math.min(availW / spanW, availH / spanH);
-var midX = 250 * k, midY = 181 * k;
-var ox = midX - ((x0 + x1) / 2) * sc;
-var oy = midY - ((y0 + y1) / 2) * sc;
-for (i = 0; i < polys.length; i++) {
-var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
-g.beginPath();
-for (j = 0; j < q.pts.length; j++) {
-var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
-if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
-}
-g.closePath();
-g.fillStyle = col;
-g.fill();
-g.lineWidth = 2.4 * k;
-g.strokeStyle = col;
-g.stroke();
-}
-}
+drawSharePuzzleAt(g, 250 * k, 181 * k, (420 - 24) * k, (218 - 24) * k, 2.4 * k);
 var size = 30, starTxt = stars ? (new Array(stars + 1).join('★')) : '';
 g.font = font(Math.round(size * k), '700');
 var nameW = g.measureText ? g.measureText(name).width : 60 * k;
@@ -9246,6 +9260,7 @@ resize: resize,
 state: state,
 trimMemory: trimMemory,
 paintShareCard: paintShareCard,
+paintSharePuzzle: paintSharePuzzle,
 bindInvite: bindInvite,
 openSharedLevel: openSharedLevel,
 _debug: { judgeNow: judgeNow, setupLevel: setupLevel, useSet: useSet, win: win,
@@ -9260,7 +9275,8 @@ fireBtn: fireBtn, syncEnergy: syncEnergy, onlineClaim: onlineClaim,
 applySkin: applySkin, grantFreeEnergy: grantFreeEnergy,
 doRevive: doRevive,
 grantWinAdMul: grantWinAdMul,
-paintShareCard: paintShareCard, sharePattern: sharePattern,
+paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
+sharePattern: sharePattern,
 reviveLeft: reviveLeft, reviveMax: reviveMax,
 hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
 tutStageGeo: tutStageGeo, tutDemoIdx: tutDemoIdx,
@@ -9318,7 +9334,8 @@ inkOnSurface: inkOnSurface,
 get saveKey() { return SAVE_KEY; }, buildSet: buildSet,
 get BRAND() { return C.BRAND; },
 petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; },
-paintShareCard: paintShareCard, sharePattern: sharePattern }
+paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
+sharePattern: sharePattern }
 };
 };
 });

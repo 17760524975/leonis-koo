@@ -2670,8 +2670,8 @@
       state.inviteCd = now + (V.shareCdMs || 1200);
       var send = function (code) {
         /* v0.118：分享卡图位接上（改造文档第 3 条）。
-         * 邀请分享**不传 capture** —— 没有 imageUrl，后台图位的 imageUrlId 才生效；
-         * 图位为空时微信会截游戏画面，那正是旧版偶尔露出金币/倒计时一帧的原因。
+         * v0.140：邀请卡改为包内图（imageUrl），仍不传 capture —— 平台层不再
+         * 走整屏截图；旧版两处都空时微信才截游戏画面，那正是金币/倒计时露出的根因。
          * 标题也给一句：原来只传 invite，微信就用默认的「一起来拼图」，
          * 和卡面「缺的那块，留给你」是两套语气。 */
         if (env.share) {
@@ -2679,6 +2679,10 @@
             env.share({
               title: '缺的那块，留给你',
               invite: code || '',
+              kind: 'invite',
+              /* v0.140：包内图优先。官方规则 imageUrl 与 imageUrlId 同传时
+               * imageUrl 生效，后台图位保留作运营覆盖入口（留空不影响）。 */
+              imageUrl: (C.SHARE_IMG && C.SHARE_IMG.invite) || '',
               imageUrlId: (C.SHARE && C.SHARE.invite) || ''
             });
           } catch (e) {}
@@ -11092,11 +11096,84 @@
         try {
           env.share({
             title: title, text: title, capture: true,
+            /* v0.140：平台层据此走设计作品卡（中间图案换成当前关），
+             * 不再用 v0.105 那张程序化卡，也不是整屏截图。 */
+            kind: 'work',
+            shareBg: env.images && env.images.share_work,
+            shareLayout: C.SHARE_IMG && C.SHARE_IMG.workLayout,
             query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
           });
         } catch (err) { /* 静默 */ }
       }
       toast('已唤起分享');
+    }
+
+    /* ==================== v0.140 分享图案：任意画布 / 任意画框 ====================
+     * v0.105 的版本把「取哪几块」和「画在哪」写死在 paintShareCard 里，
+     * v0.140 作品卡要拿用户给的底图、只换中间那块图案，所以把两步拆开：
+     *   ① sharePuzzlePolys() 取玩家盘面上的真实块（不足三块才退回标准解）；
+     *   ② drawSharePuzzleAt() 把这一组多边形等比塞进任意 cx/cy/w/h 的画框。
+     * 老作品卡仍用同一组函数，参数与旧版逐像素一致（verify_v105 守着）。 */
+    function sharePuzzlePolys() {
+      var lv = LEVELS[state.levelIdx] || { solution: [] };
+      var polys = [], i, p;
+      var src = boardPieces();
+      for (i = 0; i < src.length; i++) {
+        p = src[i];
+        if (!DS.pieces[p.id]) continue;
+        polys.push({ id: p.id, pts: piecePoly(p) });
+      }
+      if (polys.length < 3) {                     // 异常态兜底：用标准解
+        polys = [];
+        for (i = 0; i < (lv.solution || []).length; i++) {
+          var st = lv.solution[i];
+          if (!DS.pieces[st.id]) continue;
+          polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
+        }
+      }
+      return polys;
+    }
+
+    function drawSharePuzzleAt(g, cx, cy, availW, availH, lineW) {
+      var polys = sharePuzzlePolys(), i, j;
+      if (!polys.length || !g) return false;
+      var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (i = 0; i < polys.length; i++) {
+        for (j = 0; j < polys[i].pts.length; j++) {
+          var v = polys[i].pts[j];
+          if (v[0] < x0) x0 = v[0];
+          if (v[0] > x1) x1 = v[0];
+          if (v[1] < y0) y0 = v[1];
+          if (v[1] > y1) y1 = v[1];
+        }
+      }
+      var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
+      var sc = Math.min(Math.max(1, availW) / spanW, Math.max(1, availH) / spanH);
+      var ox = cx - ((x0 + x1) / 2) * sc;
+      var oy = cy - ((y0 + y1) / 2) * sc;
+      for (i = 0; i < polys.length; i++) {
+        var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
+        g.beginPath();
+        for (j = 0; j < q.pts.length; j++) {
+          var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
+          if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
+        }
+        g.closePath();
+        g.fillStyle = col;
+        g.fill();
+        /* 同色再描一道：题库各块之间留着 1~2 单位的判定缝，缩到卡片里
+         * 就是一条条白线（读成"没拼严"）。同色描边把缝吃掉，
+         * 块与块的界线交给色差 —— 和题目卡、结算缩略图是同一套做法。 */
+        g.lineWidth = Math.max(0.5, lineW || 2);
+        g.strokeStyle = col;
+        g.stroke();
+      }
+      return true;
+    }
+
+    /* 平台层画作品卡底图时用：只负责图案，不碰底图与文案。 */
+    function paintSharePuzzle(g, cx, cy, availW, availH, lineW) {
+      return drawSharePuzzleAt(g, cx, cy, availW, availH, lineW);
     }
 
     /* ==================== v0.105 分享图：单独画一张「作品卡」 ====================
@@ -11193,59 +11270,8 @@
       box(40 * k, 72 * k, 420 * k, 218 * k, 22 * k); g.stroke();
 
       /* ---------- 图案：玩家盘面上的七块，按包围盒等比塞进卡纸 ---------- */
-      var polys = [], i, j, p;
-      var src = boardPieces();
-      for (i = 0; i < src.length; i++) {
-        p = src[i];
-        if (!DS.pieces[p.id]) continue;
-        polys.push({ id: p.id, pts: piecePoly(p) });
-      }
-      if (polys.length < 3) {                     // 异常态兜底：用标准解
-        polys = [];
-        for (i = 0; i < (lv.solution || []).length; i++) {
-          var st = lv.solution[i];
-          if (!DS.pieces[st.id]) continue;
-          polys.push({ id: st.id, pts: G.toWorld(LOCAL[st.id], st) });
-        }
-      }
-      if (polys.length) {
-        var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-        for (i = 0; i < polys.length; i++) {
-          for (j = 0; j < polys[i].pts.length; j++) {
-            var v = polys[i].pts[j];
-            if (v[0] < x0) x0 = v[0];
-            if (v[0] > x1) x1 = v[0];
-            if (v[1] < y0) y0 = v[1];
-            if (v[1] > y1) y1 = v[1];
-          }
-        }
-        /* 卡纸内可画区域：四边各内缩 12（改造文档 pad=0.02）—— 旧版左右留 30、
-         * 上下留 24，图案吃不满卡纸，同尺寸下看着小一圈。 */
-        var availW = (420 - 24) * k, availH = (218 - 24) * k;
-        var spanW = Math.max(1, x1 - x0), spanH = Math.max(1, y1 - y0);
-        var sc = Math.min(availW / spanW, availH / spanH);
-        var midX = 250 * k, midY = 181 * k;
-        var ox = midX - ((x0 + x1) / 2) * sc;
-        var oy = midY - ((y0 + y1) / 2) * sc;
-
-        for (i = 0; i < polys.length; i++) {
-          var q = polys[i], col = DS.pieces[q.id].color || '#C9A227';
-          g.beginPath();
-          for (j = 0; j < q.pts.length; j++) {
-            var px = ox + q.pts[j][0] * sc, py = oy + q.pts[j][1] * sc;
-            if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
-          }
-          g.closePath();
-          g.fillStyle = col;
-          g.fill();
-          /* 同色再描一道：题库各块之间留着 1~2 单位的判定缝，缩到卡片里
-           * 就是一条条白线（读成"没拼严"）。同色描边把缝吃掉，
-           * 块与块的界线交给色差 —— 和题目卡、结算缩略图是同一套做法。 */
-          g.lineWidth = 2.4 * k;
-          g.strokeStyle = col;
-          g.stroke();
-        }
-      }
+      /* v0.140：抽成公共绘制，作品卡底图也用它换中间图案；参数口径与旧版逐像素一致。 */
+      drawSharePuzzleAt(g, 250 * k, 181 * k, (420 - 24) * k, (218 - 24) * k, 2.4 * k);
 
       /* ---------- 关卡名 + 星星 ---------- */
       var size = 30, starTxt = stars ? (new Array(stars + 1).join('★')) : '';
@@ -12902,6 +12928,8 @@
       /* v0.105：分享图版式由 core 画（平台层只给一块离屏画布 + 导出临时文件）。
        * 放在顶层而不是 _debug 里 —— 这是产品路径（分享），不是验收钩子。 */
       paintShareCard: paintShareCard,
+      /* v0.140：作品卡底图上的动态图案也由 core 画，平台层只管合成和导出。 */
+      paintSharePuzzle: paintSharePuzzle,
       /* v0.111：平台层把分享链接里的 ?iv= 码交进来（启动 / onShow 各一次），
        * core 负责和云端建关系。放在顶层而不是 _debug 里 —— 这是产品路径。 */
       bindInvite: bindInvite,
@@ -12933,7 +12961,8 @@
         grantWinAdMul: grantWinAdMul,
         /* v0.105：分享图由 core 自己画（5:4 作品卡）—— 平台层只提供一块离屏画布，
          * 版式与配色都留在这里，免得两端各画一版走形。 */
-        paintShareCard: paintShareCard, sharePattern: sharePattern,
+        paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
+        sharePattern: sharePattern,
         reviveLeft: reviveLeft, reviveMax: reviveMax,
         /* v0.100：提示面板「免费一次」的额度（每关 1 次） */
         hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
@@ -13026,7 +13055,8 @@
         petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; },
         /* v0.105：分享图版式由 core 画（平台层只给一块离屏画布）。
          * 放在顶层而不是 _debug 里 —— 这是产品路径（分享），不是验收钩子。 */
-        paintShareCard: paintShareCard, sharePattern: sharePattern }
+        paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
+        sharePattern: sharePattern }
     };
   };
 });

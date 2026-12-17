@@ -9,7 +9,7 @@
   'use strict';
 
   return {
-    version: 'v0.139',
+    version: 'v0.140',
 
     /* ---------- 品牌（v0.6 改名「方寸巧拼」） ----------
      * 游戏名只在这里定义一次：主页标题、分享文案、工程名都从这里取，
@@ -1256,12 +1256,30 @@
      *   invite 邀请有礼（拉新）      —— 「缺一块」那张
      *   work   主页分享 / 通关兜底   —— 「103 关」那张
      *   theme  群分享 / 公众号分发   —— 「四种题材」那张
-     * 三项留空时退回微信默认（自动截游戏画面），不会报错；
-     * 邀请分享正因为原来两项都没有，才常截到金币/体力/倒计时那一帧。 */
+     * v0.140 起 SHARE_IMG 的 imageUrl 优先，这三项只留作运营覆盖；
+     * 两者都空时微信才会自动截游戏画面（v0.139 及以前正是这种情况）。 */
     SHARE: {
       invite: '',
       work: '',
       theme: ''
+    },
+
+    /* ---------- v0.140 分享卡本地图 ----------
+     * 官方 wx.shareAppMessage 的 imageUrl 支持「相对代码包根目录的图片文件路径」，
+     * 所以邀请卡与通用封面直接走包内图，不再依赖后台图位编号；两者都没配时
+     * 微信才会截游戏画面（这正是用户截图里「分享出去是当前页面」的根因）。
+     * 作品卡必须动态换中间图案，bg 这张在 loadArt 阶段预载给离屏画布合成。 */
+    SHARE_IMG: {
+      invite: 'assets/img/share_invite.jpg',
+      work: 'assets/img/share_work.jpg',
+      cover: 'assets/img/share_cover.jpg',
+      /* 作品卡 500×400 逻辑坐标（设计图 800×640 已按 0.625 换算）。
+       * clear 是旧图案占位区：合成时先用纯白盖掉，再画当前关的板件；
+       * stage 是新图案的可用框，底部「一关四十秒 / 103 关」保持原图不动。 */
+      workLayout: {
+        clear: { x: 125, y: 38, w: 250, h: 232 },
+        stage: { cx: 250, cy: 156, w: 220, h: 190 }
+      }
     },
 
     /* ---------- 动效（策划 7.5） ---------- */
@@ -1881,7 +1899,9 @@
         ic_hand: 'ic_hand.png',
         ic_medal1: 'ic_medal1.png',
         ic_medal2: 'ic_medal2.png',
-        ic_medal3: 'ic_medal3.png'
+        ic_medal3: 'ic_medal3.png',
+        /* v0.140：作品卡底图，离屏合成时按当前关卡换中间图案 */
+        share_work: 'share_work.jpg'
       }
     },
 

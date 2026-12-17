@@ -1075,9 +1075,9 @@ function boot() {
         try {
           var o = { title: title };
           if (imageUrl) o.imageUrl = imageUrl;
-          /* v0.118：图位编号 —— 官方规则 imageUrl 与 imageUrlId 同时存在时
-           * imageUrl 优先，所以作品卡（capture）不受影响；邀请分享没有 imageUrl，
-           * 这里才轮到后台那张固定图。 */
+          /* v0.118 + v0.140：图位编号 —— 官方规则 imageUrl 与 imageUrlId 同传时
+           * imageUrl 优先。现在邀请卡 / 通用封面都给了包内 imageUrl，图位只作
+           * 运营覆盖入口；作品卡走离屏导出的临时文件，同样不受影响。 */
           if (opt.imageUrlId) o.imageUrlId = opt.imageUrlId;
           /* v0.118：邀请码与关卡参数可以同时存在（一次分享既是拉新也是作品卡），
            * 旧版 `if (ivq) o.query = ivq` 会把 opt.query 直接覆盖掉。
@@ -1089,6 +1089,10 @@ function boot() {
           wx.shareAppMessage(o);
         } catch (e) {}
       };
+      /* v0.140：邀请卡 / 通用封面是包内静态 JPG —— 官方 imageUrl 支持
+       * 「相对代码包根目录的图片文件路径」，直接交给微信即可。此前两者都没传，
+       * 微信就截当前游戏画面，正是用户截图里那张 HUD + 邀请弹窗的根因。 */
+      if (opt.imageUrl) { doShare(opt.imageUrl); return; }
       /* 兜底（v0.8 老路）：整屏截图。只在「作品卡」画不出来时才用。 */
       var screenShare = function () {
         if (canvas && canvas.toTempFilePath) {
@@ -1106,21 +1110,38 @@ function boot() {
       };
       /* v0.105：分享「拼好的图案」改成单独画一张 5:4 作品卡 —— 图案居中放大，
        * 不再是"整个结算页的截图（面板压着棋盘、图案只露半截）"。
-       * 版式在 core.paintShareCard 里，这里只负责给一块离屏画布 + 导出临时文件。
-       * wx.createCanvas() 在离屏画布上画、wx.canvasToTempFilePath 传 canvas 参数，
-       * 都需要基础库 2.7.0+；任何一步不成立就退回老的整屏截图。 */
+       * v0.140：作品卡改走用户给的底图：先画 800×640 设计稿，白掉旧图案占位区，
+       * 再让 core 把**当前这一关**的板件画进同一位置；底部文案保持原图不动。
+       * 底图 / 离屏导出任一环节不可用，才退回 v0.105 的程序化卡，再退回整屏截图。 */
       if (opt.capture) {
         var CARD_W = 500, CARD_H = 400, SS = 2;      // 2 倍出图 = 1000×800，压缩后 ~100KB
         var cardShare = function () {
           var g = globalThis.__game;
-          if (!g || !g.paintShareCard || !wx.createCanvas || !wx.canvasToTempFilePath) return false;
+          if (!g || !wx.createCanvas || !wx.canvasToTempFilePath) return false;
           var off, oc;
           try {
             off = wx.createCanvas();
             off.width = CARD_W * SS; off.height = CARD_H * SS;
             oc = off.getContext('2d');
             if (!oc) return false;
-            g.paintShareCard(oc, CARD_W * SS, CARD_H * SS);
+            var painted = false;
+            var lay = opt.shareLayout;
+            if (opt.kind === 'work' && opt.shareBg && g.paintSharePuzzle &&
+                lay && lay.clear && lay.stage) {
+              try {
+                oc.drawImage(opt.shareBg, 0, 0, CARD_W * SS, CARD_H * SS);
+                var c = lay.clear, s = lay.stage;
+                oc.fillStyle = '#FFFFFF';
+                oc.fillRect((c.x || 0) * SS, (c.y || 0) * SS, (c.w || 0) * SS, (c.h || 0) * SS);
+                g.paintSharePuzzle(oc, (s.cx || 250) * SS, (s.cy || 156) * SS,
+                  (s.w || 220) * SS, (s.h || 190) * SS, 2.4 * SS);
+                painted = true;
+              } catch (e) { painted = false; }
+            }
+            if (!painted) {
+              if (!g.paintShareCard) return false;
+              g.paintShareCard(oc, CARD_W * SS, CARD_H * SS);
+            }
           } catch (e) { return false; }
           try {
             wx.canvasToTempFilePath({
@@ -1189,13 +1210,14 @@ function boot() {
       });
     } catch (e) { shareInvite = ''; }
   };
-  /* 菜单转发的载荷：标题 + 邀请码 + 后台图位。
-   * imageUrlId 是 v0.118 那三张运营图的编号（CONFIG.SHARE.work），审核通过才生效；
-   * 留空时微信自动截当前画面，不会报错。 */
+  /* 菜单转发的载荷：标题 + 邀请码 + 图片。
+   * v0.140：右上角「发送给朋友 / 朋友圈」等所有非邀请分享统一用包内封面图。
+   * imageUrl 是相对代码包根目录的路径，官方支持；imageUrlId 仅作运营覆盖入口。 */
   var sharePayload = function () {
-    var S = CONFIG.SHARE || {};
+    var S = CONFIG.SHARE || {}, SI = CONFIG.SHARE_IMG || {};
     var o = { title: '方寸巧拼 · 一起来拼图！' };
     if (shareInvite) o.query = 'iv=' + encodeURIComponent(shareInvite);
+    if (SI.cover) o.imageUrl = SI.cover;
     if (S.work) o.imageUrlId = S.work;
     return o;
   };

@@ -31,6 +31,7 @@ const J = require(path.join(ROOT, 'js/judge.js'));
 const CFG = require(path.join(ROOT, 'js/config.js'));
 const FREE = CFG.FREE;
 const SETS = globalThis.TANGRAM_SETS || global.SETS;
+const V = require('./vercmp');   /* v0.140 起版本号继续递增，本脚本只要求 ≥ v0.139 */
 
 let ok = 0, fail = 0;
 function check(name, cond, extra) {
@@ -107,7 +108,7 @@ const ALT18 = [
 /* ---------------- 1. 配置与实现 ---------------- */
 section('1. 配置与实现');
 {
-  check('config.version = v0.139', CFG.version === 'v0.139', CFG.version);
+  check('config.version ≥ v0.139', V(CFG.version) >= V('v0.139'), CFG.version);
   check('FREE.tileMinAltFrac = 0.75（另一解专用贴边线）', FREE.tileMinAltFrac === 0.75, FREE.tileMinAltFrac);
   check('FREE.tileMinFrac 主通路仍 0.92（未被放宽）', FREE.tileMinFrac === 0.92, FREE.tileMinFrac);
   const judgeSrc = fs.readFileSync(path.join(ROOT, 'js/judge.js'), 'utf8');
