@@ -211,9 +211,12 @@ check('所有文字坐标都在画布内', card.texts.every(t => t.x >= 0 && t.x
 
 /* 平台层真的走了这条新路 */
 const mpGame = read('miniprogram/game.js');
+/* v0.141：v0.105 程序化卡保留为非作品 capture 的分支；导出改用
+ * 小游戏离屏 Canvas.toTempFilePathSync / toTempFilePath，旧断言里的
+ * wx.canvasToTempFilePath 是小程序 API，已不存在。 */
 check('小程序分享先画作品卡（paintShareCard + 离屏 canvas）',
   /paintShareCard\(oc, CARD_W \* SS, CARD_H \* SS\)/.test(mpGame) &&
-  /wx\.canvasToTempFilePath\(\{[\s\S]{0,200}canvas: off/.test(mpGame));
+  (/off\.toTempFilePathSync\(/.test(mpGame) || /off\.toTempFilePath\(/.test(mpGame)));
 check('作品卡固定 500×400（5:4 好友卡片比例）', /CARD_W = 500, CARD_H = 400/.test(mpGame));
 check('画不出时仍退回整屏截图（老路留着兜底）',
   /screenShare\(\)/.test(mpGame) && /canvas\.toTempFilePath\(\{/.test(mpGame));

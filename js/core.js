@@ -11101,6 +11101,11 @@
             kind: 'work',
             shareBg: env.images && env.images.share_work,
             shareLayout: C.SHARE_IMG && C.SHARE_IMG.workLayout,
+            /* v0.141：底部那行「一关四十秒」换成这一局的真实用时与星数。 */
+            shareStats: {
+              time: Math.max(0, Math.round((state.result && state.result.time) || 0)),
+              stars: Math.max(0, stars | 0)
+            },
             query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
           });
         } catch (err) { /* 静默 */ }
@@ -11174,6 +11179,30 @@
     /* 平台层画作品卡底图时用：只负责图案，不碰底图与文案。 */
     function paintSharePuzzle(g, cx, cy, availW, availH, lineW) {
       return drawSharePuzzleAt(g, cx, cy, availW, availH, lineW);
+    }
+
+    /* v0.141：底图那行「一 关 四 十 秒」换成这一局的真实数据。
+     * 用户要求：用时 XXX / 获得五角星数量；下一行「103 关，关关不同」保留原图。
+     * 这里只画第一行：先用白色吃掉旧字（底图卡纸本身是白的），再写新文案。
+     * 字号/颜色走 C.SHARE_IMG.workLayout.footer，避免两端各写一套。 */
+    function paintShareFooter(g, footer, stats, k) {
+      if (!g || !footer || !footer.clear || !footer.line1) return false;
+      k = k || 1;
+      try {
+        g.fillStyle = '#FFFFFF';
+        g.fillRect(footer.clear.x * k, footer.clear.y * k,
+          footer.clear.w * k, footer.clear.h * k);
+        var sec = Math.max(0, Math.round((stats && stats.time) || 0));
+        var stars = Math.max(0, (stats && stats.stars) | 0);
+        var text = '用时 ' + sec + ' 秒  ·  获得 ' + stars + ' 星';
+        var line = footer.line1;
+        g.fillStyle = line.color || '#A6764A';
+        g.font = 'bold ' + Math.round((line.size || 17) * k) + 'px sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(text, (line.cx || 250) * k, (line.y || 313) * k);
+        return true;
+      } catch (e) { return false; }
     }
 
     /* ==================== v0.105 分享图：单独画一张「作品卡」 ====================
@@ -12930,6 +12959,8 @@
       paintShareCard: paintShareCard,
       /* v0.140：作品卡底图上的动态图案也由 core 画，平台层只管合成和导出。 */
       paintSharePuzzle: paintSharePuzzle,
+      /* v0.141：作品卡底部「用时 / 星数」也由 core 画，平台层只管合成和导出。 */
+      paintShareFooter: paintShareFooter,
       /* v0.111：平台层把分享链接里的 ?iv= 码交进来（启动 / onShow 各一次），
        * core 负责和云端建关系。放在顶层而不是 _debug 里 —— 这是产品路径。 */
       bindInvite: bindInvite,
@@ -12962,7 +12993,7 @@
         /* v0.105：分享图由 core 自己画（5:4 作品卡）—— 平台层只提供一块离屏画布，
          * 版式与配色都留在这里，免得两端各画一版走形。 */
         paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
-        sharePattern: sharePattern,
+        paintShareFooter: paintShareFooter, sharePattern: sharePattern,
         reviveLeft: reviveLeft, reviveMax: reviveMax,
         /* v0.100：提示面板「免费一次」的额度（每关 1 次） */
         hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
@@ -13056,7 +13087,7 @@
         /* v0.105：分享图版式由 core 画（平台层只给一块离屏画布）。
          * 放在顶层而不是 _debug 里 —— 这是产品路径（分享），不是验收钩子。 */
         paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
-        sharePattern: sharePattern }
+        paintShareFooter: paintShareFooter, sharePattern: sharePattern }
     };
   };
 });

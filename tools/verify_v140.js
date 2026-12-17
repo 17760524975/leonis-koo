@@ -100,7 +100,7 @@ function boardPolys(polys) {
  * A. 配置与素材
  * ================================================================ */
 section('A. 配置与三张包内素材');
-check('config.version = v0.140', C.version === 'v0.140', C.version);
+check('config.version ≥ v0.140', V(C.version) >= V('v0.140'), C.version);
 const SI = C.SHARE_IMG || {};
 check('SHARE_IMG 三类路径齐全',
   /^assets\/img\/share_invite\.jpg$/.test(SI.invite || '') &&
@@ -226,49 +226,58 @@ check('core 顶层导出 paintSharePuzzle（平台层合成用）',
   check('作品分享仍保留 capture 和直达 query', so.capture === true && /lv=1&s=tangram7/.test(so.query || ''), so.query);
 }
 {
+  /* v0.141：小游戏导出走离屏 canvas 实例的 toTempFilePathSync，
+   * 不再是不存在的 wx.canvasToTempFilePath。mock 同步跟真机接口对齐。 */
   const fnText = grabFn(mpSrc, 'share: function (opt) {');
-  const calls = { img: [], fill: [], puzzle: [], oldCard: 0, exports: [] };
+  const calls = { img: [], fill: [], puzzle: [], footer: [], oldCard: 0, exports: [] };
   const ctx = {
-    fillStyle: '',
+    fillStyle: '', font: '', textAlign: '', textBaseline: '',
     drawImage(img, x, y, w, h) { calls.img.push([img, x, y, w, h]); },
     fillRect(x, y, w, h) { calls.fill.push([x, y, w, h, this.fillStyle]); },
-    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {},
-    set fillStyle(v) {}, get fillStyle() { return ''; }
+    fillText(text, x, y) { calls.footer.push([text, x, y, this.font]); },
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}
   };
-  /* fillStyle 要能被读回断言：改回普通属性写法 */
-  delete ctx.fillStyle;
   const fakeGame = {
     paintSharePuzzle(g, cx, cy, w, h, lw) { calls.puzzle.push([cx, cy, w, h, lw]); },
+    paintShareFooter(g, footer, stats, k) { calls.footerStats = [footer, stats, k]; },
     paintShareCard() { calls.oldCard++; }
   };
   const sent = [];
   const wx = {
     shareAppMessage(o) { sent.push(o); },
-    createCanvas() { return { width: 0, height: 0, getContext() { return ctx; } }; },
-    canvasToTempFilePath(o) { o.success({ tempFilePath: '/tmp/work-card.jpg' }); }
+    createCanvas() {
+      return {
+        width: 0, height: 0,
+        getContext() { return ctx; },
+        toTempFilePathSync(o) { calls.exports.push(o); return '/tmp/work-card.jpg'; }
+      };
+    }
   };
-  const fn = new Function('wx', 'canvas', 'globalThis', 'return (' + fnText + ');')(
-    wx, {}, { __game: fakeGame });
+  const fn = new Function('wx', 'canvas', 'globalThis', 'CONFIG', 'return (' + fnText + ');')(
+    wx, {}, { __game: fakeGame }, { SHARE_IMG: SI });
   fn({ title: '作品', capture: true, kind: 'work', shareBg: { tag: 'work-bg' },
        shareLayout: SI.workLayout, query: 'lv=57&s=tangram7' });
 
   check('作品卡先画用户给的底图', calls.img.length === 1 && calls.img[0][0].tag === 'work-bg', calls.img.length);
-  check('作品卡用纯白盖掉旧示例图案', calls.fill.length === 1 &&
-    calls.fill[0][0] === SI.workLayout.clear.x * 2 &&
-    calls.fill[0][1] === SI.workLayout.clear.y * 2 &&
-    calls.fill[0][2] === SI.workLayout.clear.w * 2 &&
-    calls.fill[0][3] === SI.workLayout.clear.h * 2, calls.fill[0]);
+  check('作品卡用纯白盖掉旧示例图案', calls.fill.some(f =>
+    f[0] === SI.workLayout.clear.x * 2 && f[1] === SI.workLayout.clear.y * 2 &&
+    f[2] === SI.workLayout.clear.w * 2 && f[3] === SI.workLayout.clear.h * 2), calls.fill);
   check('作品卡按当前关把图案画进同一画框（2 倍出图）', calls.puzzle.length === 1 &&
     calls.puzzle[0][0] === SI.workLayout.stage.cx * 2 &&
     calls.puzzle[0][1] === SI.workLayout.stage.cy * 2 &&
     calls.puzzle[0][2] === SI.workLayout.stage.w * 2, calls.puzzle[0]);
   check('走设计作品卡时不画 v0.105 旧程序化卡', calls.oldCard === 0, calls.oldCard);
-  check('作品卡导出临时文件给微信', sent.length === 1 && sent[0].imageUrl === '/tmp/work-card.jpg', sent[0]);
+  check('作品卡用 Canvas.toTempFilePathSync 导出临时文件给微信',
+    calls.exports.length && sent.length === 1 && sent[0].imageUrl === '/tmp/work-card.jpg', sent[0]);
+  check('导出参数按官方 5:4 口径（1000×800 jpg）', calls.exports[0] &&
+    calls.exports[0].destWidth === 1000 && calls.exports[0].destHeight === 800 &&
+    calls.exports[0].fileType === 'jpg', calls.exports[0]);
 
-  calls.oldCard = 0; calls.img.length = 0;
+  calls.oldCard = 0; calls.img.length = 0; calls.exports.length = 0; sent.length = 0;
   fn({ title: '兜底', capture: true });
-  check('底图缺失时退回 v0.105 程序化卡（不退回截屏）', calls.oldCard === 1 && calls.img.length === 0,
-    calls.oldCard);
+  check('非作品 capture 仍走 v0.105 程序化卡（不退回截屏）',
+    calls.oldCard === 1 && calls.img.length === 0 && calls.exports.length === 1,
+    { oldCard: calls.oldCard, exports: calls.exports.length });
 }
 
 /* ================================================================

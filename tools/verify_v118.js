@@ -220,7 +220,8 @@ const pvSrc = read('preview/js/game.js');
     const sent = [];
     const wx = { shareAppMessage(o) { sent.push(o); } };
     const canvas = {};
-    const fn = new Function('wx', 'canvas', 'globalThis', 'return (' + fnText + ');')(wx, canvas, {});
+    const fn = new Function('wx', 'canvas', 'globalThis', 'CONFIG', 'return (' + fnText + ');')(
+      wx, canvas, {}, { SHARE_IMG: {} });
     fn(opt);
     return sent[0] || null;
   }
@@ -249,7 +250,8 @@ const pvSrc = read('preview/js/game.js');
     width: 750, height: 1624,
     toTempFilePath(o2) { o2.success({ tempFilePath: '/tmp/screen.png' }); }
   };
-  const fn2 = new Function('wx', 'canvas', 'globalThis', 'return (' + fnText + ');')(wx2, cv2, {});
+  const fn2 = new Function('wx', 'canvas', 'globalThis', 'CONFIG', 'return (' + fnText + ');')(
+    wx2, cv2, {}, { SHARE_IMG: {} });
   fn2({ title: 't', capture: true, query: 'lv=3&s=tangram4' });
   const o2 = sent2[0] || {};
   check('兜底整屏截图时 query 没丢',
@@ -419,7 +421,8 @@ section('D. 图位：三个槽 + invite 走 imageUrlId');
     createCanvas() { return null; }
   };
   const cv = { width: 750, height: 1624, toTempFilePath(o) { o.success({ tempFilePath: '/tmp/a.png' }); } };
-  const fn = new Function('wx', 'canvas', 'globalThis', 'return (' + fnText + ');')(wx, cv, {});
+  const fn = new Function('wx', 'canvas', 'globalThis', 'CONFIG', 'return (' + fnText + ');')(
+    wx, cv, {}, { SHARE_IMG: {} });
   fn({ title: 't', capture: true, imageUrlId: 'IMG_WORK_01', query: 'lv=2&s=tangram7' });
   const o = sent[0] || {};
   check('作品卡拿到 imageUrl 时图位编号同时在场（平台按 imageUrl 优先，动态卡不被顶掉）',

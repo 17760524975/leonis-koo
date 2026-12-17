@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.140',
+version: 'v0.141',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -451,7 +451,12 @@ work: 'assets/img/share_work.jpg',
 cover: 'assets/img/share_cover.jpg',
 workLayout: {
 clear: { x: 125, y: 38, w: 250, h: 232 },
-stage: { cx: 250, cy: 156, w: 220, h: 190 }
+stage: { cx: 250, cy: 156, w: 220, h: 190 },
+footer: {
+clear: { x: 132, y: 300, w: 236, h: 26 },
+line1: { cx: 250, y: 313, size: 17, color: '#A6764A' },
+line2: { cx: 250, y: 356, size: 27, color: '#5B3A20' }
+}
 }
 },
 ANIM: {

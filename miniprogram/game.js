@@ -1112,12 +1112,21 @@ function boot() {
        * 不再是"整个结算页的截图（面板压着棋盘、图案只露半截）"。
        * v0.140：作品卡改走用户给的底图：先画 800×640 设计稿，白掉旧图案占位区，
        * 再让 core 把**当前这一关**的板件画进同一位置；底部文案保持原图不动。
-       * 底图 / 离屏导出任一环节不可用，才退回 v0.105 的程序化卡，再退回整屏截图。 */
+       * v0.141：真正让作品卡生效 —— 小游戏没有 wx.canvasToTempFilePath，
+       * 正确接口是离屏画布实例的 toTempFilePathSync / toTempFilePath（官方示例）。
+       * 上一版调用了不存在的 wx API → 直接 return false → 玩家看到整屏截图。
+       * 同时把底部「一关四十秒」换成 core.paintShareFooter 写的用时 / 星数。 */
       if (opt.capture) {
         var CARD_W = 500, CARD_H = 400, SS = 2;      // 2 倍出图 = 1000×800，压缩后 ~100KB
+        var workFallback = function () {
+          /* 作品卡导出失败也绝不回整屏截图：至少给用户设计的作品底图。 */
+          var SI = CONFIG.SHARE_IMG || {};
+          if (opt.kind === 'work' && SI.work) doShare(SI.work);
+          else if (!screenShare()) doShare(null);
+        };
         var cardShare = function () {
           var g = globalThis.__game;
-          if (!g || !wx.createCanvas || !wx.canvasToTempFilePath) return false;
+          if (!g || !wx.createCanvas) return false;
           var off, oc;
           try {
             off = wx.createCanvas();
@@ -1126,40 +1135,63 @@ function boot() {
             if (!oc) return false;
             var painted = false;
             var lay = opt.shareLayout;
-            if (opt.kind === 'work' && opt.shareBg && g.paintSharePuzzle &&
-                lay && lay.clear && lay.stage) {
-              try {
-                oc.drawImage(opt.shareBg, 0, 0, CARD_W * SS, CARD_H * SS);
-                var c = lay.clear, s = lay.stage;
+            if (opt.kind === 'work') {
+              /* 底图没预载到也要出卡：白底 + 动态图案 + 动态文案，仍不是截图。 */
+              oc.fillStyle = '#FFFFFF';
+              oc.fillRect(0, 0, CARD_W * SS, CARD_H * SS);
+              if (opt.shareBg) oc.drawImage(opt.shareBg, 0, 0, CARD_W * SS, CARD_H * SS);
+              var c = lay && lay.clear, s = lay && lay.stage;
+              if (c) {
                 oc.fillStyle = '#FFFFFF';
-                oc.fillRect((c.x || 0) * SS, (c.y || 0) * SS, (c.w || 0) * SS, (c.h || 0) * SS);
-                g.paintSharePuzzle(oc, (s.cx || 250) * SS, (s.cy || 156) * SS,
-                  (s.w || 220) * SS, (s.h || 190) * SS, 2.4 * SS);
-                painted = true;
-              } catch (e) { painted = false; }
-            }
-            if (!painted) {
-              if (!g.paintShareCard) return false;
+                oc.fillRect(c.x * SS, c.y * SS, c.w * SS, c.h * SS);
+              }
+              if (g.paintSharePuzzle && s) {
+                g.paintSharePuzzle(oc, s.cx * SS, s.cy * SS, s.w * SS, s.h * SS, 2.4 * SS);
+              }
+              if (g.paintShareFooter && lay && lay.footer) {
+                g.paintShareFooter(oc, lay.footer, opt.shareStats, SS);
+              }
+              painted = true;
+            } else if (g.paintShareCard) {
               g.paintShareCard(oc, CARD_W * SS, CARD_H * SS);
+              painted = true;
             }
+            if (!painted) return false;
           } catch (e) { return false; }
-          try {
-            wx.canvasToTempFilePath({
-              canvas: off,
+          /* 官方小游戏接口：Canvas.toTempFilePathSync / Canvas.toTempFilePath。
+           * 同步导出优先 —— 拿到路径就能立刻调 wx.shareAppMessage，卡片不会掉回截图。 */
+          var exp = function (fileType) {
+            return {
               x: 0, y: 0, width: CARD_W * SS, height: CARD_H * SS,
               destWidth: CARD_W * SS, destHeight: CARD_H * SS,
-              fileType: 'jpg', quality: 0.92,
-              success: function (res) {
+              fileType: fileType, quality: 0.92
+            };
+          };
+          var types = ['jpg', 'png'], ti;
+          for (ti = 0; ti < types.length; ti++) {
+            if (typeof off.toTempFilePathSync !== 'function') break;
+            try {
+              var p = off.toTempFilePathSync(exp(types[ti]));
+              if (p) { doShare(p); return true; }
+            } catch (e) { /* 换 png 再试 */ }
+          }
+          if (typeof off.toTempFilePath === 'function') {
+            try {
+              var eo = exp('jpg');
+              eo.success = function (res) {
                 if (res && res.tempFilePath) doShare(res.tempFilePath);
-                else if (!screenShare()) doShare(null);
-              },
-              fail: function () { if (!screenShare()) doShare(null); }
-            });
-          } catch (e) { return false; }
-          return true;
+                else workFallback();
+              };
+              eo.fail = workFallback;
+              off.toTempFilePath(eo);
+              return true;
+            } catch (e) { /* 落到静态作品底图 */ }
+          }
+          return false;
         };
         if (cardShare()) return;
-        if (screenShare()) return;
+        workFallback();
+        return;
       }
       doShare(null);
     },

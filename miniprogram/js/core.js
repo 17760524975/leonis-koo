@@ -7965,6 +7965,10 @@ title: title, text: title, capture: true,
 kind: 'work',
 shareBg: env.images && env.images.share_work,
 shareLayout: C.SHARE_IMG && C.SHARE_IMG.workLayout,
+shareStats: {
+time: Math.max(0, Math.round((state.result && state.result.time) || 0)),
+stars: Math.max(0, stars | 0)
+},
 query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
 });
 } catch (err) { }
@@ -8025,6 +8029,25 @@ return true;
 }
 function paintSharePuzzle(g, cx, cy, availW, availH, lineW) {
 return drawSharePuzzleAt(g, cx, cy, availW, availH, lineW);
+}
+function paintShareFooter(g, footer, stats, k) {
+if (!g || !footer || !footer.clear || !footer.line1) return false;
+k = k || 1;
+try {
+g.fillStyle = '#FFFFFF';
+g.fillRect(footer.clear.x * k, footer.clear.y * k,
+footer.clear.w * k, footer.clear.h * k);
+var sec = Math.max(0, Math.round((stats && stats.time) || 0));
+var stars = Math.max(0, (stats && stats.stars) | 0);
+var text = '用时 ' + sec + ' 秒  ·  获得 ' + stars + ' 星';
+var line = footer.line1;
+g.fillStyle = line.color || '#A6764A';
+g.font = 'bold ' + Math.round((line.size || 17) * k) + 'px sans-serif';
+g.textAlign = 'center';
+g.textBaseline = 'middle';
+g.fillText(text, (line.cx || 250) * k, (line.y || 313) * k);
+return true;
+} catch (e) { return false; }
 }
 function paintShareCard(g, W, H) {
 W = Math.max(200, Math.round(W || 500));
@@ -9261,6 +9284,7 @@ state: state,
 trimMemory: trimMemory,
 paintShareCard: paintShareCard,
 paintSharePuzzle: paintSharePuzzle,
+paintShareFooter: paintShareFooter,
 bindInvite: bindInvite,
 openSharedLevel: openSharedLevel,
 _debug: { judgeNow: judgeNow, setupLevel: setupLevel, useSet: useSet, win: win,
@@ -9276,7 +9300,7 @@ applySkin: applySkin, grantFreeEnergy: grantFreeEnergy,
 doRevive: doRevive,
 grantWinAdMul: grantWinAdMul,
 paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
-sharePattern: sharePattern,
+paintShareFooter: paintShareFooter, sharePattern: sharePattern,
 reviveLeft: reviveLeft, reviveMax: reviveMax,
 hintAdLeft: hintAdLeft, hintAdMax: hintAdMax,
 tutStageGeo: tutStageGeo, tutDemoIdx: tutDemoIdx,
@@ -9335,7 +9359,7 @@ get saveKey() { return SAVE_KEY; }, buildSet: buildSet,
 get BRAND() { return C.BRAND; },
 petalCount: function () { return state.petalScene ? state.petalScene.petals.length : 0; },
 paintShareCard: paintShareCard, paintSharePuzzle: paintSharePuzzle,
-sharePattern: sharePattern }
+paintShareFooter: paintShareFooter, sharePattern: sharePattern }
 };
 };
 });
