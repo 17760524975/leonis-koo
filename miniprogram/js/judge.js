@@ -574,7 +574,9 @@ if (near > relocMax) relocMax = near;
 }
 res.relocMax = relocMax;
 var relocMinU = this.relocMinU == null ? 0.5 : this.relocMinU;
-var altBaseOk = res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk;
+var altTileMin = this.tileMinAltFrac == null ? (this.tileMinFrac == null ? 0.95 : this.tileMinFrac) : this.tileMinAltFrac;
+var tileOkAlt = tile.min >= altTileMin;
+var altBaseOk = res.outAbs <= inTolAltAbs && tileOkAlt && gridOk && rawAltOk;
 var altReloc = shapeBadN === 0 && altBaseOk && relocMax >= relocMinU;
 res.altReloc = altReloc;
 altMulti = altMulti || altReloc;

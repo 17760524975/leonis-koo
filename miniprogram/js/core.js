@@ -2137,6 +2137,7 @@ FJ.chunkR = pick('chunkR', 5);
 FJ.chunkTol = pick('chunkTol', 0.012);
 FJ.tileTolU = pick('tileTolU', 0.18);
 FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+FJ.tileMinAltFrac = pick('tileMinAltFrac', 0.75);
 FJ.driftTol = pick('slotTolU', 0.22);
 FJ.inTolAlt = pick('inTolAlt', 0.18);
 FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);

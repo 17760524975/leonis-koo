@@ -43,7 +43,10 @@ console.log('v0.138 验收：电脑端进度同步 / 宽屏底图裁剪\n');
 /* ================= 1. 配置与源码 ================= */
 section('1. 版本、三端同步与实现特征');
 {
-  check('config.version = v0.138', CFG.version === 'v0.138', CFG.version);
+  /* v0.139 起版本号继续递增；本脚本只要求 ≥ v0.138，历史特性断言保持不变 */
+  check('config.version ≥ v0.138', /v(\d+)\.(\d+)/.test(CFG.version) && (function () {
+    const m = /v(\d+)\.(\d+)/.exec(CFG.version); return +m[1] > 0 || +m[2] >= 138;
+  })(), CFG.version);
   check('有「本机是否已有真实进度」保护函数',
     /function hasLocalProgress\(\)/.test(CORE_SRC));
   check('全新设备只在满足 !pending && !hasLocalProgress() 时跳过清云端',

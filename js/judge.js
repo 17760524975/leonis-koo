@@ -1016,7 +1016,16 @@
     }
     res.relocMax = relocMax;
     var relocMinU = this.relocMinU == null ? 0.5 : this.relocMinU;
-    var altBaseOk = res.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk;
+    /* v0.139：altReloc 通路的贴边线单独放宽到 tileMinAltFrac（0.75），
+     * 主通路（原地转身判定）仍用 tileMinFrac（0.92），两者互不影响。
+     * 原因：被搬去「另一解空位」的板压不中题库槽位、拿不到 snapOnOverlap 吸附，
+     * 只能靠手放，多块接缝累积后贴边掉到 0.59~0.88；而这盘其余闸门（diff、
+     * 越界、网格、形状、relocMax）全过，本就是合法另一解。
+     * 0.75 的取值实测：v136「另一解再挪偏 0.3u」的贴边 0.667 仍被这道线拦住，
+     * 放到 0.65 才会漏 —— 所以 0.75 只救手摆、不放错拼。见 config.FREE 注释。 */
+    var altTileMin = this.tileMinAltFrac == null ? (this.tileMinFrac == null ? 0.95 : this.tileMinFrac) : this.tileMinAltFrac;
+    var tileOkAlt = tile.min >= altTileMin;
+    var altBaseOk = res.outAbs <= inTolAltAbs && tileOkAlt && gridOk && rawAltOk;
     /* 必须**原朝向**下就已经 0 块不对（shapeBadN===0），不能用 badMin：
      * 整幅转 90/180/270° + 单块错摆 0.25u 的盘，在「转回来」的那个帧里 badMin 也是 0
      *（v0.134 的 110 例），但它原帧 7 块全部朝向不符 —— 那种盘要交给下面的旋转救场

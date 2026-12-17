@@ -3145,6 +3145,9 @@
         FJ.chunkTol = pick('chunkTol', 0.012);
         FJ.tileTolU = pick('tileTolU', 0.18);
         FJ.tileMinFrac = pick('tileMinFrac', 0.95);
+        /* v0.139：altReloc 专属贴边线（被搬去另一解的板吸附不到题库槽位、接缝更大）。
+         * 只放宽另一解通路，主通路原地转身仍用 tileMinFrac。见 config.FREE 注释。 */
+        FJ.tileMinAltFrac = pick('tileMinAltFrac', 0.75);
         /* v0.116：单块漂移闸门（见 judge.js 里 drift 那段注释）。
          * 与判定侧的平移松弛共用同一个半径 —— 两条路的容错必须是同一个数，
          * 否则「松弛能过的主通路拦」会互相打架。 */

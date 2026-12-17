@@ -124,7 +124,10 @@ section('1. 配置与实现');
   const judgeSrc = fs.readFileSync(path.join(ROOT, 'js/judge.js'), 'utf8');
   const coreSrc = fs.readFileSync(path.join(ROOT, 'js/core.js'), 'utf8');
   check('judge.js 有 altReloc 且要求原帧 shapeBadN === 0', /var altReloc = shapeBadN === 0 && altBaseOk && relocMax >= relocMinU/.test(judgeSrc));
-  check('altReloc 只在 altBaseOk（越界/贴边/网格/裸差全过）之后生效', /var altBaseOk = res\.outAbs <= inTolAltAbs && tileOk && gridOk && rawAltOk;/.test(judgeSrc));
+  /* v0.139 起 altReloc 的贴边闸改用专用 tileOkAlt（0.75），主通路 tileOk 不变；
+   * 这里同时接受旧式（tileOk）与新式（tileOkAlt），保留 v0.136 的历史验收语义。 */
+  check('altReloc 只在 altBaseOk（越界/贴边/网格/裸差全过）之后生效',
+    /var altBaseOk = res\.outAbs <= inTolAltAbs && (tileOk|tileOkAlt) && gridOk && rawAltOk;/.test(judgeSrc));
   check('最近同形槽位距离取 G.centroid 逐槽比较（不用 ownDist 指派）', /离「所有同形槽位」/.test(judgeSrc) && /if \(dd < near\) near = dd;/.test(judgeSrc));
   check('core 把 FREE.relocMinU 注入 FreeJudge', /FJ\.relocMinU = pick\('relocMinU', 0\.5\)/.test(coreSrc));
 }
