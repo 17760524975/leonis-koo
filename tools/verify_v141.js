@@ -76,7 +76,7 @@ function makeEnv() {
 }
 
 section('A. 版本与文案版式');
-check('config.version = v0.141', C.version === 'v0.141', C.version);
+check('config.version ≥ v0.141', V(C.version) >= V('v0.141'), C.version);
 const SI = C.SHARE_IMG || {}, F = SI.workLayout && SI.workLayout.footer;
 check('footer 版式存在（clear / line1 / line2 坐标齐全）',
   !!(F && F.clear && F.line1 && F.line2), F);

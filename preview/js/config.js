@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.141',
+version: 'v0.142',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -421,7 +421,10 @@ authLabel: '使用微信昵称头像',
 editLabel: '改昵称',
 card: { w: 496, h: 160, dy: -166, avatarR: 46, gap: 20 },
 authBtn: { w: 420, h: 96, dy: 0 },
-rankAvatarR: 26
+rankAvatarR: 26,
+authRetryMs: 4 * 3600 * 1000,
+rankAuthHint: '用微信头像昵称上榜',
+rankAuthBtn: { w: 250, h: 56 }
 },
 ADS: {
 rewarded: {

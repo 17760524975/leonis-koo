@@ -233,8 +233,12 @@ console.log('\n== 4. 每次点开都强制刷新 ==');
     /function cloudRank\(tab, force\)/.test(CORE) &&
     /var seq = \+\+state\.rankSeq, ck = rankCacheKey\(tab\);/.test(CORE) &&
     !/rankFetchAt && now - state\.rankFetchAt < 600\) return;/.test(CORE));
+  /* v0.142：这段扩成「全服 / 本周榜都重拉当前页签」，旧字面 cloudRank(2,true)
+   * 换成 cloudRank(state.rankTab,true)。两种写法都满足「开着本周榜就立刻重拉」，
+   * 断言只钉语义，不钉字面。 */
   check('上行成功后若开着本周榜 → 立刻重拉一次',
-    /state\.overlay === 'rank' && state\.rankTab === 2[\s\S]{0,160}cloudRank\(2, true\)/.test(CORE));
+    /state\.overlay === 'rank' && state\.rankTab/.test(CORE) &&
+    /cloudRank\((?:2|state\.rankTab), true\)/.test(CORE));
 }
 
 /* ================= 5. 本周榜：真跑云函数 ================= */

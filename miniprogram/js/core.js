@@ -265,6 +265,8 @@ rankScrollMax: 0,
 net: { on: false, ready: false, nick: '', openid: '', syncing: false, ts: 0, err: '' },
 me: { nick: '', avatar: '', src: 'auto', auth: false, err: '', busy: false },
 authShown: false, authBtnRect: null,
+authBackToRank: false,
+rankProfileDirty: false,
 rankList: null,
 rankErr: '',
 rankLoading: false,
@@ -683,8 +685,21 @@ state.dirty = true;
 state.save.profile = { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth };
 if (push === false) return true;
 if (push === 'local') writeLocal();
-else { persist(); cloudPush(true); }
+else {
+state.rankProfileDirty = true;
+invalidateRankCaches();
+persist(); cloudPush(true);
+}
 return true;
+}
+function invalidateRankCaches() {
+for (var k in state.rankCache) {
+if (Object.prototype.hasOwnProperty.call(state.rankCache, k)) delete state.rankCache[k];
+}
+try {
+var storeKey = (C.RANK && C.RANK.cacheKey) || 'tangram_rank_cache_v1';
+rawSet(storeKey, '{}');
+} catch (e) {}
 }
 function profileStateText() {
 if (!profileOn()) return '';
@@ -731,7 +746,11 @@ syncProfileButton();
 return;
 }
 applyProfile(p);
-if (state.me.auth && state.overlay === 'auth') { state.overlay = null; hideProfileButton(); }
+if (state.me.auth && state.overlay === 'auth') {
+state.overlay = state.authBackToRank ? 'rank' : null;
+state.authBackToRank = false;
+hideProfileButton();
+}
 toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
 syncProfileButton();
 });
@@ -959,10 +978,13 @@ state.net.err = '';
 state.net.ts = Date.now();
 if (res && res.me) state.rankMe = res.me;
 if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
-if (state.overlay === 'rank' && state.rankTab === 2) {
-delete state.rankCache[rankCacheKey(2)];
-cloudRank(2, true);
+if (state.overlay === 'rank' && state.rankTab !== 1 &&
+(state.rankTab === 2 || state.rankProfileDirty)) {
+if (state.rankProfileDirty) state.rankInflight = null;
+delete state.rankCache[rankCacheKey(state.rankTab)];
+cloudRank(state.rankTab, true);
 }
+if (state.rankProfileDirty) state.rankProfileDirty = false;
 if (sent.length) {
 var done = null;
 if (res && res.weekApplied) {
@@ -3169,7 +3191,14 @@ break;
 }
 case 'settings': state.overlay = 'settings'; break;
 case 'close_settings': state.overlay = null; hideProfileButton(); break;
-case 'auth_ok': requestProfile(); break;
+case 'auth_ok': state.authBackToRank = false; requestProfile(); break;
+case 'rank_auth':
+state.authBackToRank = true;
+state.overlay = 'auth';
+state.authBtnRect = null;
+state.dirty = true;
+requestProfile();
+break;
 case 'auth_skip': closeAuthPrompt(true); break;
 case 'toggle_sfx':
 state.settingsFx = !state.settingsFx;
@@ -7773,6 +7802,16 @@ starTierKey(d.mine.v, tab), COL.starOn);
 text(vTxt, vRight, bCy + 1, vSize, mInk || valInk, 'right', '700');
 text(rankCardHint(d, tab), x0 + (MR.hintX == null ? 24 : MR.hintX),
 cy + (MR.hintDy == null ? 30 : MR.hintDy), MR.hintSize || 18, sub, 'left');
+if (tab !== 1 && !state.me.auth && profileCanAuth() && C.PLAYER.rankAuthHint) {
+var ah = C.PLAYER.rankAuthBtn || {}, aw = ah.w || 250, abh = ah.h || 56;
+var ax = x0 + w - (MR.valRight || 24) - aw, ay = cy + (MR.hintDy == null ? 30 : MR.hintDy);
+text(C.PLAYER.rankAuthHint, ax + aw, ay, MR.hintSize || 18, COL.gold, 'right', '700');
+ctx.save();
+ctx.fillStyle = hexA(COL.gold || '#FFB93D', 0.55);
+ctx.fillRect(ax + aw - 190, ay + 13, 190, 1.5);
+ctx.restore();
+addHit(ax + aw - abh, ay - abh / 2, abh + 20, abh, 'rank_auth');
+}
 }
 function rankCardHint(d, tab) {
 var rows = (C.RANK.list && C.RANK.list.rows) || 4;
@@ -8160,10 +8199,10 @@ addHit(sx + sw / 2, y, sw + 40, 88, rows[i].id);
 }
 sheetClose(cy + CH / 2 - 56, 'close_settings');
 }
-var AUTH_RETRY_MS = 7 * 24 * 3600 * 1000;
-function wantAuthPrompt() {
+var AUTH_RETRY_MS = (C.PLAYER && C.PLAYER.authRetryMs) || 4 * 3600 * 1000;
+function wantAuthPrompt(force) {
 if (!profileCanAuth() || state.me.auth) return false;
-if (state.authShown) return false;
+if (state.authShown && !force) return false;
 var skipAt = state.save.authSkipAt || 0;
 return !(skipAt && (Date.now() - skipAt) < AUTH_RETRY_MS);
 }
@@ -8174,7 +8213,10 @@ state.overlay = 'auth';
 }
 function closeAuthPrompt(skipDays) {
 if (skipDays) { state.save.authSkipAt = Date.now(); persist(); }
-if (state.overlay === 'auth') state.overlay = null;
+if (state.overlay === 'auth') {
+state.overlay = state.authBackToRank ? 'rank' : null;
+state.authBackToRank = false;
+}
 hideProfileButton();
 }
 function renderAuth() {
@@ -9196,7 +9238,9 @@ if (profileOn() && PROFILE.onChange) {
 PROFILE.onChange(function (p) {
 applyProfile(p);
 if (state.me.auth && state.overlay === 'auth') {
-state.overlay = null; hideProfileButton(); toast('已使用微信昵称头像');
+state.overlay = state.authBackToRank ? 'rank' : null;
+state.authBackToRank = false;
+hideProfileButton(); toast('已使用微信昵称头像');
 }
 syncProfileButton();
 });
@@ -9347,6 +9391,7 @@ openLevel: openLevel, isTutLevel: isTutLevel,
 runJudge: runJudge,
 mergeSave: mergeSave, collectCloud: collectCloud,
 meNick: meNick, applyProfile: applyProfile, profileStateText: profileStateText,
+invalidateRankCaches: invalidateRankCaches,
 requestProfile: requestProfile, renameProfile: renameProfile,
 syncProfileButton: syncProfileButton, hideProfileButton: hideProfileButton,
 profileCanAuth: profileCanAuth, drawAvatar: drawAvatar,

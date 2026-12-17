@@ -397,6 +397,11 @@
       /* v0.90：进主页的微信授权浮层 —— authShown 保证本次启动只问一次，
        * authBtnRect 是画布上那枚「使用微信昵称头像」的矩形（原生按钮按它定位）。 */
       authShown: false, authBtnRect: null,
+      /* v0.142：从排行榜「我的名次」卡就地拉起授权时，成功后回榜单而不是主页。 */
+      authBackToRank: false,
+      /* v0.142：玩家刚授权 / 改名 —— 上行成功后据此立刻重拉当前云榜，
+       * 让「我」这行从「巧手XXXX + 首字头像」换成真实昵称头像。 */
+      rankProfileDirty: false,
       rankList: null,         // null=未拉取；{list,me,nextResetAt,weekKey}=云榜结果（只放「当前页签」那一份）
       rankErr: '',
       rankLoading: false,
@@ -1045,8 +1050,27 @@
       state.save.profile = { nick: meNick(), avatar: meAvatarUrl(), src: state.me.src, auth: !!state.me.auth };
       if (push === false) return true;                  // 纯内存
       if (push === 'local') writeLocal();
-      else { persist(); cloudPush(true); }              // 玩家改完名立刻上行，不等 3.5s 节流
+      else {
+        /* v0.142：玩家主动授权 / 改名 —— 榜单里那一行还是旧化名，
+         * 先作废三榜缓存，上行成功后 doCloudPush 会重拉当前页签立刻换真名真头像。 */
+        state.rankProfileDirty = true;
+        invalidateRankCaches();
+        persist(); cloudPush(true);                     // 立刻上行，不等 3.5s 节流
+      }
       return true;
+    }
+
+    /* v0.142：作废内存里三份榜单缓存。
+     * 只删内存 + 落盘副本 —— 下次 selectRankTab 会重新拉；不能只删当前页签，
+     * 因为玩家授权后可能切到别的榜，那份缓存同样带着旧化名。 */
+    function invalidateRankCaches() {
+      for (var k in state.rankCache) {
+        if (Object.prototype.hasOwnProperty.call(state.rankCache, k)) delete state.rankCache[k];
+      }
+      try {
+        var storeKey = (C.RANK && C.RANK.cacheKey) || 'tangram_rank_cache_v1';
+        rawSet(storeKey, '{}');
+      } catch (e) {}
     }
 
     /* 设置页那行小字：只在「有事要说」时才给一句话。
@@ -1104,8 +1128,14 @@
           return;
         }
         applyProfile(p);
-        /* v0.90：授权成功了就把浮层收掉，别让玩家还盯着那张卡 */
-        if (state.me.auth && state.overlay === 'auth') { state.overlay = null; hideProfileButton(); }
+        /* v0.90：授权成功了就把浮层收掉，别让玩家还盯着那张卡
+         * v0.142：从榜单就地授权入口进来的，成功后回榜单（上行回调会重拉当前榜），
+         * 玩家当场就能看到「巧手XXXX」换成真实昵称头像。 */
+        if (state.me.auth && state.overlay === 'auth') {
+          state.overlay = state.authBackToRank ? 'rank' : null;
+          state.authBackToRank = false;
+          hideProfileButton();
+        }
         toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
         syncProfileButton();
       });
@@ -1417,11 +1447,19 @@
         if (res && res.me) state.rankMe = res.me;
         if (res && res.weekResetAt) state.rankMeta.nextResetAt = res.weekResetAt;
         /* v0.123：刚通行完、云函数已经把这个人的周星记下了 —— 如果此刻正开着
-         * 本周榜，直接作废缓存重拉一次，玩家不用退出去再点进来才看到自己上榜。 */
-        if (state.overlay === 'rank' && state.rankTab === 2) {
-          delete state.rankCache[rankCacheKey(2)];
-          cloudRank(2, true);
+         * 本周榜，直接作废缓存重拉一次，玩家不用退出去再点进来才看到自己上榜。
+         * v0.142：授权 / 改名上行成功后（rankProfileDirty），全服榜 / 本周榜都重拉，
+         * 让「我」这一行立刻换成真实昵称头像 —— 这正是用户反馈的「榜上还是巧手号」。 */
+        if (state.overlay === 'rank' && state.rankTab !== 1 &&
+            (state.rankTab === 2 || state.rankProfileDirty)) {
+          /* v0.142：授权改资料是一次「必须真拉」的新数据。清掉 800ms 在途标记，
+           * 否则紧跟着 openRank 的那条在途请求会把这次重拉合流吞掉 —— 表现就是
+           * 授权成功后榜单仍停在旧化名，要退出再点才刷新。 */
+          if (state.rankProfileDirty) state.rankInflight = null;
+          delete state.rankCache[rankCacheKey(state.rankTab)];
+          cloudRank(state.rankTab, true);
         }
+        if (state.rankProfileDirty) state.rankProfileDirty = false;
         if (sent.length) {
           /* v0.107：按云函数**回执**清理。原来无脑按引用删掉 sent 里全部事件，
            * 云函数只要有一条没写进去（集合权限 / 跨周拒绝），那条就永久丢了 ——
@@ -4650,7 +4688,16 @@
         case 'settings': state.overlay = 'settings'; break;
         case 'close_settings': state.overlay = null; hideProfileButton(); break;
         /* v0.90 进主页的微信授权浮层（原「设置页资料按钮」已下线） */
-        case 'auth_ok': requestProfile(); break;
+        case 'auth_ok': state.authBackToRank = false; requestProfile(); break;
+        /* v0.142：排行榜「我的名次」卡上的就地授权 —— 玩家在榜上看到自己是化名，
+         * 就地拉起同一个授权浮层（原生按钮只有 overlay='auth' 才会显示），成功后回榜单。 */
+        case 'rank_auth':
+          state.authBackToRank = true;
+          state.overlay = 'auth';
+          state.authBtnRect = null;     // 等 renderAuth 重算矩形后再放原生按钮
+          state.dirty = true;
+          requestProfile();
+          break;
         case 'auth_skip': closeAuthPrompt(true); break;
         case 'toggle_sfx':
           state.settingsFx = !state.settingsFx;
@@ -10804,6 +10851,23 @@
       /* 第二行：名次说明 */
       text(rankCardHint(d, tab), x0 + (MR.hintX == null ? 24 : MR.hintX),
         cy + (MR.hintDy == null ? 30 : MR.hintDy), MR.hintSize || 18, sub, 'left');
+
+      /* v0.142：未授权就位显示「用微信头像昵称上榜」入口。
+       * 用户 12/17 反馈榜上一片「巧手XXXX + 首字头像」—— 根因是微信 2022 起不让
+       * 静默读头像昵称，唯有玩家主动点原生按钮授权。玩家正是在榜上看到自己化名时
+       * 最有动机授权，所以把入口放到这张常驻卡的空位（榜单右侧被星数占，这里放不下
+       * 大按钮，做成一行带下划线的金色文字 + 热区，点它拉起授权浮层）。 */
+      if (tab !== 1 && !state.me.auth && profileCanAuth() && C.PLAYER.rankAuthHint) {
+        var ah = C.PLAYER.rankAuthBtn || {}, aw = ah.w || 250, abh = ah.h || 56;
+        var ax = x0 + w - (MR.valRight || 24) - aw, ay = cy + (MR.hintDy == null ? 30 : MR.hintDy);
+        text(C.PLAYER.rankAuthHint, ax + aw, ay, MR.hintSize || 18, COL.gold, 'right', '700');
+        /* 下划线交代「可点」，避免被读成又一句说明 */
+        ctx.save();
+        ctx.fillStyle = hexA(COL.gold || '#FFB93D', 0.55);
+        ctx.fillRect(ax + aw - 190, ay + 13, 190, 1.5);
+        ctx.restore();
+        addHit(ax + aw - abh, ay - abh / 2, abh + 20, abh, 'rank_auth');
+      }
     }
     function rankCardHint(d, tab) {
       var rows = (C.RANK.list && C.RANK.list.rows) || 4;
@@ -11392,13 +11456,18 @@
      * 拿不到静默资料，唯一入口是 wx.createUserInfoButton —— 必须玩家亲手点那枚
      * 原生按钮才会弹授权，画布手势、启动代码都不算。所以这里的做法是：
      * 进主页 → 弹一张极简卡片，把原生授权按钮摆在卡片中间当作主操作。
-     * 玩家点了就拿到昵称头像，点「以后再说」则 7 天后才会再问一次
-     * （authSkipAt 存进存档，避免每次启动都堵在脸上）。 */
-    var AUTH_RETRY_MS = 7 * 24 * 3600 * 1000;
+     * 玩家点了就拿到昵称头像，点「以后再说」则过一段时间才会再问一次
+     * （authSkipAt 存进存档，避免每次启动都堵在脸上）。
+     *
+     * v0.142：冷却从写死的 7 天改成配置值（默认 4 小时）。旧版 7 天太长 ——
+     * 玩家随手点一次「以后再说」，接下来一整周都顶着「巧手XXXX + 首字头像」
+     * 出现在全服榜 / 本周榜上，这正是用户 12/17 说的「很多系统默认头像昵称」。
+     * 另外榜单「我的名次」卡上新增就地授权入口（force 参数绕过本次启动限次）。 */
+    var AUTH_RETRY_MS = (C.PLAYER && C.PLAYER.authRetryMs) || 4 * 3600 * 1000;
 
-    function wantAuthPrompt() {
+    function wantAuthPrompt(force) {
       if (!profileCanAuth() || state.me.auth) return false;
-      if (state.authShown) return false;               // 本次启动只问一次
+      if (state.authShown && !force) return false;     // 本次启动只问一次（榜单就地入口可绕过）
       var skipAt = state.save.authSkipAt || 0;
       return !(skipAt && (Date.now() - skipAt) < AUTH_RETRY_MS);
     }
@@ -11409,7 +11478,10 @@
     }
     function closeAuthPrompt(skipDays) {
       if (skipDays) { state.save.authSkipAt = Date.now(); persist(); }
-      if (state.overlay === 'auth') state.overlay = null;
+      if (state.overlay === 'auth') {
+        state.overlay = state.authBackToRank ? 'rank' : null;
+        state.authBackToRank = false;
+      }
       hideProfileButton();
     }
 
@@ -12829,8 +12901,11 @@
          * v0.90：原生授权按钮点成功后也走这条路 —— 授权到手就把授权浮层收掉。 */
         PROFILE.onChange(function (p) {
           applyProfile(p);
+          /* v0.142：原生授权按钮点成功后走这条 —— 从榜单进来就回榜单，否则回主页 */
           if (state.me.auth && state.overlay === 'auth') {
-            state.overlay = null; hideProfileButton(); toast('已使用微信昵称头像');
+            state.overlay = state.authBackToRank ? 'rank' : null;
+            state.authBackToRank = false;
+            hideProfileButton(); toast('已使用微信昵称头像');
           }
           syncProfileButton();
         });
@@ -13067,6 +13142,8 @@
         mergeSave: mergeSave, collectCloud: collectCloud,
         /* v0.14：玩家资料 —— 供 verify_v14 直接驱动（授权 / 改名 / 云端覆盖） */
         meNick: meNick, applyProfile: applyProfile, profileStateText: profileStateText,
+        /* v0.142：缓存作废函数直接给验收脚本，断言「授权后三榜缓存清空」 */
+        invalidateRankCaches: invalidateRankCaches,
         requestProfile: requestProfile, renameProfile: renameProfile,
         syncProfileButton: syncProfileButton, hideProfileButton: hideProfileButton,
         profileCanAuth: profileCanAuth, drawAvatar: drawAvatar,
