@@ -192,7 +192,7 @@ check('分享前先向云端要我的邀请码（v0.111 真邀请）',
   ivMock.calls.indexOf('code') >= 0, ivMock.calls.join(','));
 check('分享内容带上邀请码', shared[0] && shared[0].invite === ivMock.code,
   JSON.stringify(shared[0] || null));
-check('toast 说明「通关 4 关后计入」', !!S.toast && /通关 4 关后计入/.test(S.toast.text),
+check('分享不再弹「通关 4 关后计入」', !(S.toast && /通关 4 关后计入/.test(S.toast.text || '')),
   S.toast && S.toast.text);
 S.inviteCd = 0; D.doInviteShare();
 S.inviteCd = 0; D.doInviteShare();

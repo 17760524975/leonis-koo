@@ -1087,13 +1087,17 @@
       return '';
     }
 
-    /* 设计坐标 → CSS px（原生按钮只认屏幕像素） */
+    /* 设计坐标 → CSS px（原生按钮只认屏幕像素）。
+     * v0.145：授权浮层在宽屏下会整体缩放，原生按钮要按同一变换定位，
+     * 否则画布按钮变大了、微信那颗真按钮还留在旧位置。 */
     function cssRect(cx, cy, w, h) {
+      var p = uiPoint(cx, cy);
+      var u = uiScale();
       return {
-        left: view.ox + (cx - w / 2) * view.scale,
-        top: view.oy + (cy - h / 2) * view.scale,
-        width: w * view.scale,
-        height: h * view.scale
+        left: view.ox + (p[0] - w * u / 2) * view.scale,
+        top: view.oy + (p[1] - h * u / 2) * view.scale,
+        width: w * u * view.scale,
+        height: h * u * view.scale
       };
     }
     /* 只有「授权浮层开着 + 还没授权 + 平台支持授权」时才需要这个原生按钮。
@@ -1136,7 +1140,6 @@
           state.authBackToRank = false;
           hideProfileButton();
         }
-        toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
         syncProfileButton();
       });
     }
@@ -1148,7 +1151,6 @@
         var n = String(nick).replace(/[\r\n\t]/g, ' ').trim().slice(0, C.PLAYER.nickMax);
         if (!n || n === state.me.nick) return;
         applyProfile({ nick: n, avatar: state.me.avatar, src: 'custom', auth: !!state.me.auth });
-        toast('昵称已改为「' + n + '」');
         syncProfileButton();
       });
     }
@@ -1814,8 +1816,12 @@
            * 一直被「我的名次」卡盖着 —— 那一截行永远是半截的，现在裁剪在视口里。
            * v0.127：card 额外告诉子域「视口下面还有一张卡要你画」（我的名次 + 奖牌） */
           w: L.w, h: V.h, card: friendCardH(), k: box.k, scrollY: 0, pad: PAD,
-          /* v0.135：目标矩形的整数设备像素宽高（子域照它开画布，主域照它 1:1 贴） */
+          /* v0.135：目标矩形的整数设备像素宽高。子域可再按 ss 超采样开更大的画布，
+           * 主域仍贴回同一块矩形（见 renderFriendRank 的缩小分支）。 */
           pw: box.dw, ph: box.dh,
+          /* 好友榜是一次 canvas→canvas 合成，1:1 也逃不掉纹理过滤；
+           * 子域超采样后由主域高质量缩小，文字 / 头像才和另两榜一样实。 */
+          ss: (C.RANK.friend && C.RANK.friend.ss) || 1,
           /* v0.120：force = 右上角 ↻，要求子域跳过 1.5s 冷却重拉 */
           reload: !!force,
           /* v0.47：把当前皮肤的一小组配色一起送进开放数据域。
@@ -1905,7 +1911,6 @@
           s.energyTs = s.energyTs + gained * E.energyRecoverSec * 1000;
           if (s.energy >= s.energyMax) s.energyTs = now;
           persist();
-          if (!silent) toast('体力 +' + gained);
         }
       } else {
         s.energyTs = now;   // 满体力时把恢复起点滚到当前，避免溢出后一次爆补
@@ -1918,7 +1923,6 @@
       var s = state.save; if (!s) return;
       s.coin = Math.max(0, (s.coin || 0) + n);
       persist();
-      if (why && n) toast(why + (n > 0 ? ' +' : ' ') + n + ' 巧币');
     }
     /* overflow=true：允许超过上限（看视频 / 在线奖励这类"白给的"）。
      * v0.31：看视频一次 +20，而上限只有 16 —— 若照旧封顶，4 点会被吞掉，
@@ -1930,7 +1934,6 @@
       if (was >= s.energyMax) s.energyTs = Date.now();
       persist();
       var got = s.energy - was;
-      if (why) toast(got > 0 ? (why + ' +' + got + ' 体力') : '体力已满');
     }
     /* 进关扣 energyCostLevel 点体力（v0.7 起为 2）；不足返回 false（由调用方弹「体力不足」） */
     function spendEnergy() {
@@ -2102,13 +2105,12 @@
         }
         /* v0.51：这里同样改成「目标槽位有没有被填上」，而不是「那块板有没有落位」。 */
         if (hst0 && !slotCovered(hst0)) {
-          toast('这一步已经标出来了，先把它放上去');
           return false;
         }
       }
       /* v0.70：白纸模式的「下一步」由 pickFreeHintPiece 选（跳过已查过的板），
        * 不能继续走托盘模式的 pickHintPiece —— 后者每次都指同一块没放上的槽。 */
-      if (!(state.free ? pickFreeHintPiece() : pickHintPiece())) { toast('这一关已经拼好啦'); return false; }
+      if (!(state.free ? pickFreeHintPiece() : pickHintPiece())) return false;
       return true;
     }
 
@@ -2382,11 +2384,9 @@
       /* v0.100：提示面板的「免费一次」也只有 1 次 —— 用完按钮就置灰，
        * 这里再拦一道，防止旧热区/连点绕过 UI。 */
       if (kind === 'hint' && hintAdLeft() <= 0) {
-        toast('本关看视频换提示的机会已用完');
         return;
       }
       if (AD_LV_KINDS[kind] && adLvLeft() <= 0) {
-        toast('本关看视频次数已用完（最多 ' + adLvLimit() + ' 次）');
         return;
       }
       env.audio.play('sfx_tap');
@@ -2515,7 +2515,6 @@
       state.running = true;
       state.ended = false;    // v0.131：复活 = 这一局接着打，续玩快照照常写
       env.audio.play('sfx_snap');
-      toast(byAd ? '复活成功' : ('复活成功 -' + E.coinRevive + ' 巧币'));
       setLevelScene();
     }
     /* v0.23：结算页「看视频 ×5」—— 只作用于**本次**通关奖励。
@@ -2541,7 +2540,6 @@
        *         不走 resT 那套走字 —— 那是"从 0 数上来"，翻倍要的是"从 N 涨到 10N"。 */
       state.mulFx = { t: 0, from: r.gain, to: r.gain * mul };
       env.audio.play('sfx_mul');
-      toast('+' + r.gain + ' → +' + (r.gain * mul) + ' 巧币');
     }
     function giveUp() {
       state.overlay = null;
@@ -2650,9 +2648,6 @@
         if (err) { toast('邀请链接无效：' + ((err && err.msg) || '未知原因')); return; }
         state.inviteBy = (r && r.inviter) || '';
         state.dirty = true;
-        toast(state.inviteBy
-          ? ('已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + (C.INVITE.needCleared || 4) + ' 关后计入')
-          : '邀请已生效');
         maybeReportInvite();
       });
     }
@@ -2725,9 +2720,6 @@
             });
           } catch (e) {}
         }
-        toast(code
-          ? ('邀请已发出 · 好友通关 ' + (V.needCleared || 4) + ' 关后计入')
-          : '邀请已发出');
       };
       /* 先拿到「我的码」再分享 —— 没有码的分享链接对方绑不上，等于白发 */
       if (INVITE && INVITE.code) {
@@ -3016,8 +3008,6 @@
       }
       setupLevel(idx, r ? { resume: r } : null);
       go('play');
-      /* v0.26：续玩时给一句提示 —— 否则玩家看到"时间不满 + 板上有块"会以为界面出错 */
-      if (r) toast('继续上次进度');
       return true;
     }
 
@@ -3196,7 +3186,9 @@
         FJ.driftTol = pick('slotTolU', 0.22);
         FJ.inTolAlt = pick('inTolAlt', 0.18);
         /* v0.101：「另一解」通路的越界门槛改用整幅口径（见 judge.js 里 _outside 的注释）。 */
-        FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);
+        FJ.inTolAltAbs = pick('inTolAltAbs', 0.08);
+        /* v0.143：翻面互补解专用越界线（两块梯形对调翻面，接缝手放留缝更大）。 */
+        FJ.inTolAltAbsMirror = pick('inTolAltAbsMirror', 0.12);
         /* v0.101：网格闸 —— 另一解通路只接受 45° 量化过的角度（见 judge.js 里 _gridDev）。 */
         FJ.gridTolDeg = pick('gridTolDeg', 1.5);
         /* v0.91：「原地转身」闸门 —— 关掉「严丝合缝」通路对原地转的放行。 */
@@ -3418,7 +3410,6 @@
      * 只关本次的话：当关继续玩不受影响；退出重进（仍未通关）还会教一次，这不算打扰。 */
     function tutSkip() {
       state.tut = null;
-      toast('已跳过教学');
     }
 
     function piecePoly(p) {
@@ -3575,7 +3566,6 @@
         win();
         return;
       }
-      if (fitN === DS.pieceOrder.length - 1) flashMsg('还差一点点');
     }
 
     /* ================= v0.66 白纸模式：停手自动判定 =================
@@ -3614,10 +3604,10 @@
     function failText(r) {
       var order = DS.pieceOrder;
       switch (r.code) {
+        /* 用户点名删掉这两句：板还在摊放区本来就没什么可判的，静默即可 */
         case 'NOT_STARTED':
-          return '把下面的板拖上来拼';
         case 'SPREAD':
-          return '还有 ' + r.isolated.length + ' 块没动，先挪到上面去';
+          return '';
         case 'OVERLAP':
           return '有两块叠在一起了';
         case 'ROTATED':
@@ -3797,7 +3787,9 @@
       }
       /* v0.108：「只差最后一步」不再覆盖真实失败原因。玩家拼错时看到的是
        * 具体哪块不对/还差多少，而不是一句可能与画面不符的鼓励。 */
-      flashMsg(failText(r) + (pen > 0 ? '  -' + pen + 's' : ''));
+      var failWord = failText(r);
+      if (failWord) flashMsg(failWord + (pen > 0 ? '  -' + pen + 's' : ''));
+      else { state.msg = ''; state.msgT = 0; }
       env.audio.play('sfx_fail');
       if (state.timeLeft <= 0) failLevel();
     }
@@ -4417,12 +4409,21 @@
        * 一个效果。资源没加载完就忽略（别让玩家以为点坏了），加载完了立刻进主页，
        * 不用等 holdMs。同时这一下触摸顺带完成了音频解锁，进主页就真有声。 */
       if (state.page === 'boot') { bootTap(); return; }
-      if (state.overlay) { handleOverlayDown(x, y); return; }
+      if (state.overlay) {
+        /* v0.145：浮层绘制套了 uiScale，命中要反算回未缩放的设计坐标 */
+        var q0 = fromUiPoint(x, y);
+        handleOverlayDown(q0[0], q0[1]);
+        return;
+      }
       if (state.page === 'home' || state.page === 'levels') { handlePageDown(x, y); return; }
       if (state.page === 'play') handlePlayDown(x, y);
     }
     function onMove(x, y) {
       if (!state.activePointer) return;
+      if (state.overlay) {
+        var qm = fromUiPoint(x, y);
+        x = qm[0]; y = qm[1];
+      }
       /* v0.42：列表滑动（邀请面板）。位移超过 10px 才认作「滑」，之前仍算点击，
        * 这样手指略抖也不会把按钮点丢。滑动一旦成立，立刻取消待触发的按钮。 */
       if (state.scrollDrag) {
@@ -4526,6 +4527,10 @@
     }
     function onUp(x, y) {
       if (!state.activePointer) return;
+      if (state.overlay) {
+        var qu = fromUiPoint(x, y);
+        x = qu[0]; y = qu[1];
+      }
       state.activePointer = false;
       /* v0.42：滑动松手 —— 拖动过就不算点击（press 已在 move 阶段清掉） */
       var scr0 = state.scrollDrag;
@@ -4905,7 +4910,7 @@
     function useHint() {
       if (state.page !== 'play' || state.win) return false;
       var pid = state.free ? pickFreeHintPiece() : pickHintPiece();
-      if (!pid) { toast('这一关已经拼好啦'); return false; }
+      if (!pid) return false;
       state.hintLv++;                  // 只做计数（统计/日志），不再限制次数
       state.hintPaid++;
       if (!state.hintUsed) {
@@ -4928,7 +4933,7 @@
       state.hint = { id: pid, t: 0 };  // 没有 until：常驻到这一块放对
       state.overlay = null;
       env.audio.play('sfx_snap');
-      toast('已标出下一步：圈起来的那块，放到虚线处');
+      toast('已标出下一块的位置，照着摆就行');
       return true;
     }
 
@@ -5289,7 +5294,6 @@
            * 托盘模式（旧教学）仍按「三步做完就收」，它的指令是逐块指路的，指完自然结束。 */
           if (!tstep && tutReady && !state.free) {
             state.tut = null;
-            toast('教学完成，剩下的自己来');
           }
         }
       }
@@ -10709,13 +10713,18 @@
      * 仍然比在设计坐标系里贴更准。 */
     function friendBlit() {
       var V = rankView(), PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-      var dpr = view.dpr || 1, s = view.scale || 1, k = dpr * s;
+      var dpr = view.dpr || 1, s = view.scale || 1;
+      /* v0.145：宽屏下排行榜浮层整体放大，贴图框必须用同一变换；
+       * 子域按新的整数设备像素开画布，主域仍按 1:1 贴回，不会二次采样。 */
+      var u = uiScale(), k = dpr * s * u;
       var w = V.w + PADF, h = V.h + friendCardH();
+      var a = uiPoint(V.x - PADF, V.y), b = uiPoint(V.x - PADF + w, V.y + h);
       return {
-        dx: Math.round((view.ox + (V.x - PADF) * s) * dpr),
-        dy: Math.round((view.oy + V.y * s) * dpr),
-        dw: Math.round(w * k), dh: Math.round(h * k),
-        w: w, h: h, k: k
+        dx: Math.round((view.ox + a[0] * s) * dpr),
+        dy: Math.round((view.oy + a[1] * s) * dpr),
+        dw: Math.round((b[0] - a[0]) * s * dpr),
+        dh: Math.round((b[1] - a[1]) * s * dpr),
+        w: w * u, h: h * u, k: k
       };
     }
     function renderFriendRank(d, ry) {
@@ -10733,10 +10742,13 @@
         /* 贴图一律在设备像素坐标系里做（frame() 设的是设计坐标变换） */
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         if (iw > 0 && ih > 0 && Math.abs(iw - box.dw) <= 1 && Math.abs(ih - box.dh) <= 1) {
-          /* 1:1：不做重采样，这是「清晰」的关键 */
+          /* 画布就是目标尺寸：原样贴，不再多一次采样。平台拒绝改画布尺寸时走这条。 */
           try { ctx.imageSmoothingEnabled = false; } catch (e1) {}
           try { ctx.drawImage(img, box.dx, box.dy, iw, ih); } catch (e2) {}
         } else {
+          /* 正常路径：子域按 RANK.friend.ss 超采样开画布，这里高质量缩小回
+           * 同一块设备像素矩形。多出来的采样点正好抵消 canvas→canvas 那次过滤，
+           * 是好友榜文字 / 头像和另两榜一样清晰的关键。 */
           try { ctx.imageSmoothingEnabled = true; } catch (e3) {}
           try { ctx.imageSmoothingQuality = 'high'; } catch (e4) {}
           try { ctx.drawImage(img, box.dx, box.dy, box.dw, box.dh); } catch (e5) {}
@@ -11174,7 +11186,6 @@
           });
         } catch (err) { /* 静默 */ }
       }
-      toast('已唤起分享');
     }
 
     /* ==================== v0.140 分享图案：任意画布 / 任意画框 ====================
@@ -11590,11 +11601,13 @@
       var q = state.qhint || {};
       var fres = state.fres;
       var CW = 600, CH = 880;
-      var cx = (C.DESIGN.w - CW) / 2, cy = 316;
+      /* v0.145：旧值 316 是按 1624 高写死的，细长屏一变高卡片就偏上。
+       * 现在和其他弹层一样按当前 DH() 居中，窄屏/桌面都不再顶偏。 */
+      var cx = (C.DESIGN.w - CW) / 2, cy = Math.max(0, DH() / 2 - CH / 2);
 
       ctx.save();
       ctx.fillStyle = 'rgba(44,32,22,0.66)';
-      ctx.fillRect(0, 0, C.DESIGN.w, C.DESIGN.h);
+      ctx.fillRect(0, 0, C.DESIGN.w, DH());
       ctx.restore();
 
       ctx.save();
@@ -11670,7 +11683,7 @@
       var y = top + 330;
 
       text('帮你看下一步', C.DESIGN.w / 2, top + 168, 38, COL.text, 'center', '700');
-      text('圈起来的那块，放到金色虚线处 · 放对前一直亮着', C.DESIGN.w / 2, top + 224, 24, COL.textSub, 'center');
+      text('用后会直接在题板上标出下一块的位置，照着摆就行', C.DESIGN.w / 2, top + 224, 24, COL.textSub, 'center');
 
       /* 主按钮跟着「现在真能用的那条路」走：有道具就高亮道具，
        * 没道具但巧币够就高亮巧币；两样都没有时只留视频按钮发光。 */
@@ -12694,6 +12707,34 @@
       ctx.restore();
     }
 
+    /* v0.144：宽屏 letterbox 的背景延伸。
+     * v0.138 把整帧裁死在 [0,750]，侧边只剩纯底色，电脑端三页都看到两条空边。
+     * 这里在裁剪之前，先用当前页的底图按「整块可视区」画一遍：设计框内的部分
+     * 随后会被 render() 的标准 cover 覆盖，左右侧边则留下同一张背景的延伸，
+     * 不再出现纯色空边。750 设计坐标与 toDesign() 命中换算完全不动。 */
+    function letterboxPic() {
+      var imgs = env.images || {};
+      if (state.page === 'boot') return imgs.boot_bg;
+      if (state.darkUi) return null;
+      if (state.page === 'home') return imgs.home_bg;
+      if (state.page === 'levels') return imgs.level_wall;
+      if (state.page === 'play') return imgs.play_wall;
+      return null;
+    }
+    function drawLetterboxBg(dpr) {
+      if (!(view.ox > 0) || !(view.scale > 0)) return;
+      var pic = letterboxPic();
+      if (!pic || !(pic.width > 0) || !(pic.height > 0)) return;
+      var padU = view.ox / view.scale;
+      ctx.save();
+      ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, 0);
+      if ('imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = (C.RENDER && C.RENDER.smoothing) || 'high';
+      }
+      ctx.drawImage(pic, -padU, 0, C.DESIGN.w + 2 * padU, DH());
+      ctx.restore();
+    }
+
     /* ---------------- 渲染 ---------------- */
     function render() {
       var w = view.w, h = view.h, dpr = view.dpr || 1;
@@ -12713,6 +12754,9 @@
 
       // 浮层打开时清空页面热区，避免点穿到下层
       if (state.overlay) hits = [];
+      /* v0.145：弹窗 / 按钮 / 字号 / 图标统一在这一层放大。页面层不套，
+       * 拼图几何与判定坐标仍走原来的 750 设计系，手机端完全没有这笔开销。 */
+      var uiOn = uiBegin();
       if (state.overlay === 'result') renderResult();
       else if (state.overlay === 'rank') renderRank();
       else if (state.overlay === 'settings') renderSettings();
@@ -12726,11 +12770,14 @@
       /* v0.28：desktop 浮层已删除 */
       else if (state.overlay === 'skin') renderSkin();
       else if (state.overlay === 'buy') renderBuy();
+      uiEnd(uiOn);
       /* v0.92：结算期的「持续小花流」整块删除（用户要求 ④：掉落完就消失，
        * 不要在屏幕里不断弹出）。现在只有 win() 那一刻的一轮剧本，放完即止。 */
       /* v0.55：通关彩带画在最后一层（结算面板之上），冲击力最强 */
       if (state.winFx) drawWinFx();
+      uiOn = uiBegin();
       renderToast();
+      uiEnd(uiOn);
 
       if (state.fade < 1) {
         ctx.save();
@@ -12750,6 +12797,44 @@
      * 现在：宽度照旧决定 scale（保证排版宽度一致），竖向不再留边，
      * 用 view.dh 记录「当前屏在设计坐标系里的真实可用高度」，页面把多出来的高度吃掉。 */
     function DH() { return view.dh || C.DESIGN.h; }
+
+    /* v0.145：宽屏浮层自适应。
+     * v0.144 把整帧裁成 750 设计框 + 两侧 letterbox，并把底图铺进侧边，但
+     * 弹窗 / 按钮 / 字号 / 图标仍固定在这 750 框里，PC 上显得缩在中间。
+     * 这里只在 ox>0（高受限宽屏）时给浮层这一层一个整体缩放：绘制时统一
+     * 套 uiBegin/uiEnd，命中检测用 fromUiPoint 反算回未缩放的设计坐标。
+     * 手机 ox=0 → uiScale() 恒为 1，三端行为逐像素不变；uiScaleOnWide=false
+     * 可一键回退到 v0.144 口径。 */
+    function uiScale() {
+      var R = C.RENDER || {};
+      if (!R.uiScaleOnWide || !(view.ox > 0) || !(view.scale > 0)) return 1;
+      var padU = view.ox / view.scale;
+      var max = Math.max(1, R.uiScaleMax || 1.25);
+      var pad = Math.max(1, R.uiScalePad || 120);
+      return 1 + Math.min(1, padU / pad) * (max - 1);
+    }
+    function uiPoint(x, y) {
+      var u = uiScale();
+      if (u === 1) return [x, y];
+      var cx = C.DESIGN.w / 2, cy = DH() / 2;
+      return [cx + (x - cx) * u, cy + (y - cy) * u];
+    }
+    function fromUiPoint(x, y) {
+      var u = uiScale();
+      if (u === 1) return [x, y];
+      var cx = C.DESIGN.w / 2, cy = DH() / 2;
+      return [cx + (x - cx) / u, cy + (y - cy) / u];
+    }
+    function uiBegin() {
+      var u = uiScale();
+      if (u === 1) return false;
+      ctx.save();
+      ctx.translate(C.DESIGN.w / 2, DH() / 2);
+      ctx.scale(u, u);
+      ctx.translate(-C.DESIGN.w / 2, -DH() / 2);
+      return true;
+    }
+    function uiEnd(on) { if (on) ctx.restore(); }
 
     /* ---------------- v0.46 顶部栈（对局页） ----------------
      * 「顶部栈」= 左上两枚余量胶囊（竖排）+ 屏幕中线的倒计时胶囊。
@@ -12792,6 +12877,12 @@
       /* v0.14：原生授权按钮同理，重算一次位置（不然转屏后会错位）
        * v0.90：按钮现在挂在进主页的授权浮层上 */
       if (state.overlay === 'auth') syncProfileButton();
+      /* v0.145：好友榜的画布尺寸由主域按当前 view 算出；窗口一变就要让
+       * 开放数据域按新 pw/ph 重开画布并重画，否则窗口变化后仍是旧尺寸，
+       * 贴图会错位 / 糊掉。仅当前正停在好友榜时重发，不影响其他页。 */
+      if (state.overlay === 'rank' && state.rankTab === 1 && friendOn()) {
+        try { openFriendRank(true); } catch (e) { /* 子域不可用则保留旧画面 */ }
+      }
       clearGrads();                  // v0.62：尺寸变了（转屏 / 分屏），按尺寸缓存的渐变作废
       clearTextW();
       var cv = ctx.canvas;
@@ -12799,6 +12890,12 @@
         cv.width = Math.round(s.w * dpr);
         cv.height = Math.round(s.h * dpr);
         if (cv.style) { cv.style.width = s.w + 'px'; cv.style.height = s.h + 'px'; }
+      }
+      /* v0.144：canvas.width/height 一改，2D 上下文状态会被重置；
+       * 在这里补回高质量缩放，PC 放大/缩小时照片与图标不会走低档插值。 */
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = (C.RENDER && C.RENDER.smoothing) || 'high';
       }
     }
 
@@ -12854,16 +12951,18 @@
         ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
         ctx.fillRect(0, 0, cv0.width, cv0.height);
       }
+      /* v0.144：宽屏时先把当前页底图铺进两侧 letterbox，再用同一变换画 UI。
+       * 这一步在裁剪之外，设计坐标与命中换算不变。 */
+      drawLetterboxBg(dpr);
       ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
-      /* v0.138：把设计坐标系**裁剪到设计框**再画。宽屏 / 电脑端时 scale 由高度定，
-       * 左右各有一段 ox>0 的 letterbox，上面那层 bgDeep 本来就是给它们当底色的。
-       * 但 drawBg / renderBoot 的 cover 图会按 max(w, h) 等比放大到 dw 远大于 750，
-       * 手机上超出部分正好被画布边缘吃掉；电脑端画布更宽，照片就沿着侧边一路铺出去，
-       * 把游戏宽度撑大、连留白都盖掉（用户截图就是这种）。这里统一裁到
-       * [0, DESIGN.w] × [0, DH()]：侧边恢复成纯底色，游戏仍是居中的竖版。 */
+      /* v0.138 把整帧裁到 [0,750]：底图不再撑宽页面，但电脑端留下两条纯色空边。
+       * v0.144 保留裁剪这层保险（浮层/贴图仍不会越出可视区），只是把左右边界
+       * 各外扩 view.ox/view.scale —— 刚好等于 letterbox 的设计坐标宽度；
+       * 手机上 ox=0，仍是原来的 750 设计框，行为逐像素不变。 */
+      var padU = view.ox > 0 ? view.ox / view.scale : 0;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(0, 0, C.DESIGN.w, DH());
+      ctx.rect(-padU, 0, C.DESIGN.w + 2 * padU, DH());
       ctx.clip();
       render();
       ctx.restore();
@@ -12905,7 +13004,7 @@
           if (state.me.auth && state.overlay === 'auth') {
             state.overlay = state.authBackToRank ? 'rank' : null;
             state.authBackToRank = false;
-            hideProfileButton(); toast('已使用微信昵称头像');
+            hideProfileButton();
           }
           syncProfileButton();
         });
@@ -13110,6 +13209,9 @@
         timeLimitOf: timeLimitOf, heartsOf: heartsOf, totalStars: totalStars,
         /* v0.31：主页自适应布局（细长屏底部锚定）—— 验收脚本据此取点击坐标 */
         homeLayout: homeLayout, designH: DH,
+        /* v0.145：宽屏浮层缩放系数也交给验收脚本，避免用 ctx.scale 记录
+         * 反推（图标本身就会 scale）。 */
+        uiScale: uiScale, uiPoint: uiPoint, fromUiPoint: fromUiPoint,
         /* v0.9：云同步 / 榜单，供 verify_v09 直接驱动
          * （v0.33：banner 相关的 adRect/syncBanner 已随广告位移除） */
         cloudPush: cloudPush, cloudPull: cloudPull, cloudRank: cloudRank,

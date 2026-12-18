@@ -206,8 +206,9 @@ HINTCOMPAT.install(S);
   check('点工具栏提示 → 打开面板', S.overlay === 'hint' && !S.hint, `overlay=${S.overlay} hint=${!!S.hint}`);
   const tx = rec.texts.map(t => t.s);
   check('面板标题是「帮你看下一步」', tx.indexOf('帮你看下一步') >= 0, tx.slice(0, 8).join('|'));
-  check('说明一行讲清：圈起来的那块放到虚线处', tx.some(s => /圈起来的那块/.test(s) && /虚线/.test(s)),
-    tx.filter(s => /圈起来|虚线/.test(s)).join('|'));
+  check('说明一行讲清：用后直接在题板标出下一块位置',
+    tx.some(s => /题板上标出下一块的位置/.test(s) && /照着摆/.test(s)),
+    tx.filter(s => /题板|位置|照着摆/.test(s)).join('|'));
   check('不再出现"第 N 档"', !tx.some(s => /第 \d 档/.test(s)), tx.filter(s => /档/.test(s)).join('|'));
   check('不再出现道具来源（在线奖励 / 邀请有礼）',
     !tx.some(s => /在线奖励|邀请有礼|来源/.test(s)), tx.filter(s => /奖励|邀请|来源/.test(s)).join('|'));

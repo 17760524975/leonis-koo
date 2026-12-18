@@ -727,6 +727,37 @@
     return -1;
   };
 
+  /* v0.143：**数一数有几块「只转不翻」对不上任何槽位**。
+   * _hand() 找到第一块就返回，只够给玩家指块；放行「翻面互补解」需要知道
+   * 是不是**两块一起**翻了：一块翻面是错拼（v0.133），两块互补地翻过去
+   * 仍是同一副剪影（四巧第 17 关 A/C 对调），这才是合法另一解。
+   * 判据与 _hand 完全一致，只是把「第一个」换成「全部」。 */
+  FreeJudge.prototype._handCount = function (nrm, opt) {
+    var i, j, count = 0;
+    if (!this.targPolys || !this.targPolys.length) return 0;
+    var worstShift = 0, U = this.unitPx > 0 ? this.unitPx : 1;
+    for (i = 0; i < nrm.length; i++) {
+      var ai = Math.abs(G.area(nrm[i])), hit = -1;
+      for (j = 0; j < this.targPolys.length; j++) {
+        var aj = this.targArea ? this.targArea[j] : Math.abs(G.area(this.targPolys[j]));
+        if (!(aj > 0)) continue;
+        if (Math.abs(ai - aj) > 0.03 * aj) continue;
+        if (sameUnderRotate(nrm[i], this.targPolys[j], 2.0, 0.0175)) { hit = j; break; }
+      }
+      if (hit < 0) count++;
+      else if (opt && opt.checkShift) {
+        /* 没翻面的那几块必须就在自己槽位上：翻面互补只解释 A/C 两块，
+         * 不能顺手把「另一块挪偏 0.14u」的错拼也放过去。 */
+        var pc = G.centroid(nrm[i]), tc = G.centroid(this.targPolys[hit]);
+        var dx = pc[0] - tc[0], dy = pc[1] - tc[1];
+        var sh = Math.sqrt(dx * dx + dy * dy) / U;
+        if (sh > worstShift) worstShift = sh;
+      }
+    }
+    if (opt && opt.checkShift) opt.worstShift = worstShift;
+    return count;
+  };
+
   /* v0.116：**单块漂移**（u 单位）—— 「把这盘按题库那副图的摆法，每块还要挪多远」。 */  FreeJudge.prototype._driftU = function (polys) {
     /* 没有 unitPx 就没法把「0.22u」换成世界单位。这时宁可让这条闸门不生效，
      * 也不能拿 0.22 个世界单位（约 0.22px）去卡人 —— 那会把拼对的盘判死，
@@ -1055,6 +1086,45 @@
      * 已经判错的盘面不必再算。翻面件的面积/并集/贴边全都像对的，只有这一条看得见它。
      * 注意它对**两条通路**都生效（主通路与 inBounds），因为翻面不是「另一种分割」。 */
     res.mirrorPiece = -1;
+    /* v0.143：**翻面互补的「另一种分割」不握手性闸门**。
+     * 四巧板第 17 关有两块梯形的第二种合法拼法：A 不翻面 + 180°、C 翻面 + 0°，
+     * 两条斜边互补，四块仍铺满同一剪影 —— 但 A、C 相对题库各是镜像姿态，
+     * 被 v0.133 的手性闸门判成 PIECE_MIRROR（「大梯形 翻面了，翻回来」）。
+     * 真机手摆必然带缝：截图实测 diff 2.7% / rawDiff 11% / outAbs 10% /
+     * tile 0.86，逐像素零差那版永远不会触发（首版就踩了这个坑）。
+     *
+     * 正确的区分是**几块翻了**：v0.133 拦的是「一块翻面 + 轻推」的错拼
+     *（_handCount=1），而互补解是**两块同时翻**、彼此把斜边补上（_handCount≥2）。
+     * 所以：只有「≥2 块只转不翻对不上 + 没翻面的块都在自己槽位上 + 全局面积闸全过
+     * + 没压叠」才放行；单块翻面照旧判 PIECE_MIRROR。面积闸沿用另一解通路的成熟口径
+     *（rawAltCap / inTolAltAbsMirror / tileMinAltFrac / chunkTol），不放宽。
+     *
+     * 位移闸为什么在这里单量一次：_driftU 靠「只转不翻」配对，镜像盘天然配不齐，
+     * 返回 null 后整条漂移闸会静默跳过。于是「A/C 翻面互补 + B 挪偏 0.14u」也能过。
+     * _handCount 顺手量出每块未翻面板到自己可配对槽位的质心距离（u），
+     * 阈值沿用 driftTol（core 里就是 FREE.slotTolU）。截图位姿实测 0.050u，
+     * 单块挪偏 0.14u 那盘 0.165u —— 门放在 0.12u，两边都有余量。 */
+    var flipBad = 0, shiftInfo = { checkShift: true, worstShift: 0 };
+    if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) {
+      flipBad = this._handCount(nrm, shiftInfo);
+    }
+    res.flipBad = flipBad;
+    res.mirrorShiftU = shiftInfo.worstShift;
+    var mirrorShiftTol = this.driftTol == null ? 0.12 : this.driftTol;
+    var mirrorShiftOk = shiftInfo.worstShift <= mirrorShiftTol;
+    var mirrorOutTol = this.inTolAltAbsMirror == null ? inTolAltAbs : this.inTolAltAbsMirror;
+    var mirrorPair = flipBad >= 2 && mirrorShiftOk && rawAltOk && res.outAbs <= mirrorOutTol &&
+      tileOkAlt && gridOk && res.chunkDiff <= tolChunk;
+    /* 压叠另算：_diagnose 的最后一步才填 res.overlaps，这里先用几何求交现算一遍
+     *（_handCount 触发时最多两块要确认，成本可忽略）。 */
+    if (mirrorPair) {
+      for (var oi = 0; oi < nrm.length && mirrorPair; oi++) {
+        for (var oj = oi + 1; oj < nrm.length; oj++) {
+          var oa = Math.abs(G.area(nrm[oi])), ob = Math.abs(G.area(nrm[oj]));
+          if (G.overlapArea(nrm[oi], nrm[oj]) > Math.min(oa, ob) * 0.004) { mirrorPair = false; break; }
+        }
+      }
+    }
     /* 跑手性的时机（两个都要求「这块还在自家附近」，否则就不是「翻错」而是「换了一种分割」）：
      *   ① 其它条件都过了 —— 要放行，必须再验手性；
      *   ② 有块的形状残差超限 —— 先把「是谁、是不是翻面」算准，
@@ -1064,7 +1134,11 @@
      * 里，绿块 C 恰好是「目标 C 的镜像姿态」—— 它其实只是**换了个区域**（ownDist 0.42u），
      * 不是翻面。拿「镜像能不能对上」当唯一判据会把这盘误杀（实测 v0.101 直接 0/40）。
      * 翻面件的特点是「位置没怎么动、只是反了」，所以先要求它还在家附近。 */
-    if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = this._hand(nrm);
+    /* v0.143：mirrorPair 只**解除手性闸门的那张否决票**（mirrorPiece=-1），
+     * 其余闸门（inBounds / hole / 压叠）照常走 —— 绝不直接写 res.ok=true。
+     * 漂移闸在镜像盘上配不齐（_driftU=null），改由上面的 mirrorShiftU 直接卡住
+     * 未翻面块的位移；否则「翻面互补」会变成万能通行证。 */
+    if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = mirrorPair ? -1 : this._hand(nrm);
     res.ok = okCore && res.mirrorPiece < 0;
 
     /* v0.116：**单块漂移闸门** —— 「每块板离它该在的位置有多远」，去掉公共平移之后量。

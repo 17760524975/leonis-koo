@@ -286,7 +286,7 @@ function placeAllSolved(game) {
   check('没有可指的块 → 不发提示、道具不被吞',
     !S.hint && S.hintLv === 0 && S.save.hintItems === 1,
     `hint=${!!S.hint} lv=${S.hintLv} items=${S.save.hintItems}`);
-  check('给出「这一关已经拼好啦」的说明', S.toast && /拼好/.test(S.toast.text),
+  check('不再弹「这一关已经拼好啦」', !(S.toast && /拼好/.test(S.toast.text || '')),
     S.toast && S.toast.text);
 
   /* ================= 7. 道具来源：邀请有礼 + 在线奖励 ================= */
@@ -314,8 +314,8 @@ function placeAllSolved(game) {
   check('分享只发链接，不当场发巧币 / 道具',
     S3.save.coin === coinI && S3.save.hintItems === hintI && shared3 === 1,
     `coin=${coinI}→${S3.save.coin} items=${S3.save.hintItems} shared=${shared3}`);
-  check('没有云能力时也把「邀请已发出」说出来',
-    S3.toast && /邀请已发出/.test(S3.toast.text), S3.toast && S3.toast.text);
+  check('分享成功不再弹「邀请已发出」',
+    !(S3.toast && /邀请已发出/.test(S3.toast.text || '')), S3.toast && S3.toast.text);
   S3.inviteCd = 0;
   D3.fireBtn('invite_share');
   check('不限每日一次：可以继续发出邀请', shared3 === 2, 'shared=' + shared3);

@@ -8,6 +8,9 @@
 
   var canvas = document.getElementById('game');
   var ctx = canvas.getContext('2d', { alpha: false });
+  if ('imageSmoothingQuality' in ctx && C && C.RENDER) {
+    ctx.imageSmoothingQuality = C.RENDER.smoothing || 'high';
+  }
   var probe = document.getElementById('safe-probe');
 
   /* ---------------- 尺寸 ---------------- */
@@ -22,6 +25,22 @@
     var t = parseFloat(cs.paddingTop) || 0;
     var b = parseFloat(cs.paddingBottom) || 0;
     return { top: t, bottom: b };
+  }
+  /* v0.144：浏览器预览在 PC 上 devicePixelRatio 也常是 1。
+   * 用指针类型/UA 识别桌面端，强制至少 2× 超采样；移动端保持原上限口径。 */
+  function isDesktopPlatform() {
+    var ua = '';
+    try { ua = String(navigator.userAgent || ''); } catch (e) {}
+    try {
+      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) return true;
+    } catch (e) {}
+    return /windows|macintosh|linux/i.test(ua);
+  }
+  function displayDpr() {
+    var pr = window.devicePixelRatio || 1;
+    var R = C && C.RENDER ? C.RENDER : {};
+    if (isDesktopPlatform()) return Math.max(pr, R.pcMinDpr || 2);
+    return Math.min(pr, 3);
   }
 
   /* ---------------- 存档 ---------------- */
@@ -745,7 +764,7 @@ var sfxStyleKey = 'wood';
     var game = window.TANGRAM_CORE({
       ctx: ctx,
       size: viewportSize,
-      dpr: function () { return Math.min(window.devicePixelRatio || 1, 3); },
+      dpr: displayDpr,
       safeInsets: readSafeInsets,
       bindInput: bindInput,
       storage: storage,

@@ -108,7 +108,7 @@ function makeEnv(opts) {
 }
 
 section('A. 版本与配置');
-check('config.version = v0.142', C.version === 'v0.142', C.version);
+check('config.version ≥ v0.142', V(C.version) >= V('v0.142'), C.version);
 check('工程描述版本 ≥ v0.142',
   V(JSON.parse(read('miniprogram/project.config.json')).description.match(/v\d+\.\d+/)[0]) >= V('v0.142'));
 const P = C.PLAYER;

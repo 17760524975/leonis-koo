@@ -78,8 +78,10 @@ game.init(); step();
 const S = game.state, D = game._debug;
 const B = CFG.LAYOUT.BOARD, Q = CFG.FREE.qcard;
 const CARD = { x: B.x + Q.dx, y: B.y + Q.dy, w: Q.w, h: Q.h };
-/* renderQHint：cx=(750-600)/2=75, cy=316, 剪影盒 470×420 居中在 (375,646) */
-const BIG = { x: 375 - 235, y: 316 + 330 - 210, w: 470, h: 420 };
+/* renderQHint：cx=(750-600)/2=75，v0.145 起 cy 按 DH() 居中（旧值 316 写死在
+ * 1624 高上），剪影盒 470×420 居中在 (375, cy+330) */
+const QCY = Math.max(0, D.designH() / 2 - 880 / 2);
+const BIG = { x: 375 - 235, y: QCY + 330 - 210, w: 470, h: 420 };
 const DIM = 'rgba(44,32,22,0.66)';
 
 function inRect(p, r) {
@@ -195,7 +197,7 @@ D.useHintItem();
 check('没有空槽时不发提示、不吞道具',
   !S.qhint && S.save.hintItems === 1 && S.qpins.length === 0,
   `qhint=${JSON.stringify(S.qhint)} items=${S.save.hintItems}`);
-check('给出「这一关已经拼好啦」的说明', !!(S.toast && /拼好/.test(S.toast.text)),
+check('不再弹「这一关已经拼好啦」', !(S.toast && /拼好/.test(S.toast.text || '')),
   S.toast && S.toast.text);
 
 /* ================= D. 版本与三端同步 ================= */

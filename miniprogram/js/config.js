@@ -5,7 +5,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = C;
 })(typeof window !== 'undefined' ? window : globalThis, function () {
 'use strict';
 return {
-version: 'v0.142',
+version: 'v0.145',
 BRAND: {
 name: '方寸巧拼',
 slogan: '四巧 · 七巧，拼出你的形状',
@@ -23,6 +23,10 @@ pieces: [
 },
 DESIGN: { w: 750, h: 1624 },
 SAFE: { top: 88, bottom: 100 },
+RENDER: {
+pcMinDpr: 2, smoothing: 'high',
+uiScaleOnWide: true, uiScaleMax: 1.25, uiScalePad: 120
+},
 LAYOUT: {
 topBarH: 112,
 BOARD: { x: 8, y: 216, size: 734, h: 1132, bottom: 1348 },
@@ -294,6 +298,7 @@ tileMinFrac: 0.92,
 tileMinAltFrac: 0.75,
 inTolAlt: 0.18,
 inTolAltAbs: 0.08,
+inTolAltAbsMirror: 0.12,
 gridTolDeg: 1.5,
 altMinPieces: 4,
 inPlaceTol: 0.08,
@@ -372,6 +377,7 @@ foot: { y: 1252, size: 18 },
 close: { y: 1260, r: 38 },
 friendNote: '好友榜只显示已授权微信好友 · 数据来自微信关系链',
 friend: { pad: 16,
+ss: 2,
 card: true,
 cardHint: '好友榜 · 按总星数排 · 通关的好友才会出现' },
 mock: {

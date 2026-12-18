@@ -260,7 +260,7 @@ const FRIENDS = [
       /card: Math\.max\(0, Math\.min\(200, Math\.round\(opt\.card \|\| 0\)\)\)/.test(FRIEND));
     check('贴图高度加上卡（否则卡片少一截；v0.135 在 friendBlit 里算进设备像素框）',
       /var w = V\.w \+ PADF, h = V\.h \+ friendCardH\(\);/.test(CORESRC) &&
-      /dh: Math\.round\(h \* k\)/.test(CORESRC));
+      /dh: Math\.round\(\(b\[1\] - a\[1\]\) \* s \* dpr\)/.test(CORESRC));
     check('好友榜不再由主域重复画卡（条件含 friendT，隐私没过时仍回退主域画）',
       /if \(!\(state\.rankTab === 1 && friendOn\(\) && state\.friendT && friendCardH\(\) > 0\)\) \{[\s\S]{0,80}?renderMyRankCard\(d\);/.test(CORESRC));
     check('主域与子域共用同一组装奖牌公式（medalMax/medalH）',

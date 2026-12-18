@@ -539,6 +539,12 @@ store[CFG.SAVE_KEY] = JSON.stringify({
     JSON.stringify(posted[0]));
   check('把自己的资料带过去', posted[0].me && posted[0].me.nick === '古月三金');
 
+  FR.show({ w: 566, h: 588, k: 1.25, pw: 728, ph: 841, ss: 2, me: { nick: '古月三金' } });
+  const hi = posted[1];
+  check('超采样：子域按 2× 设备像素开画布再由主域缩小（糊的根因在这里）',
+    hi && hi.k === 2.5 && hi.pw === 1456 && hi.ph === 1682,
+    JSON.stringify(hi));
+
   FR.publish({ cleared: 12, streak: 3 });
   FR.publish({ cleared: 12, streak: 3 });        // 同值不重复写
   await sleep(1350);

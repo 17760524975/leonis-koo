@@ -283,6 +283,8 @@ const RANK_CACHE_STORE = CFG.RANK.cacheKey;
     check('k 是小数（一个设计 px 占 1.25 设备像素），不再取整', showOpt && showOpt.k === 1.25, showOpt && showOpt.k);
     check('pw = 贴图矩形整数像素宽 728', showOpt && showOpt.pw === 728, showOpt && showOpt.pw);
     check('ph = 贴图矩形整数像素高 841', showOpt && showOpt.ph === 841, showOpt && showOpt.ph);
+    check('ss = 2：子域超采样，主域高质量缩小（抵消 canvas→canvas 过滤）',
+      showOpt && showOpt.ss === 2, showOpt && showOpt.ss);
 
     shared.width = 728; shared.height = 841;
     S3.friendT = Date.now() - 300;      // 跳过「等子域首帧」的 80ms
@@ -306,6 +308,15 @@ const RANK_CACHE_STORE = CFG.RANK.cacheKey;
     check('尺寸对不上时仍贴到同一块设备像素矩形',
       blit2 && blit2.w === 728 && blit2.h === 841, blit2 && [blit2.w, blit2.h]);
     check('尺寸对不上时打开平滑（缩放要好看）', blit2 && blit2.smooth === true);
+
+    /* 正常路径：子域按 ss=2 开出 1456×1682，主域仍贴回 728×841 并缩小 */
+    shared.width = 1456; shared.height = 1682;
+    pk.rec.img.length = 0;
+    g3._debug.render();
+    const blitHi = pk.rec.img.find((c) => c.img === shared);
+    check('超采样画布仍贴回同一块设备像素矩形，并走高质量缩小',
+      blitHi && blitHi.w === 728 && blitHi.h === 841 && blitHi.smooth === true,
+      blitHi && [blitHi.w, blitHi.h, blitHi.smooth]);
   }
 
   /* ================= 4. 子域：加载期保留缓存行 + 像素对齐 ================= */

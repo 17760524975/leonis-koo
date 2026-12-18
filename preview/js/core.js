@@ -711,11 +711,13 @@ if (profileCanAuth()) return '未授权 · 点下方按钮使用微信资料';
 return '';
 }
 function cssRect(cx, cy, w, h) {
+var p = uiPoint(cx, cy);
+var u = uiScale();
 return {
-left: view.ox + (cx - w / 2) * view.scale,
-top: view.oy + (cy - h / 2) * view.scale,
-width: w * view.scale,
-height: h * view.scale
+left: view.ox + (p[0] - w * u / 2) * view.scale,
+top: view.oy + (p[1] - h * u / 2) * view.scale,
+width: w * u * view.scale,
+height: h * u * view.scale
 };
 }
 function syncProfileButton() {
@@ -751,7 +753,6 @@ state.overlay = state.authBackToRank ? 'rank' : null;
 state.authBackToRank = false;
 hideProfileButton();
 }
-toast(p && p.auth ? '已使用微信昵称头像' : '昵称已更新');
 syncProfileButton();
 });
 }
@@ -762,7 +763,6 @@ if (err || !nick) return;
 var n = String(nick).replace(/[\r\n\t]/g, ' ').trim().slice(0, C.PLAYER.nickMax);
 if (!n || n === state.me.nick) return;
 applyProfile({ nick: n, avatar: state.me.avatar, src: 'custom', auth: !!state.me.auth });
-toast('昵称已改为「' + n + '」');
 syncProfileButton();
 });
 }
@@ -1220,6 +1220,7 @@ try {
 env.friend.show({
 w: L.w, h: V.h, card: friendCardH(), k: box.k, scrollY: 0, pad: PAD,
 pw: box.dw, ph: box.dh,
+ss: (C.RANK.friend && C.RANK.friend.ss) || 1,
 reload: !!force,
 pal: {
 text: COL.text, sub: COL.textSub, rowBg: COL.surface,
@@ -1281,7 +1282,6 @@ s.energy += gained;
 s.energyTs = s.energyTs + gained * E.energyRecoverSec * 1000;
 if (s.energy >= s.energyMax) s.energyTs = now;
 persist();
-if (!silent) toast('体力 +' + gained);
 }
 } else {
 s.energyTs = now;
@@ -1292,7 +1292,6 @@ function addCoin(n, why) {
 var s = state.save; if (!s) return;
 s.coin = Math.max(0, (s.coin || 0) + n);
 persist();
-if (why && n) toast(why + (n > 0 ? ' +' : ' ') + n + ' 巧币');
 }
 function addEnergy(n, why, overflow) {
 var s = state.save; if (!s) return;
@@ -1301,7 +1300,6 @@ s.energy = overflow ? (was + n) : Math.min(s.energyMax, was + n);
 if (was >= s.energyMax) s.energyTs = Date.now();
 persist();
 var got = s.energy - was;
-if (why) toast(got > 0 ? (why + ' +' + got + ' 体力') : '体力已满');
 }
 function spendEnergy() {
 var E = C.ECON, s = state.save;
@@ -1418,11 +1416,10 @@ for (var c0 = 0; c0 < lv0.solution.length; c0++) {
 if (lv0.solution[c0].id === state.hint.id) hst0 = lv0.solution[c0];
 }
 if (hst0 && !slotCovered(hst0)) {
-toast('这一步已经标出来了，先把它放上去');
 return false;
 }
 }
-if (!(state.free ? pickFreeHintPiece() : pickHintPiece())) { toast('这一关已经拼好啦'); return false; }
+if (!(state.free ? pickFreeHintPiece() : pickHintPiece())) return false;
 return true;
 }
 function useHintItem() {
@@ -1603,11 +1600,9 @@ toast('本关复活次数已用完（每关最多 ' + reviveMax() + ' 次）');
 return;
 }
 if (kind === 'hint' && hintAdLeft() <= 0) {
-toast('本关看视频换提示的机会已用完');
 return;
 }
 if (AD_LV_KINDS[kind] && adLvLeft() <= 0) {
-toast('本关看视频次数已用完（最多 ' + adLvLimit() + ' 次）');
 return;
 }
 env.audio.play('sfx_tap');
@@ -1695,7 +1690,6 @@ state.overlay = null;
 state.running = true;
 state.ended = false;
 env.audio.play('sfx_snap');
-toast(byAd ? '复活成功' : ('复活成功 -' + E.coinRevive + ' 巧币'));
 setLevelScene();
 }
 function grantWinAdMul() {
@@ -1709,7 +1703,6 @@ r.extra = extra;
 persist();
 state.mulFx = { t: 0, from: r.gain, to: r.gain * mul };
 env.audio.play('sfx_mul');
-toast('+' + r.gain + ' → +' + (r.gain * mul) + ' 巧币');
 }
 function giveUp() {
 state.overlay = null;
@@ -1789,9 +1782,6 @@ INVITE.bind(code, function (err, r) {
 if (err) { toast('邀请链接无效：' + ((err && err.msg) || '未知原因')); return; }
 state.inviteBy = (r && r.inviter) || '';
 state.dirty = true;
-toast(state.inviteBy
-? ('已接受 ' + state.inviteBy + ' 的邀请 · 通关 ' + (C.INVITE.needCleared || 4) + ' 关后计入')
-: '邀请已生效');
 maybeReportInvite();
 });
 }
@@ -1841,9 +1831,6 @@ imageUrlId: (C.SHARE && C.SHARE.invite) || ''
 });
 } catch (e) {}
 }
-toast(code
-? ('邀请已发出 · 好友通关 ' + (V.needCleared || 4) + ' 关后计入')
-: '邀请已发出');
 };
 if (INVITE && INVITE.code) {
 INVITE.code(function (err, r) {
@@ -2047,7 +2034,6 @@ return false;
 }
 setupLevel(idx, r ? { resume: r } : null);
 go('play');
-if (r) toast('继续上次进度');
 return true;
 }
 function openSharedLevel(setKey, lv) {
@@ -2164,7 +2150,8 @@ FJ.tileMinFrac = pick('tileMinFrac', 0.95);
 FJ.tileMinAltFrac = pick('tileMinAltFrac', 0.75);
 FJ.driftTol = pick('slotTolU', 0.22);
 FJ.inTolAlt = pick('inTolAlt', 0.18);
-FJ.inTolAltAbs = pick('inTolAltAbs', 0.13);
+FJ.inTolAltAbs = pick('inTolAltAbs', 0.08);
+FJ.inTolAltAbsMirror = pick('inTolAltAbsMirror', 0.12);
 FJ.gridTolDeg = pick('gridTolDeg', 1.5);
 FJ.inPlaceTol = pick('inPlaceTol', 0.12);
 FJ.spinBadMax = pick('spinBadMax', 1);
@@ -2296,7 +2283,6 @@ state.dirty = true;
 }
 function tutSkip() {
 state.tut = null;
-toast('已跳过教学');
 }
 function piecePoly(p) {
 return G.toWorld(LOCAL[p.id], {
@@ -2408,7 +2394,6 @@ if (allPlaced && allFit) {
 win();
 return;
 }
-if (fitN === DS.pieceOrder.length - 1) flashMsg('还差一点点');
 }
 function scheduleAutoJudge() {
 if (!state.free || state.win || state.page !== 'play') return;
@@ -2429,9 +2414,8 @@ function failText(r) {
 var order = DS.pieceOrder;
 switch (r.code) {
 case 'NOT_STARTED':
-return '把下面的板拖上来拼';
 case 'SPREAD':
-return '还有 ' + r.isolated.length + ' 块没动，先挪到上面去';
+return '';
 case 'OVERLAP':
 return '有两块叠在一起了';
 case 'ROTATED':
@@ -2545,7 +2529,9 @@ if (pen > 0) {
 state.timeLeft = Math.max(0, state.timeLeft - pen);
 state.hearts = heartsOf(state.timeLeft, state.timeLimit || 1);
 }
-flashMsg(failText(r) + (pen > 0 ? '  -' + pen + 's' : ''));
+var failWord = failText(r);
+if (failWord) flashMsg(failWord + (pen > 0 ? '  -' + pen + 's' : ''));
+else { state.msg = ''; state.msgT = 0; }
 env.audio.play('sfx_fail');
 if (state.timeLeft <= 0) failLevel();
 }
@@ -2975,12 +2961,20 @@ function onDown(x, y) {
 env.audio.unlock();
 state.activePointer = true;
 if (state.page === 'boot') { bootTap(); return; }
-if (state.overlay) { handleOverlayDown(x, y); return; }
+if (state.overlay) {
+var q0 = fromUiPoint(x, y);
+handleOverlayDown(q0[0], q0[1]);
+return;
+}
 if (state.page === 'home' || state.page === 'levels') { handlePageDown(x, y); return; }
 if (state.page === 'play') handlePlayDown(x, y);
 }
 function onMove(x, y) {
 if (!state.activePointer) return;
+if (state.overlay) {
+var qm = fromUiPoint(x, y);
+x = qm[0]; y = qm[1];
+}
 if (state.scrollDrag) {
 var sdy = y - state.scrollDrag.y0;
 if (!state.scrollDrag.moved && Math.abs(sdy) > 10) {
@@ -3056,6 +3050,10 @@ p.issue = null; p.fit = false; p.shake = 0;
 }
 function onUp(x, y) {
 if (!state.activePointer) return;
+if (state.overlay) {
+var qu = fromUiPoint(x, y);
+x = qu[0]; y = qu[1];
+}
 state.activePointer = false;
 var scr0 = state.scrollDrag;
 state.scrollDrag = null;
@@ -3346,7 +3344,7 @@ else toast('通关前一关后解锁');
 function useHint() {
 if (state.page !== 'play' || state.win) return false;
 var pid = state.free ? pickFreeHintPiece() : pickHintPiece();
-if (!pid) { toast('这一关已经拼好啦'); return false; }
+if (!pid) return false;
 state.hintLv++;
 state.hintPaid++;
 if (!state.hintUsed) {
@@ -3364,7 +3362,7 @@ return true;
 state.hint = { id: pid, t: 0 };
 state.overlay = null;
 env.audio.play('sfx_snap');
-toast('已标出下一步：圈起来的那块，放到虚线处');
+toast('已标出下一块的位置，照着摆就行');
 return true;
 }
 function pickFreeHintPiece() {
@@ -3622,7 +3620,6 @@ state.selId = tstep.id;
 var tutReady = state.pieces && state.pieces.length === DS.pieceOrder.length;
 if (!tstep && tutReady && !state.free) {
 state.tut = null;
-toast('教学完成，剩下的自己来');
 }
 }
 }
@@ -7704,13 +7701,16 @@ return gap + (M.h | 0);
 }
 function friendBlit() {
 var V = rankView(), PADF = (C.RANK.friend && C.RANK.friend.pad) || 0;
-var dpr = view.dpr || 1, s = view.scale || 1, k = dpr * s;
+var dpr = view.dpr || 1, s = view.scale || 1;
+var u = uiScale(), k = dpr * s * u;
 var w = V.w + PADF, h = V.h + friendCardH();
+var a = uiPoint(V.x - PADF, V.y), b = uiPoint(V.x - PADF + w, V.y + h);
 return {
-dx: Math.round((view.ox + (V.x - PADF) * s) * dpr),
-dy: Math.round((view.oy + V.y * s) * dpr),
-dw: Math.round(w * k), dh: Math.round(h * k),
-w: w, h: h, k: k
+dx: Math.round((view.ox + a[0] * s) * dpr),
+dy: Math.round((view.oy + a[1] * s) * dpr),
+dw: Math.round((b[0] - a[0]) * s * dpr),
+dh: Math.round((b[1] - a[1]) * s * dpr),
+w: w * u, h: h * u, k: k
 };
 }
 function renderFriendRank(d, ry) {
@@ -8012,7 +8012,6 @@ query: 'lv=' + (state.levelIdx + 1) + '&s=' + state.setKey
 });
 } catch (err) { }
 }
-toast('已唤起分享');
 }
 function sharePuzzlePolys() {
 var lv = LEVELS[state.levelIdx] || { solution: [] };
@@ -8293,10 +8292,10 @@ var lv = LEVELS[state.levelIdx];
 var q = state.qhint || {};
 var fres = state.fres;
 var CW = 600, CH = 880;
-var cx = (C.DESIGN.w - CW) / 2, cy = 316;
+var cx = (C.DESIGN.w - CW) / 2, cy = Math.max(0, DH() / 2 - CH / 2);
 ctx.save();
 ctx.fillStyle = 'rgba(44,32,22,0.66)';
-ctx.fillRect(0, 0, C.DESIGN.w, C.DESIGN.h);
+ctx.fillRect(0, 0, C.DESIGN.w, DH());
 ctx.restore();
 ctx.save();
 shadow(30, 12, 'rgba(0,0,0,0.34)');
@@ -8356,7 +8355,7 @@ sheetTitle('提示', cy, ch);
 var top = cy - ch / 2;
 var y = top + 330;
 text('帮你看下一步', C.DESIGN.w / 2, top + 168, 38, COL.text, 'center', '700');
-text('圈起来的那块，放到金色虚线处 · 放对前一直亮着', C.DESIGN.w / 2, top + 224, 24, COL.textSub, 'center');
+text('用后会直接在题板上标出下一块的位置，照着摆就行', C.DESIGN.w / 2, top + 224, 24, COL.textSub, 'center');
 if (hasItem) {
 var bItem = { id: 'hint_item', x: C.DESIGN.w / 2, y: y, w: 480, h: 92,
 label: '用' + H.itemName + ' · 剩 ' + items, variant: 'primary', size: 28 };
@@ -9112,6 +9111,28 @@ ctx.fillStyle = 'rgba(96,64,32,0.90)'; ctx.fill();
 text(state.toast.text, C.DESIGN.w / 2, DH() - 266, 26, '#FFFFFF', 'center', '600');
 ctx.restore();
 }
+function letterboxPic() {
+var imgs = env.images || {};
+if (state.page === 'boot') return imgs.boot_bg;
+if (state.darkUi) return null;
+if (state.page === 'home') return imgs.home_bg;
+if (state.page === 'levels') return imgs.level_wall;
+if (state.page === 'play') return imgs.play_wall;
+return null;
+}
+function drawLetterboxBg(dpr) {
+if (!(view.ox > 0) || !(view.scale > 0)) return;
+var pic = letterboxPic();
+if (!pic || !(pic.width > 0) || !(pic.height > 0)) return;
+var padU = view.ox / view.scale;
+ctx.save();
+ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, 0);
+if ('imageSmoothingQuality' in ctx) {
+ctx.imageSmoothingQuality = (C.RENDER && C.RENDER.smoothing) || 'high';
+}
+ctx.drawImage(pic, -padU, 0, C.DESIGN.w + 2 * padU, DH());
+ctx.restore();
+}
 function render() {
 var w = view.w, h = view.h, dpr = view.dpr || 1;
 ctx.save();
@@ -9121,6 +9142,7 @@ else if (state.page === 'home') renderHome();
 else if (state.page === 'levels') renderLevels();
 else if (state.page === 'play') renderPlay();
 if (state.overlay) hits = [];
+var uiOn = uiBegin();
 if (state.overlay === 'result') renderResult();
 else if (state.overlay === 'rank') renderRank();
 else if (state.overlay === 'settings') renderSettings();
@@ -9133,8 +9155,11 @@ else if (state.overlay === 'online') renderOnline();
 else if (state.overlay === 'invite') renderInvite();
 else if (state.overlay === 'skin') renderSkin();
 else if (state.overlay === 'buy') renderBuy();
+uiEnd(uiOn);
 if (state.winFx) drawWinFx();
+uiOn = uiBegin();
 renderToast();
+uiEnd(uiOn);
 if (state.fade < 1) {
 ctx.save();
 ctx.globalAlpha = 1 - state.fade;
@@ -9145,6 +9170,36 @@ ctx.restore();
 ctx.restore();
 }
 function DH() { return view.dh || C.DESIGN.h; }
+function uiScale() {
+var R = C.RENDER || {};
+if (!R.uiScaleOnWide || !(view.ox > 0) || !(view.scale > 0)) return 1;
+var padU = view.ox / view.scale;
+var max = Math.max(1, R.uiScaleMax || 1.25);
+var pad = Math.max(1, R.uiScalePad || 120);
+return 1 + Math.min(1, padU / pad) * (max - 1);
+}
+function uiPoint(x, y) {
+var u = uiScale();
+if (u === 1) return [x, y];
+var cx = C.DESIGN.w / 2, cy = DH() / 2;
+return [cx + (x - cx) * u, cy + (y - cy) * u];
+}
+function fromUiPoint(x, y) {
+var u = uiScale();
+if (u === 1) return [x, y];
+var cx = C.DESIGN.w / 2, cy = DH() / 2;
+return [cx + (x - cx) / u, cy + (y - cy) / u];
+}
+function uiBegin() {
+var u = uiScale();
+if (u === 1) return false;
+ctx.save();
+ctx.translate(C.DESIGN.w / 2, DH() / 2);
+ctx.scale(u, u);
+ctx.translate(-C.DESIGN.w / 2, -DH() / 2);
+return true;
+}
+function uiEnd(on) { if (on) ctx.restore(); }
 function hudStackH() {
 var M = LAY.HUD_MIN;
 return (M.topPad || 0) + M.rowGap + M.pillH;
@@ -9170,6 +9225,9 @@ LAY.BOARD.y = BASE_BOARD_Y + nudge;
 LAY.BOARD.h = BASE_BOARD_H - nudge;
 view.boardNudge = nudge;
 if (state.overlay === 'auth') syncProfileButton();
+if (state.overlay === 'rank' && state.rankTab === 1 && friendOn()) {
+try { openFriendRank(true); } catch (e) { }
+}
 clearGrads();
 clearTextW();
 var cv = ctx.canvas;
@@ -9177,6 +9235,10 @@ if (cv) {
 cv.width = Math.round(s.w * dpr);
 cv.height = Math.round(s.h * dpr);
 if (cv.style) { cv.style.width = s.w + 'px'; cv.style.height = s.h + 'px'; }
+}
+ctx.imageSmoothingEnabled = true;
+if ('imageSmoothingQuality' in ctx) {
+ctx.imageSmoothingQuality = (C.RENDER && C.RENDER.smoothing) || 'high';
 }
 }
 var lastT = 0;
@@ -9207,10 +9269,12 @@ ctx.setTransform(1, 0, 0, 1, 0, 0);
 ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
 ctx.fillRect(0, 0, cv0.width, cv0.height);
 }
+drawLetterboxBg(dpr);
 ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
+var padU = view.ox > 0 ? view.ox / view.scale : 0;
 ctx.save();
 ctx.beginPath();
-ctx.rect(0, 0, C.DESIGN.w, DH());
+ctx.rect(-padU, 0, C.DESIGN.w + 2 * padU, DH());
 ctx.clip();
 render();
 ctx.restore();
@@ -9240,7 +9304,7 @@ applyProfile(p);
 if (state.me.auth && state.overlay === 'auth') {
 state.overlay = state.authBackToRank ? 'rank' : null;
 state.authBackToRank = false;
-hideProfileButton(); toast('已使用微信昵称头像');
+hideProfileButton();
 }
 syncProfileButton();
 });
@@ -9371,6 +9435,7 @@ onlineKey: ONLINE_KEY, loadOnline: loadOnline, writeOnline: writeOnline,
 applyOnlineTo: applyOnlineTo,
 timeLimitOf: timeLimitOf, heartsOf: heartsOf, totalStars: totalStars,
 homeLayout: homeLayout, designH: DH,
+uiScale: uiScale, uiPoint: uiPoint, fromUiPoint: fromUiPoint,
 cloudPush: cloudPush, cloudPull: cloudPull, cloudRank: cloudRank,
 openRank: openRank, netText: netText, go: go,
 selectRankTab: selectRankTab, rankData: rankData, myStats: myStats,

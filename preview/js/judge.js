@@ -432,6 +432,29 @@ if (hit < 0) return i;
 }
 return -1;
 };
+FreeJudge.prototype._handCount = function (nrm, opt) {
+var i, j, count = 0;
+if (!this.targPolys || !this.targPolys.length) return 0;
+var worstShift = 0, U = this.unitPx > 0 ? this.unitPx : 1;
+for (i = 0; i < nrm.length; i++) {
+var ai = Math.abs(G.area(nrm[i])), hit = -1;
+for (j = 0; j < this.targPolys.length; j++) {
+var aj = this.targArea ? this.targArea[j] : Math.abs(G.area(this.targPolys[j]));
+if (!(aj > 0)) continue;
+if (Math.abs(ai - aj) > 0.03 * aj) continue;
+if (sameUnderRotate(nrm[i], this.targPolys[j], 2.0, 0.0175)) { hit = j; break; }
+}
+if (hit < 0) count++;
+else if (opt && opt.checkShift) {
+var pc = G.centroid(nrm[i]), tc = G.centroid(this.targPolys[hit]);
+var dx = pc[0] - tc[0], dy = pc[1] - tc[1];
+var sh = Math.sqrt(dx * dx + dy * dy) / U;
+if (sh > worstShift) worstShift = sh;
+}
+}
+if (opt && opt.checkShift) opt.worstShift = worstShift;
+return count;
+};
 FreeJudge.prototype._driftU = function (polys) {
 if (!(this.unitPx > 0)) return null;
 var U = this.unitPx;
@@ -591,7 +614,26 @@ var cap = this.rawCapDiff == null ? 1 : this.rawCapDiff;
 var okCore = d0.diff <= pass && this.rawDiff <= cap && chunkOk &&
 ((res.homeMax == null || res.homeMax <= tolHome) && shapeOk || inBounds);
 res.mirrorPiece = -1;
-if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = this._hand(nrm);
+var flipBad = 0, shiftInfo = { checkShift: true, worstShift: 0 };
+if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) {
+flipBad = this._handCount(nrm, shiftInfo);
+}
+res.flipBad = flipBad;
+res.mirrorShiftU = shiftInfo.worstShift;
+var mirrorShiftTol = this.driftTol == null ? 0.12 : this.driftTol;
+var mirrorShiftOk = shiftInfo.worstShift <= mirrorShiftTol;
+var mirrorOutTol = this.inTolAltAbsMirror == null ? inTolAltAbs : this.inTolAltAbsMirror;
+var mirrorPair = flipBad >= 2 && mirrorShiftOk && rawAltOk && res.outAbs <= mirrorOutTol &&
+tileOkAlt && gridOk && res.chunkDiff <= tolChunk;
+if (mirrorPair) {
+for (var oi = 0; oi < nrm.length && mirrorPair; oi++) {
+for (var oj = oi + 1; oj < nrm.length; oj++) {
+var oa = Math.abs(G.area(nrm[oi])), ob = Math.abs(G.area(nrm[oj]));
+if (G.overlapArea(nrm[oi], nrm[oj]) > Math.min(oa, ob) * 0.004) { mirrorPair = false; break; }
+}
+}
+}
+if ((okCore || shapeMax > tolShape) && res.homeMax <= tolHome) res.mirrorPiece = mirrorPair ? -1 : this._hand(nrm);
 res.ok = okCore && res.mirrorPiece < 0;
 res.drift = null;
 res.driftOk = true;

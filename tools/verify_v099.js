@@ -328,6 +328,9 @@ section('D. 复活：每关 1 次、视频与巧币共用、与提示解耦');
 section('E. 失败面板：两枚按钮置灰 + 文案时序');
 {
   D.setupLevel(0);
+  /* 复活成功提示已按用户要求删除：这里清掉前面「额度用完」留下的气泡，
+   * 否则那句 toast 会混进按钮文案断言，把失败页本身验成失败。 */
+  S.toast = null;
   S.page = 'play'; S.overlay = 'fail'; S.failT = 1200; S.running = false;
   S.reviveUsed = 0; S.save.streak = 0; S.streakBeforeFail = 5;
   S.save.coin = 1000;

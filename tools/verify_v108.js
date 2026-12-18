@@ -289,7 +289,8 @@ check('三处用的是同一组素材名 ic_medal1/2/3',
 section('F. 「只差最后一步」提示整条取消');
 check('core 里不再引用 lastStepTip（文案彻底不出现）', !/lastStepTip/.test(coreSrc));
 check('autoJudge 的「还有板在散放区」分支保持静默', /if \(isLastStep\(r\)\) state\.homeRun = true;\s*\n\s*return;/.test(coreSrc));
-check('失败分支只报真实原因（flashMsg(failText(r))）', /flashMsg\(failText\(r\) \+/.test(coreSrc));
+check('失败分支只报真实原因（failText → flashMsg，空文案静默）',
+  /var failWord = failText\(r\);\s*\n\s*if \(failWord\) flashMsg\(failWord \+/.test(coreSrc));
 check('isLastStep 仍保留（存档/统计还读），但只置状态不出文案',
   /function isLastStep\(r\)/.test(coreSrc) &&
   (coreSrc.match(/isLastStep\(r\)/g) || []).length >= 3);

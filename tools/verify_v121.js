@@ -119,7 +119,8 @@ check('config 里的 pad 与子域默认值一致',
 check('core 贴图时往左让出 pad、宽度加 pad（v0.135：改在 friendBlit 里算设备像素框）',
   /var V = rankView\(\), PADF = \(C\.RANK\.friend && C\.RANK\.friend\.pad\) \|\| 0;/.test(CORE) &&
   /var w = V\.w \+ PADF, h = V\.h \+ friendCardH\(\);/.test(CORE) &&
-  /dx: Math\.round\(\(view\.ox \+ \(V\.x - PADF\) \* s\) \* dpr\)/.test(CORE));
+  /var a = uiPoint\(V\.x - PADF, V\.y\), b = uiPoint\(V\.x - PADF \+ w, V\.y \+ h\);/.test(CORE) &&
+  /dx: Math\.round\(\(view\.ox \+ a\[0\] \* s\) \* dpr\)/.test(CORE));
 check('core 的 show 消息带上了 pad（并把设备像素宽高 pw/ph 一起发）',
   /w: L\.w, h: V\.h, card: friendCardH\(\), k: box\.k, scrollY: 0, pad: PAD/.test(CORE) &&
   /pw: box\.dw, ph: box\.dh/.test(CORE));

@@ -74,6 +74,15 @@ function createFriend() {
     show: function (opt) {
       if (!ensure()) return false;
       opt = opt || {};
+      /* 好友榜是子域画布贴进主域画布，中间那一次纹理过滤会把字 / 头像边缘
+       * 糊掉，哪怕按 1:1 设备像素贴也一样。让子域按 ss 倍超采样开画布，
+       * 主域再高质量缩小回同一块矩形；大画布降档，别把 sharedCanvas 撑爆。 */
+      var ss = Math.max(1, Math.min(4, +opt.ss || 1));
+      var px = Math.max(Math.round(opt.pw || 0), Math.round(opt.ph || 0));
+      if (px > 0) ss = Math.max(1, Math.min(ss, 3000 / px));
+      var kk = Math.max(1, Math.min(4, (+opt.k || 2) * ss));
+      var pw = Math.max(0, Math.round((opt.pw || 0) * ss));
+      var ph = Math.max(0, Math.round((opt.ph || 0) * ss));
       try {
         odc.postMessage({
           type: 'show',
@@ -82,13 +91,11 @@ function createFriend() {
           /* v0.127：视口下面还有一张「我的名次」卡（含我的名次奖牌）要子域画。
            * 主域拿不到我的名次，只能由子域画 —— 高度一并告诉它。 */
           card: Math.max(0, Math.min(200, Math.round(opt.card || 0))),
-          /* v0.135：k 是「一个设计 px 占几个设备像素」的小数（常见 1.25 / 1.31），
-           * 不再取整；同时把主域贴图矩形的**整数设备像素**宽高带过去。
-           * 子域按 pw/ph 开画布，主域按同一组数 1:1 贴 —— 零重采样，
-           * 这是好友榜文字 / 头像 / 星图标不糊的关键。 */
-          k: Math.max(1, Math.min(4, +opt.k || 2)),
-          pw: Math.max(0, Math.round(opt.pw || 0)),
-          ph: Math.max(0, Math.round(opt.ph || 0)),
+          /* k / pw / ph 都是「超采样后」的值：子域按这组数开画布并栅格化，
+           * 主域再缩小回原来那块设备像素矩形；kk 保留 1..4 的既有上限。 */
+          k: kk,
+          pw: pw,
+          ph: ph,
           /* v0.121：画布左侧出血（装 1 号奖牌的外沿）。不传时子域按 16 兜底，
            * 两边必须同一个数，否则整个列表会横移。 */
           pad: Math.max(0, Math.min(40, Math.round(opt.pad || 0))),

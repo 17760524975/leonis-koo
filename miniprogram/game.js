@@ -111,11 +111,23 @@ function deviceTier() {
   _devTier = (typeof bl === 'number' && bl > 0) ? (bl < 10 ? 0 : bl < 20 ? 1 : 2) : 2;
   return _devTier;
 }
+/* v0.144：PC 微信窗口的 pixelRatio 通常是 1，按 1× 出图再放大后
+ * 字体 / 图标 / 贴图都发虚。桌面端强制至少 CONFIG.RENDER.pcMinDpr 倍超采样，
+ * 同时不突破原有档位上限，避免大窗口无限堆填充率。 */
+function isDesktopPlatform() {
+  var p = '';
+  try { p = String(deviceInfo().platform || sysInfo().platform || '').toLowerCase(); } catch (e) {}
+  return /windows|mac|linux|pc|devtools/.test(p);
+}
 function dpr() {
   var i = sysInfo();
   var pr = i.pixelRatio || 1;
   /* 3 → 2.5 省 31% 填充，3 → 2 省 56%；纯色矢量的观感差别远小于这笔收益 */
   var cap = deviceTier() >= 2 ? 2.5 : (deviceTier() === 1 ? 2 : 1.75);
+  if (isDesktopPlatform()) {
+    var min = (CONFIG.RENDER && CONFIG.RENDER.pcMinDpr) || 2;
+    return Math.min(cap, Math.max(pr, min));
+  }
   return Math.min(pr, cap);
 }
 function safeInsets() {
@@ -1200,6 +1212,36 @@ function boot() {
   });
   game.init();
   globalThis.__game = game;
+
+  /* v0.145：PC 微信窗口可以任意拖拽改大小。v0.144 只让 core 支持 resize()，
+   * 但这里从没注册窗口变化回调 —— view.scale/ox/dh 与画布像素一直停在启动
+   * 那一帧，于是弹窗、按钮、字号、图标全都留在旧位置。现在窗口变化 / 回前台
+   * 都触发一次重排；老基础库没有 onWindowResize 时，桌面端再用低频轮询兜底。
+   * 用尺寸 + dpr 做签名，移动窗口到不同缩放屏也能重算超采样。 */
+  var resizeTimer = null;
+  function viewSig() {
+    var v = viewportSize();
+    return v.w + 'x' + v.h + '@' + dpr();
+  }
+  var lastViewSig = viewSig();
+  function resizeIfChanged() {
+    var sig = viewSig();
+    if (sig === lastViewSig) return;
+    lastViewSig = sig;
+    try { game.resize(); } catch (e) { catchErr(e, 'windowResize'); }
+  }
+  try {
+    if (wx.onWindowResize) {
+      wx.onWindowResize(function () {
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(resizeIfChanged, 80);
+      });
+    }
+    if (wx.onShow) wx.onShow(resizeIfChanged);
+  } catch (e) { /* 老基础库没有这些 API，走下面的轮询兜底 */ }
+  if (isDesktopPlatform()) {
+    setInterval(resizeIfChanged, 500);
+  }
   /* v0.111：从分享卡片进来时把邀请码交给 core（云登录是异步的，
    * core 会先记下、登录成功后自己补绑，见 bindInvite / CLOUD.init）。 */
   /* v0.118：分享落地。分享卡里带的参数有两类，都从 query 里取：

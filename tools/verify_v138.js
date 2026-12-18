@@ -43,7 +43,9 @@ console.log('v0.138 验收：电脑端进度同步 / 宽屏底图裁剪\n');
 /* ================= 1. 配置与源码 ================= */
 section('1. 版本、三端同步与实现特征');
 {
-  /* v0.139 起版本号继续递增；本脚本只要求 ≥ v0.138，历史特性断言保持不变 */
+  /* v0.139 起版本号继续递增；本脚本只要求 ≥ v0.138。
+ * v0.144 起侧边不再只填纯底色，而是把同一张底图延伸到 letterbox；
+ * 本脚本只保留「render 仍被一层 clip 包住」的历史约束，具体边界交给 v0.144 验收。 */
   check('config.version ≥ v0.138', /v(\d+)\.(\d+)/.test(CFG.version) && (function () {
     const m = /v(\d+)\.(\d+)/.exec(CFG.version); return +m[1] > 0 || +m[2] >= 138;
   })(), CFG.version);
@@ -55,8 +57,8 @@ section('1. 版本、三端同步与实现特征');
     /rawSet\(EPOCH_KEY, String\(D\.epoch\)\);\s*\n\s*return false;/.test(CORE_SRC));
   check('frame() 先按设备像素铺满底色，再切设计坐标系',
     /ctx\.fillRect\(0, 0, cv0\.width, cv0\.height\);[\s\S]{0,200}ctx\.setTransform\(dpr \* view\.scale/.test(CORE_SRC));
-  check('render() 之前把设计坐标裁到设计框',
-    /ctx\.beginPath\(\);\s*\n\s*ctx\.rect\(0, 0, C\.DESIGN\.w, DH\(\)\);\s*\n\s*ctx\.clip\(\);\s*\n\s*render\(\);\s*\n\s*ctx\.restore\(\);/.test(CORE_SRC));
+  check('render() 之前仍有一层设计坐标裁剪（v0.144 起可向两侧外扩）',
+    /ctx\.beginPath\(\);\s*\n\s*ctx\.rect\(-padU, 0, C\.DESIGN\.w \+ 2 \* padU, DH\(\)\);\s*\n\s*ctx\.clip\(\);\s*\n\s*render\(\);\s*\n\s*ctx\.restore\(\);/.test(CORE_SRC));
   check('裁剪只包住 render，不跳过 rafFn(frame)', /ctx\.restore\(\);\s*\n\s*rafFn\(frame\);/.test(CORE_SRC));
 
   const strip = require('./lib/pack.js').strip;
@@ -276,11 +278,12 @@ async function main() {
   }
 
   /* ---------- 3. 宽屏 / 电脑端画布裁剪 ---------- */
-  section('5. 真跑宽屏帧：cover 底图被裁回设计框');
+  section('5. 真跑宽屏帧：cover 底图仍被裁剪包住（v0.144 外扩到侧边）');
   {
     const SCREEN = { w: 584, h: 1081 }, DPR = 2;      // 用户截图尺寸
     const scale = Math.min(SCREEN.w / CFG.DESIGN.w, SCREEN.h / CFG.DESIGN.h);
     const ox = (SCREEN.w - CFG.DESIGN.w * scale) / 2;
+    const padU = ox / scale;                 // v0.144：裁剪左右各外扩这么多设计 px
     const dh = Math.max(CFG.DESIGN.h, SCREEN.h / scale);
     check('电脑端宽屏确实产生左右 letterbox（ox>0）', ox > 0, ox.toFixed(2));
     check('高受限屏设计高度仍是 1624', near(dh, CFG.DESIGN.h, 0.001), dh.toFixed(2));
@@ -312,31 +315,35 @@ async function main() {
     check('侧边先由整屏底色铺满（不是页面米白）', !!fullFill,
       fullFill && [fullFill.w, fullFill.h]);
 
-    const bootDraw = rec.draws.find(d => d.img === bootBg);
+    const bootDraw = rec.draws.find(d => d.img === bootBg && !!d.clip);
     check('启动页 cover 图确实超宽（会越过设计框）',
       !!bootDraw && bootDraw.w > CFG.DESIGN.w,
       bootDraw && [bootDraw.x.toFixed(1), bootDraw.w.toFixed(1)]);
-    check('启动页底图被外层设计框裁剪',
+    check('启动页底图被外层裁剪包住（v0.144 起含侧边出血）',
       !!bootDraw && !!bootDraw.clip &&
-      near(bootDraw.clip[0], 0) && near(bootDraw.clip[1], 0) &&
-      near(bootDraw.clip[2], CFG.DESIGN.w) && near(bootDraw.clip[3], dh, 0.001),
+      near(bootDraw.clip[0], -padU, 0.001) && near(bootDraw.clip[1], 0) &&
+      near(bootDraw.clip[2], CFG.DESIGN.w + 2 * padU, 0.001) &&
+      near(bootDraw.clip[3], dh, 0.001),
       bootDraw && bootDraw.clip);
-    check('一帧里的第一道 clip 就是设计框',
+    check('一帧里的第一道 clip 正好覆盖设计框 + 两侧 letterbox',
       rec.clips.length > 0 && !!rec.clips[0] &&
-      near(rec.clips[0][2], CFG.DESIGN.w) && near(rec.clips[0][3], dh, 0.001),
+      near(rec.clips[0][0], -padU, 0.001) &&
+      near(rec.clips[0][2], CFG.DESIGN.w + 2 * padU, 0.001) &&
+      near(rec.clips[0][3], dh, 0.001),
       rec.clips[0]);
 
     /* 主页底图同样走 cover；进主页后再驱动一帧，确认不是只有启动页修了 */
     game.state.page = 'home';
     rec.clear();
     step(16);
-    const homeDraw = rec.draws.find(d => d.img === homeBg);
+    const homeDraw = rec.draws.find(d => d.img === homeBg && !!d.clip);
     check('主页墙面 cover 图确实超宽',
       !!homeDraw && homeDraw.w > CFG.DESIGN.w,
       homeDraw && [homeDraw.x.toFixed(1), homeDraw.w.toFixed(1)]);
-    check('主页底图同样被裁在设计框内',
+    check('主页底图同样被包在设计框 + 侧边出血内',
       !!homeDraw && !!homeDraw.clip &&
-      near(homeDraw.clip[0], 0) && near(homeDraw.clip[2], CFG.DESIGN.w),
+      near(homeDraw.clip[0], -padU, 0.001) &&
+      near(homeDraw.clip[2], CFG.DESIGN.w + 2 * padU, 0.001),
       homeDraw && homeDraw.clip);
   }
 }

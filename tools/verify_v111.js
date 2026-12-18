@@ -243,7 +243,7 @@ check('分享内容带邀请码', env._shared[0] && env._shared[0].invite === iv
 check('分享当场不发奖、不涨人数',
   S.save.coin === 100 && S.save.hintItems === 0 && S.save.inviteCount === 0,
   `coin=${S.save.coin} items=${S.save.hintItems} count=${S.save.inviteCount}`);
-check('toast 写明「通关 4 关后计入」', !!S.toast && /通关 4 关后计入/.test(S.toast.text),
+check('分享不再弹「通关 4 关后计入」', !(S.toast && /通关 4 关后计入/.test(S.toast.text || '')),
   S.toast && S.toast.text);
 
 /* 取码失败：宁可提示，也不发一条绑不上的链接 */
@@ -260,7 +260,8 @@ S.inviteBoundCode = ''; S.inviteBy = '';
 D.bindInvite('ab12cd');                       // 大小写/脏字符要被归一化
 check('绑定码做过归一化（小写 → 大写）', iv.calls.indexOf('bind:AB12CD') >= 0, iv.calls.join(','));
 check('绑定成功后记住邀请人昵称', S.inviteBy === iv.inviter, S.inviteBy);
-check('绑定成功给玩家一句人话', !!S.toast && /已接受/.test(S.toast.text), S.toast && S.toast.text);
+check('绑定成功不再弹「已接受…邀请」', !(S.toast && /已接受/.test(S.toast.text || '')),
+  S.toast && S.toast.text);
 iv.calls.length = 0;
 D.bindInvite('AB12CD');
 check('同一条链接重复进入不会重复绑定', iv.calls.filter(x => /^bind:/.test(x)).length === 0,
