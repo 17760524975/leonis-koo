@@ -51,7 +51,10 @@ function makeCtx(rec) {
     restore() { curClip = saved.pop() || null; },
     beginPath() { pathRect = null; },
     rect(x, y, w, h) { pathRect = [x, y, w, h]; rec.rects.push(pathRect.slice()); },
-    clip() { curClip = pathRect && pathRect.slice(); rec.clips.push(curClip && curClip.slice()); },
+    clip() {
+      curClip = (pathRect && pathRect.slice()) || [-1, -1, -1, -1];
+      rec.clips.push(curClip.slice());
+    },
     fillRect(x, y, w, h) { rec.fills.push({ x, y, w, h, clip: curClip && curClip.slice() }); },
     drawImage(img, x, y, w, h) { rec.draws.push({ img, x, y, w, h, clip: curClip && curClip.slice() }); },
     fillText(s, x, y) { rec.texts.push({ s: String(s), x, y }); },
@@ -114,9 +117,12 @@ async function main() {
   const mv = /v(\d+)\.(\d+)/.exec(CFG.version);
   check('config.version ≥ v0.144', !!mv && (+mv[1] > 0 || +mv[2] >= 144), CFG.version);
   check('RENDER.pcMinDpr ≥ 2', !!(CFG.RENDER && CFG.RENDER.pcMinDpr >= 2), CFG.RENDER);
-  check('core 有 letterbox 底图延伸与高质量缩放',
-    /function drawLetterboxBg\(dpr\)/.test(CORE_SRC) &&
-    /ctx\.drawImage\(pic, -padU, 0, C\.DESIGN\.w \+ 2 \* padU, DH\(\)\)/.test(CORE_SRC) &&
+  check('core 用整块可视区单次 cover 铺底（v0.146 起替代两段式 letterbox 拉伸）',
+    /function viewX0\(\)/.test(CORE_SRC) &&
+    /function viewW\(\)/.test(CORE_SRC) &&
+    /var sc = Math\.max\(W \/ \(pic\.width \|\| 1\), bgh \/ \(pic\.height \|\| 1\)\) \* kb;/.test(CORE_SRC) &&
+    /ctx\.drawImage\(pic, dx, dy, dw, dh\);/.test(CORE_SRC) &&
+    !/function drawLetterboxBg\(dpr\)/.test(CORE_SRC) &&
     /ctx\.imageSmoothingQuality = \(C\.RENDER && C\.RENDER\.smoothing\)/.test(CORE_SRC));
   check('core 裁剪向两侧外扩 ox/scale',
     /ctx\.rect\(-padU, 0, C\.DESIGN\.w \+ 2 \* padU, DH\(\)\)/.test(CORE_SRC));
@@ -158,19 +164,22 @@ async function main() {
     rec.ctx.canvas.height === SCREEN.h * DPR,
     [rec.ctx.canvas.width, rec.ctx.canvas.height]);
 
-  function bleedDraw(pic) {
-    return rec.draws.find(d => d.img === pic && !d.clip &&
-      near(d.x, -padU, 0.01) && near(d.w, CFG.DESIGN.w + 2 * padU, 0.01));
+  function fullCover(pic) {
+    var list = rec.draws.filter(d => d.img === pic && !!d.clip);
+    if (!list.length) return null;
+    var d = list[0];
+    var ok = d.x <= -padU + 0.01 && d.x + d.w >= CFG.DESIGN.w + padU - 0.01 &&
+      d.y <= 0.01 && d.y + d.h >= dh - 0.01;
+    return ok ? d : null;
   }
-  function coverDraw(pic) {
-    return rec.draws.find(d => d.img === pic && !!d.clip && d.w > CFG.DESIGN.w);
+  function bgDraws(pic) {
+    return rec.draws.filter(d => d.img === pic);
   }
-  check('启动页：底图先铺满含两侧 letterbox 的整块可视区',
-    !!bleedDraw(images.boot_bg), bleedDraw(images.boot_bg));
-  check('启动页：标准 cover 底图仍被外层裁剪包住',
-    !!coverDraw(images.boot_bg) &&
-    near(coverDraw(images.boot_bg).clip[0], -padU, 0.01) &&
-    near(coverDraw(images.boot_bg).clip[2], CFG.DESIGN.w + 2 * padU, 0.01));
+  check('启动页：整张底图一次 cover 铺满完整可视区（含左右侧边）',
+    !!fullCover(images.boot_bg), fullCover(images.boot_bg));
+  check('启动页：没有裁剪外的两段式叠画（不存在接缝来源）',
+    !bgDraws(images.boot_bg).some(d => !d.clip),
+    bgDraws(images.boot_bg).filter(d => !d.clip).length);
   check('第一道 clip 正好覆盖设计框 + 两侧 letterbox',
     rec.clips.length > 0 && !!rec.clips[0] &&
     near(rec.clips[0][0], -padU, 0.01) &&
@@ -185,10 +194,12 @@ async function main() {
     game.state.page = page;
     rec.clear();
     step(16);
-    check(label + '：letterbox 由同一张底图铺满', !!bleedDraw(pic), bleedDraw(pic));
-    check(label + '：标准 cover 仍在扩展裁剪内', !!coverDraw(pic) &&
-      near(coverDraw(pic).clip[0], -padU, 0.01) &&
-      near(coverDraw(pic).clip[2], CFG.DESIGN.w + 2 * padU, 0.01));
+    check(label + '：底图一次 cover 铺满整块可视区', !!fullCover(pic), fullCover(pic));
+    check(label + '：没有裁剪外的重复叠画且被外层完整裁剪包住',
+      !bgDraws(pic).some(d => !d.clip) && !!fullCover(pic) &&
+      near(fullCover(pic).clip[0], -padU, 0.01) &&
+      near(fullCover(pic).clip[2], CFG.DESIGN.w + 2 * padU, 0.01),
+      bgDraws(pic).filter(d => !d.clip).length);
   }
 
   section('3. 手机窄屏行为不变');
@@ -198,8 +209,9 @@ async function main() {
     const ox2 = (PHONE.w - CFG.DESIGN.w * s2) / 2;
     await boot({ size: PHONE, dpr: DPR, images, rec: r2 });
     check('手机宽度受限，letterbox 为 0', ox2 === 0, ox2);
-    check('手机端不再额外画一遍全宽底图',
-      !r2.draws.some(d => d.img === images.boot_bg && !d.clip));
+    check('手机端没有裁剪外的重复底图',
+      !r2.draws.some(d => d.img === images.boot_bg && !d.clip),
+      r2.draws.filter(d => d.img === images.boot_bg && !d.clip).length);
     check('手机端裁剪仍是标准 750 设计框',
       r2.clips.length > 0 && r2.clips[0][0] === 0 &&
       near(r2.clips[0][2], CFG.DESIGN.w), r2.clips[0]);

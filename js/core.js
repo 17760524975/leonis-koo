@@ -464,7 +464,9 @@
     };
 
     var hits = [];        // 每帧重建的可点区域
-    var view = { scale: 1, ox: 0, oy: 0, w: 0, h: 0, dh: C.DESIGN.h, dpr: 1, safeTop: C.SAFE.top, safeBottom: C.SAFE.bottom };
+    var view = { scale: 1, ox: 0, oy: 0, w: 0, h: 0, dh: C.DESIGN.h, dpr: 1,
+      safeTop: C.SAFE.top, safeBottom: C.SAFE.bottom,
+      padU: 0, x0: 0, vw: C.DESIGN.w };
 
     /* ---------------- v0.31 全局视觉设置 ----------------
      * 四巧板 / 七巧板各自一份存档（SAVE_KEY 不同），皮肤/背景/板件/音效风格
@@ -1110,7 +1112,8 @@
       var P = C.PLAYER;
       var r = cssRect(r0.x, r0.y, r0.w, r0.h);
       r.label = P.authLabel;
-      r.fontSize = Math.round(28 * view.scale);
+      /* v0.146：原生按钮字号跟随浮层 uiScale，与画布按钮实际字高一致 */
+      r.fontSize = Math.round(28 * view.scale * uiScale());
       try { PROFILE.place(r); } catch (e) { /* 老基础库没有这个 API，退回纯画布按钮 */ }
     }
     function hideProfileButton() {
@@ -5788,7 +5791,7 @@
       var pal = [];
       DS.pieceOrder.forEach(function (id) { if (DS.pieces[id]) pal.push(DS.pieces[id].color); });
       pal = pal.concat(['#FFD93D', '#FF6B6B', '#4D96FF', '#6BCB77', '#B983FF', '#FF9F1C', '#FFFFFF']);
-      var CF = C.WIN_FX, Wd = C.DESIGN.w;
+      var CF = C.WIN_FX, Wd = viewW(), X0 = viewX0();
       var parts = [], wv, i;
       for (wv = 0; wv < CF.waves.length; wv++) {
         var w = CF.waves[wv];
@@ -5797,7 +5800,7 @@
         for (i = 0; i < n; i++) {
           parts.push({
             delay: w.at + Math.random() * (wv === 0 ? 120 : 420),
-            x: 18 + Math.random() * (Wd - 36),
+            x: X0 + 18 + Math.random() * (Wd - 36),
             y: -40 - Math.random() * (60 + wv * 46),
             vx: (Math.random() - 0.5) * 46,
             vy: 40 + Math.random() * 90,
@@ -6500,12 +6503,13 @@
         [0.80, 0.60, 0.55, 1.90],
         [0.46, 0.86, 0.50, 3.40]
       ];
+      var W = viewW(), X0 = viewX0(), H = DH();
       var n = low ? 2 : 3;
       for (var i = 0; i < n; i++) {
         var s = spots[i];
-        var px = C.DESIGN.w * s[0] + Math.sin(t * (0.42 + i * 0.10) + s[3]) * 136;
-        var py = DH() * s[1] + Math.cos(t * (0.33 + i * 0.08) + s[3]) * 104;
-        var r = C.DESIGN.w * s[2] * (1 + 0.07 * Math.sin(t * 0.55 + i));
+        var px = X0 + W * s[0] + Math.sin(t * (0.42 + i * 0.10) + s[3]) * 136;
+        var py = H * s[1] + Math.cos(t * (0.33 + i * 0.08) + s[3]) * 104;
+        var r = W * s[2] * (1 + 0.07 * Math.sin(t * 0.55 + i));
         var gr = ctx.createRadialGradient(px, py, r * 0.10, px, py, r);
         /* v0.38：夜间护眼是深底，原亮度会把屏幕照出一块暖白，护眼失去意义 —— 整体减半 */
         var ga = state.darkUi ? 0.5 : 1;
@@ -6513,7 +6517,7 @@
         gr.addColorStop(0.55, 'rgba(255,232,190,' + (0.12 * ga).toFixed(3) + ')');
         gr.addColorStop(1, 'rgba(255,232,190,0)');
         ctx.fillStyle = gr;
-        ctx.fillRect(0, 0, C.DESIGN.w, DH());
+        ctx.fillRect(X0, 0, W, H);
       }
       drawHomeSweep(t);
     }
@@ -6522,7 +6526,8 @@
      * 光斑负责「呼吸」，这一道负责「看得见的流动」——手机上静止图与动画一眼能分。 */
     function drawHomeSweep(t) {
       var ph = (t / 11) % 1;
-      var sx = (-0.45 + ph * 1.9) * C.DESIGN.w;
+      var W = viewW();
+      var sx = viewX0() + (-0.45 + ph * 1.9) * W;
       ctx.save();
       ctx.translate(sx, 0);
       ctx.rotate(-0.16);
@@ -6565,7 +6570,7 @@
           r1 = fxRnd(i * 4 + 1); r2 = fxRnd(i * 4 + 2); r3 = fxRnd(i * 4 + 3);
           var r4 = fxRnd(i * 4 + 4);
           out.items.push({
-            x: r1 * C.DESIGN.w, y: r2 * DH(),
+            x: viewX0() + r1 * viewW(), y: r2 * DH(),
             size: mode === 'bubbles' ? (10 + r3 * 34)
                 : mode === 'firefly' ? (2 + r3 * 4.5)
                 : mode === 'snow' ? (4.5 + r3 * 9) : (10 + r3 * 16),
@@ -6606,7 +6611,7 @@
       var F = state.fxParts;
       var low = !!state.lowFps;
       var n = F.items.length;
-      var W = C.DESIGN.w, H = DH();          // v0.31：粒子按真实可用高度分布，细长屏也铺满
+      var W = viewW(), H = DH();          // v0.31：粒子按真实可用高度分布，细长屏也铺满；v0.146：宽屏也铺满左右
       var dt = Math.min(0.05, dtMs / 1000);
       F.t += dt;
 
@@ -6695,17 +6700,17 @@
      * v0.68：当前**没有调用者** —— BG_FX 里已无任何 def.dark，drawFxLayer 的
      * 两处调用都走不到。保留是为了将来加回深色模式时配色一次到位。 */
     function drawFxDarkBase(mode) {
-      var W = C.DESIGN.w, H = DH();
+      var W = viewW(), X0 = viewX0(), H = DH();
       var g = ctx.createLinearGradient(0, 0, W * 0.3, H);
       if (mode === 'firefly') {
         g.addColorStop(0, '#0C2230'); g.addColorStop(0.55, '#091C26'); g.addColorStop(1, '#05121A');
       } else {
         g.addColorStop(0, '#16234A'); g.addColorStop(0.55, '#0E1732'); g.addColorStop(1, '#070B1C');
       }
-      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-      var rg = ctx.createRadialGradient(W * 0.5, H * 0.12, 20, W * 0.5, H * 0.12, H * 0.62);
+      ctx.fillStyle = g; ctx.fillRect(X0, 0, W, H);
+      var rg = ctx.createRadialGradient(375, H * 0.12, 20, 375, H * 0.12, Math.max(W, H) * 0.62);
       rg.addColorStop(0, 'rgba(150,180,255,0.14)'); rg.addColorStop(1, 'rgba(150,180,255,0)');
-      ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = rg; ctx.fillRect(X0, 0, W, H);
     }
 
     function petalPath(c, s) {
@@ -6739,6 +6744,7 @@
        * 只会得到灰蒙蒙的脏色，护眼也做不到。深色皮肤直接走渐变分支，用皮肤自己的
        * bgTop/bg/bgDeep 三层铺夜景，纹理交给背景特效粒子层。 */
       var bgh = DH();        // v0.31：底图/渐变铺到真实可用高度，细长屏不留边
+      var W = viewW(), X0 = viewX0();   // v0.146：含左右侧边的完整可视区
       state.bgGeom = null;   // v0.81：只有墙面图路径才回填（见下方 drawImage 之后）
       state.bgPic = null;    // v0.83：卡纸顶部渐隐要重画底图，得留着图与 cover 几何
       var img = withArt && !state.darkUi && env.images && env.images.home_bg;
@@ -6759,19 +6765,22 @@
       if (img || wall) {
         var pic = img || wall;
         var kb = (img && fx && !crisp) ? 1.06 : 1;
-        var sc = Math.max(C.DESIGN.w / (pic.width || 1), bgh / (pic.height || 1)) * kb;
+        /* v0.146：按完整可视宽度做一次 cover（只 drawImage 一次）——
+         * 宽屏侧边与中间是同一张图、同一比例，天然连续无接缝。 */
+        var sc = Math.max(W / (pic.width || 1), bgh / (pic.height || 1)) * kb;
         var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
-        var dx = (C.DESIGN.w - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
+        var dx = X0 + (W - dw) / 2 + (img && fx && !crisp ? Math.sin(t * 0.26) * 22 : 0);
         var dy = (bgh - dh) / 2 + (img && fx && !crisp ? Math.cos(t * 0.19) * 18 : 0);
         ctx.drawImage(pic, dx, dy, dw, dh);
         /* v0.81：把这一帧的 cover 几何留给页面逻辑 —— 关卡页要算「画框底在屏幕哪一行」
          * 才能把网格排在画框下面。存 sc/dy 而不是算好的 y：同一个值在转屏、
-         * 深浅皮肤切换后要跟着变，存几何比存结果稳。 */
-        state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, ih: pic.height || 0 } : null;
+         * 深浅皮肤切换后要跟着变，存几何比存结果稳。
+         * v0.146：dx 一并存下，卡纸顶部渐隐按真实 cover 原点取源像素。 */
+        state.bgGeom = (wall && !img) ? { sc: sc, dy: dy, dx: dx, ih: pic.height || 0 } : null;
         state.bgPic = wall || null;
         /* v0.5：皮肤色罩——主界面用固定背景图，不叠罩则换肤几乎看不出。
          * v0.80：照片背景不再叠罩（crisp），护眼深色模式本来就不走这条路。 */
-        if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(0, 0, C.DESIGN.w, bgh); }
+        if (COL.tint && !crisp) { ctx.fillStyle = COL.tint; ctx.fillRect(X0, 0, W, bgh); }
         /* v0.81：原来这里在关卡页压一层 26% 奶油薄纱 + 底部渐隐到 55%，
          * 目的是压平旧白墙照片的对比、并让滚到底的关卡格不和护墙板打架。
          * 新墙本身就是低对比的奶油调，再压就只剩一片奶白（用户的原话是
@@ -6786,7 +6795,7 @@
           g.addColorStop(1, COL.bgDeep);
           return g;
         });
-        ctx.fillRect(0, 0, C.DESIGN.w, bgh);
+        ctx.fillRect(X0, 0, W, bgh);
         // 左上柔光（v0.38：夜间护眼是深底，0.85 白会糊出一大块亮斑，压到 0.10）
         var la = state.darkUi ? 0.10 : 0.85;
         ctx.fillStyle = grad('bgglow|' + (state.darkUi ? 'd' : 'l'), function () {
@@ -6796,7 +6805,7 @@
           rg.addColorStop(1, 'rgba(255,255,255,0)');
           return rg;
         });
-        ctx.fillRect(0, 0, C.DESIGN.w, bgh);
+        ctx.fillRect(X0, 0, W, bgh);
         /* v0.3.1 A1：删除原「极淡木纹」9 条横向贝塞尔线——
          * 关卡页 drawBg(false) 走渐变分支，这些线在米色底上形成贯穿横条，
          * 用户反馈「布局错乱」。保留渐变 + 左上柔光即可。 */
@@ -6841,10 +6850,12 @@
       var BA = C.BOOT_ART;
       if (!pic || !BA || !BA.src) { renderBootClassic(); return; }
 
-      /* cover 铺满，与 drawBg 同一口径（等比放大取大者，居中裁切） */
-      var sc = Math.max(w / (pic.width || 1), h / (pic.height || 1));
+      /* cover 铺满完整可视区（宽屏侧边与中间是同一张图的一次绘制），
+       * 与 drawBg 同一口径（等比放大取大者，居中裁切）。v0.146 */
+      var W = viewW(), X0 = viewX0();
+      var sc = Math.max(W / (pic.width || 1), h / (pic.height || 1));
       var dw = (pic.width || 1) * sc, dh = (pic.height || 1) * sc;
-      var dx = (w - dw) / 2, dy = (h - dh) / 2;
+      var dx = X0 + (W - dw) / 2, dy = (h - dh) / 2;
       ctx.drawImage(pic, dx, dy, dw, dh);
 
       var kx = dw / BA.src.w, ky = dh / BA.src.h;
@@ -6876,6 +6887,12 @@
       var B = BA.bar;
       var bx = dx + B.x0 * kx, by = dy + B.y0 * ky;
       var bw = (B.x1 - B.x0) * kx, bh = (B.y1 - B.y0) * ky;
+      /* v0.146：极宽横屏下 cover 会上下裁很多，烘焙进底图的进度槽可能被裁出屏幕；
+       * 这时把进度条（连同百分比）夹回可视区底部，至少加载反馈始终看得见。 */
+      var barDy = 0;
+      if (by + bh > h - 28) barDy = (h - 28) - (by + bh);
+      if (by + barDy < 8) barDy = 8 - by;
+      by += barDy;
       var rad = bh / 2;
       var pv = Math.max(0, Math.min(1, bt.view || 0));
 
@@ -6899,8 +6916,11 @@
 
       /* 百分比：右对齐到原「75%」的右边缘，垂直对齐到数字中心（text() 用 middle 基线） */
       var pc = BA.pct;
+      var pcY = dy + pc.cy * ky + barDy;
+      if (pcY < 24) pcY = 24;
+      if (pcY > h - 24) pcY = h - 24;
       text(Math.round(pv * 100) + '%',
-        dx + pc.right * kx, dy + pc.cy * ky,
+        dx + pc.right * kx, pcY,
         pc.size * ky, BA.pctColor, 'right', '700');
 
       /* 底部版本号：验收与反馈都要能一眼看到跑的哪一版 */
@@ -6912,30 +6932,31 @@
      * 版式：奶油漆面铺底 → 木质画框居中 → 框内「方寸巧拼」+ 进度条 → 底部版本号。 */
     function renderBootClassic() {
       var w = C.DESIGN.w, h = DH(), bt = state.boot;
+      var W = viewW(), X0 = viewX0();
       var bg = env.images && env.images.board_cream;
       if (bg) {
-        var bs = Math.max(w / (bg.width || 1), h / (bg.height || 1));
-        ctx.drawImage(bg, (w - bg.width * bs) / 2, (h - bg.height * bs) / 2,
+        var bs = Math.max(W / (bg.width || 1), h / (bg.height || 1));
+        ctx.drawImage(bg, X0 + (W - bg.width * bs) / 2, (h - bg.height * bs) / 2,
           bg.width * bs, bg.height * bs);
         ctx.fillStyle = 'rgba(255,250,240,0.34)';
-        ctx.fillRect(0, 0, w, h);
+        ctx.fillRect(X0, 0, W, h);
       } else {
         ctx.fillStyle = grad('boot|' + Math.round(h), function () {
           var g = ctx.createLinearGradient(0, 0, 0, h);
           g.addColorStop(0, '#FDF6E8'); g.addColorStop(1, '#EFDDC2');
           return g;
         });
-        ctx.fillRect(0, 0, w, h);
+        ctx.fillRect(X0, 0, W, h);
       }
       /* 左上柔光：与主页同一个光源方向，切换时位置不跳 */
       ctx.fillStyle = grad('bootlight|' + Math.round(h), function () {
-        var rg = ctx.createRadialGradient(w * 0.20, h * 0.14, 20, w * 0.20, h * 0.14, w * 0.95);
+        var rg = ctx.createRadialGradient(X0 + W * 0.20, h * 0.14, 20, X0 + W * 0.20, h * 0.14, Math.max(W, h) * 0.95);
         rg.addColorStop(0, 'rgba(255,255,255,0.58)');
         rg.addColorStop(0.55, 'rgba(255,255,255,0.14)');
         rg.addColorStop(1, 'rgba(255,255,255,0)');
         return rg;
       });
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(X0, 0, W, h);
 
       /* 画框 420 宽（纸面 335×459），整块从小放大 4% 淡入 */
       var e = G.easeOutCubic(Math.min(1, bt.t / 420));
@@ -8912,7 +8933,8 @@
       var g = state.bgGeom, pic = state.bgPic;
       if (!g || !pic || state.darkUi || !(h > 0)) return;
       var sc = g.sc || 1, iw = pic.width || 1, ih = g.ih || (pic.height || 1);
-      var dx = (C.DESIGN.w - iw * sc) / 2, dy = g.dy || 0;
+      /* v0.146：宽屏 cover 的原点 dx 随可视宽度变化，必须用 drawBg 存下的真实 dx */
+      var dx = (typeof g.dx === 'number') ? g.dx : ((C.DESIGN.w - iw * sc) / 2), dy = g.dy || 0;
       var N = 14, r = 28, a0 = 0.94;
       ctx.save();
       ctx.beginPath();
@@ -10283,7 +10305,7 @@
     function renderResult() {
       var W = C.WIN;
       ctx.fillStyle = COL.mask;
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       /* v0.17：结算会现场加巧币/体力，余额就摆在屏幕顶部（与对局页同位置），
        * 不用等玩家退回主页才发现数字变了。 */
       playHud(hudAnchorY());
@@ -10984,7 +11006,7 @@
       var R = C.RANK;
       var W = R.card.w, H = R.card.h, cy = R.card.cy;
       ctx.fillStyle = COL.mask;
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       /* v0.65：**取消入场动画**。旧版卡片从 0 透明度 + 下移 20px 用 180ms 滑入，
        * 而 v0.62 的静态浮层跳帧不给动画置 dirty —— 结果只画了第一帧就冻住，
        * 1 秒后保底重画才「啪」跳到终点，玩家看到的就是"点开卡一下"。
@@ -11522,7 +11544,7 @@
     /* 弹窗外壳：遮罩 + 白卡 + 返回卡片中心 y */
     function sheetBg(w, h) {
       ctx.fillStyle = COL.mask;
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       var cy = DH() / 2;
       drawCard(C.DESIGN.w / 2, cy, w, h, 32);
       return cy;
@@ -11563,7 +11585,7 @@
       if (!state.adSim) return;
       var p = Math.min(1, state.adSim.t / C.ECON.adSimMs);
       ctx.fillStyle = 'rgba(20,24,36,0.55)';
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       var cy = DH() / 2;
       drawCard(C.DESIGN.w / 2, cy, 460, 240, 26);
       text('广告播放中…', C.DESIGN.w / 2, cy - 46, 32, COL.text, 'center', '600');
@@ -11607,7 +11629,7 @@
 
       ctx.save();
       ctx.fillStyle = 'rgba(44,32,22,0.66)';
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       ctx.restore();
 
       ctx.save();
@@ -11757,7 +11779,7 @@
        * v0.49：相比 v0.48 只在 0ms 铺一层纯红，这一版把「边缘压暗、中心透红」
        * 的暗角也加上，失败瞬间更像画面被击中，而不是整个屏幕变粉。 */
       ctx.fillStyle = COL.mask;
-      ctx.fillRect(0, 0, C.DESIGN.w, DH());
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
       if (anim && t < flashMs) {
         var fa = 1 - t / flashMs;
         if (ctx.createRadialGradient) {
@@ -11766,11 +11788,11 @@
           vg.addColorStop(0.52, 'rgba(190,30,40,' + (0.18 * fa).toFixed(3) + ')');
           vg.addColorStop(1, 'rgba(96,10,18,' + (0.58 * fa).toFixed(3) + ')');
           ctx.fillStyle = vg;
-          ctx.fillRect(0, 0, C.DESIGN.w, DH());
+          ctx.fillRect(viewX0(), 0, viewW(), DH());
         }
         /* 保留一块纯色红闪：低配/测试桩没有 radial gradient 时也有强反馈 */
         ctx.fillStyle = 'rgba(229,72,77,' + (0.34 * fa).toFixed(3) + ')';
-        ctx.fillRect(0, 0, C.DESIGN.w, DH());
+        ctx.fillRect(viewX0(), 0, viewW(), DH());
       }
 
       /* 2) 心碎碎片：从中心向外飞散。画在卡片之下，卡片进场时自然遮住。 */
@@ -12707,33 +12729,9 @@
       ctx.restore();
     }
 
-    /* v0.144：宽屏 letterbox 的背景延伸。
-     * v0.138 把整帧裁死在 [0,750]，侧边只剩纯底色，电脑端三页都看到两条空边。
-     * 这里在裁剪之前，先用当前页的底图按「整块可视区」画一遍：设计框内的部分
-     * 随后会被 render() 的标准 cover 覆盖，左右侧边则留下同一张背景的延伸，
-     * 不再出现纯色空边。750 设计坐标与 toDesign() 命中换算完全不动。 */
-    function letterboxPic() {
-      var imgs = env.images || {};
-      if (state.page === 'boot') return imgs.boot_bg;
-      if (state.darkUi) return null;
-      if (state.page === 'home') return imgs.home_bg;
-      if (state.page === 'levels') return imgs.level_wall;
-      if (state.page === 'play') return imgs.play_wall;
-      return null;
-    }
-    function drawLetterboxBg(dpr) {
-      if (!(view.ox > 0) || !(view.scale > 0)) return;
-      var pic = letterboxPic();
-      if (!pic || !(pic.width > 0) || !(pic.height > 0)) return;
-      var padU = view.ox / view.scale;
-      ctx.save();
-      ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, 0);
-      if ('imageSmoothingQuality' in ctx) {
-        ctx.imageSmoothingQuality = (C.RENDER && C.RENDER.smoothing) || 'high';
-      }
-      ctx.drawImage(pic, -padU, 0, C.DESIGN.w + 2 * padU, DH());
-      ctx.restore();
-    }
+    /* v0.146：不再需要「先在侧边拉伸整张底图、再由主画面 cover 盖住中间」的两段式。
+     * 两套裁切口径不同（整图拉伸 vs cover 裁切）正是宽屏左右接缝的根因；
+     * 现在 drawBg / renderBoot 直接按完整可视区 [x0, x0+vw] 做一次 cover 绘制。 */
 
     /* ---------------- 渲染 ---------------- */
     function render() {
@@ -12783,7 +12781,7 @@
         ctx.save();
         ctx.globalAlpha = 1 - state.fade;
         ctx.fillStyle = COL.bg;
-        ctx.fillRect(0, 0, C.DESIGN.w, DH());
+        ctx.fillRect(viewX0(), 0, viewW(), DH());
         ctx.restore();
       }
       ctx.restore();
@@ -12797,6 +12795,19 @@
      * 现在：宽度照旧决定 scale（保证排版宽度一致），竖向不再留边，
      * 用 view.dh 记录「当前屏在设计坐标系里的真实可用高度」，页面把多出来的高度吃掉。 */
     function DH() { return view.dh || C.DESIGN.h; }
+
+    /* v0.146：宽屏可视区的设计坐标范围。
+     * 竖版设计基准仍是 750×1624，但高受限的宽屏（PC / 平板）左右会多出
+     * padU = ox/scale 的可见区。以前这里是「主画面按 750 cover + 侧边单独拉伸
+     * 整张底图」，两套裁切对不上就在 x=0 / x=750 留下接缝。现在所有整屏图层
+     * （底图 / 渐变 / 遮罩 / 过场淡入）都统一铺满 [x0, x0+vw]×[0, DH()]，
+     * 底图只画一次，侧边是同一张 cover 图的自然延续，不再有接缝或漏画。 */
+    function viewX0() { return view.x0 || 0; }
+    function viewW() { return view.vw || C.DESIGN.w; }
+    function fillViewport(color) {
+      if (color !== undefined) ctx.fillStyle = color;
+      ctx.fillRect(viewX0(), 0, viewW(), DH());
+    }
 
     /* v0.145：宽屏浮层自适应。
      * v0.144 把整帧裁成 750 设计框 + 两侧 letterbox，并把底图铺进侧边，但
@@ -12854,6 +12865,7 @@
 
     function resize() {
       var s = env.size();
+      if (!s || !(s.w > 0) || !(s.h > 0)) return;
       var dpr = env.dpr ? env.dpr() : 1;
       view.w = s.w; view.h = s.h; view.dpr = dpr;
       view.scale = Math.min(s.w / C.DESIGN.w, s.h / C.DESIGN.h);
@@ -12862,6 +12874,9 @@
       view.dh = Math.max(C.DESIGN.h, s.h / view.scale);
       view.ox = (s.w - C.DESIGN.w * view.scale) / 2;
       view.oy = 0;
+      view.padU = view.scale > 0 ? view.ox / view.scale : 0;
+      view.x0 = -view.padU;
+      view.vw = C.DESIGN.w + 2 * view.padU;
       var si = env.safeInsets ? env.safeInsets() : { top: 0, bottom: 0 };
       view.safeTop = Math.max(C.SAFE.top, (si.top || 0) / view.scale);
       view.safeBottom = Math.max(C.SAFE.bottom, (si.bottom || 0) / view.scale);
@@ -12885,6 +12900,7 @@
       }
       clearGrads();                  // v0.62：尺寸变了（转屏 / 分屏），按尺寸缓存的渐变作废
       clearTextW();
+      state.fxParts = null;          // v0.146：宽屏拉伸后粒子按新可视区重新分布
       var cv = ctx.canvas;
       if (cv) {
         cv.width = Math.round(s.w * dpr);
@@ -12951,15 +12967,11 @@
         ctx.fillStyle = COL.bgDeep || COL.bg || '#0B1020';
         ctx.fillRect(0, 0, cv0.width, cv0.height);
       }
-      /* v0.144：宽屏时先把当前页底图铺进两侧 letterbox，再用同一变换画 UI。
-       * 这一步在裁剪之外，设计坐标与命中换算不变。 */
-      drawLetterboxBg(dpr);
       ctx.setTransform(dpr * view.scale, 0, 0, dpr * view.scale, dpr * view.ox, dpr * view.oy);
-      /* v0.138 把整帧裁到 [0,750]：底图不再撑宽页面，但电脑端留下两条纯色空边。
-       * v0.144 保留裁剪这层保险（浮层/贴图仍不会越出可视区），只是把左右边界
-       * 各外扩 view.ox/view.scale —— 刚好等于 letterbox 的设计坐标宽度；
-       * 手机上 ox=0，仍是原来的 750 设计框，行为逐像素不变。 */
-      var padU = view.ox > 0 ? view.ox / view.scale : 0;
+      /* v0.144 保留裁剪这层保险（浮层/贴图仍不会越出可视区），边界就是完整
+       * 可视区（设计框 + 两侧 padU）。v0.146 把页底图 / 遮罩 / 淡入都统一铺到这个
+       * 范围里，不再有渲染在侧边之外的内容。 */
+      var padU = view.padU || 0;
       ctx.save();
       ctx.beginPath();
       ctx.rect(-padU, 0, C.DESIGN.w + 2 * padU, DH());

@@ -158,9 +158,9 @@ async function main() {
   check('原生授权按钮与好友榜贴图走同一变换',
     /var p = uiPoint\(cx, cy\);/.test(CORE_SRC) &&
     /var u = uiScale\(\), k = dpr \* s \* u;/.test(CORE_SRC));
-  check('题目浮层按 DH() 居中且遮罩盖满当前可用高度',
+  check('题目浮层按 DH() 居中且遮罩盖满当前可视区',
     /DH\(\) \/ 2 - CH \/ 2/.test(CORE_SRC) &&
-    /ctx\.fillRect\(0, 0, C\.DESIGN\.w, DH\(\)\);/.test(CORE_SRC));
+    /ctx\.fillRect\(viewX0\(\), 0, viewW\(\), DH\(\)\);/.test(CORE_SRC));
   check('小程序端注册窗口变化 / 回前台重排',
     /wx\.onWindowResize/.test(MINI) &&
     /function resizeIfChanged\(\)/.test(MINI) &&
